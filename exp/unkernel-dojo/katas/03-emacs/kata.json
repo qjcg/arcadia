@@ -1,0 +1,38 @@
+{
+  "title": "emacs",
+  "summary": "Quartet plus Alpine emacs-nox baked into the guest image, and Alt sent as an ESC prefix so M-x works.",
+  "tools": [
+    "terebra",
+    "pavona",
+    "fractalis",
+    "elbereth"
+  ],
+  "terminal": "ghostty",
+  "altSendsEscape": true,
+  "network": true,
+  "guestPackages": [
+    "emacs-nox"
+  ],
+  "guestPrune": [
+    "*.el.gz",
+    "usr/share/emacs/*/etc/images",
+    "usr/share/emacs/*/etc/refcards"
+  ],
+  "checks": [
+    {
+      "run": "command -v emacs",
+      "expect": "/usr/bin/emacs"
+    },
+    {
+      "run": "emacs --version",
+      "expect": "GNU Emacs 30.2"
+    }
+  ],
+  "memoryMiB": 768,
+  "try": [
+    "emacs -nw",
+    "fractalis",
+    "elbereth version",
+    "wget -qO- https://example.com/"
+  ]
+}
