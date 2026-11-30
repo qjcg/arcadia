@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/qjcg/arcadia/exp/fractalis/internal/core/fractal"
 	"github.com/qjcg/arcadia/exp/fractalis/internal/core/persistence"
@@ -606,7 +606,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		// Handle bookmark name input mode
 		if m.savingBookmark {
 			switch msg.String() {
@@ -638,9 +638,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			default:
-				// Add character to input if it's a single character
-				if len(msg.String()) == 1 {
-					m.bookmarkInput += msg.String()
+				// Add printable text to the input. Bubble Tea v2 reports
+				// the typed characters in Text (a space key carries " ").
+				if msg.Text != "" {
+					m.bookmarkInput += msg.Text
 				}
 				return m, nil
 			}
@@ -1034,8 +1035,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View renders the current state
-func (m model) View() string {
+// View renders the current state in the alternate screen.
+func (m model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+// render returns the current state as a string.
+func (m model) render() string {
 	if !m.ready {
 		return "Initializing fractal viewer..."
 	}
@@ -1062,11 +1070,11 @@ func (m model) View() string {
 // renderHelp displays the help screen
 func (m model) renderHelp() string {
 	helpStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("cyan")).
+		Foreground(lipgloss.Cyan).
 		Bold(true)
 
 	keyStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("yellow")).
+		Foreground(lipgloss.Yellow).
 		Bold(true)
 
 	var help strings.Builder
@@ -1126,16 +1134,16 @@ func (m model) renderHelp() string {
 // renderBookmarks displays the bookmark list
 func (m model) renderBookmarks() string {
 	titleStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("cyan")).
+		Foreground(lipgloss.Cyan).
 		Bold(true)
 
 	selectedStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("black")).
-		Background(lipgloss.Color("cyan")).
+		Foreground(lipgloss.Black).
+		Background(lipgloss.Cyan).
 		Bold(true)
 
 	normalStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("white"))
+		Foreground(lipgloss.White)
 
 	faintStyle := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("240"))
@@ -1183,14 +1191,14 @@ func (m model) renderBookmarks() string {
 // renderBookmarkInput displays the bookmark name input prompt
 func (m model) renderBookmarkInput() string {
 	titleStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("cyan")).
+		Foreground(lipgloss.Cyan).
 		Bold(true)
 
 	promptStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("white"))
+		Foreground(lipgloss.White)
 
 	inputStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("yellow")).
+		Foreground(lipgloss.Yellow).
 		Bold(true)
 
 	faintStyle := lipgloss.NewStyle().
@@ -1233,7 +1241,7 @@ func (m model) renderBookmarkInput() string {
 // renderStatusBar creates the status bar with current settings
 func (m model) renderStatusBar() string {
 	infoStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("cyan"))
+		Foreground(lipgloss.Cyan)
 
 	// Determine direction arrow: ↑ for zoom in, ↓ for zoom out
 	zoomSpeed, zoomDirection, panning := m.autoZoomDisplay()
@@ -1249,8 +1257,8 @@ func (m model) renderStatusBar() string {
 	case pilot.VantageID:
 		// Active Vantage pilot: bright blue background
 		vantageStyle := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("white")).
-			Background(lipgloss.Color("blue")).
+			Foreground(lipgloss.White).
+			Background(lipgloss.Blue).
 			Bold(true)
 		sceneDurationSec := float64(m.sceneDuration()) / 20.0
 		statusText := fmt.Sprintf(" %s pilot (%.1fs/scene) ", pilot.Name(id), sceneDurationSec)
@@ -1258,8 +1266,8 @@ func (m model) renderStatusBar() string {
 	case pilot.AutoZoomID:
 		// Active Auto-zoom pilot: bright green background
 		autoZoomStyle := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("white")).
-			Background(lipgloss.Color("green")).
+			Foreground(lipgloss.White).
+			Background(lipgloss.Green).
 			Bold(true)
 
 		statusText := fmt.Sprintf(" %s pilot %s (%.2fx) ", pilot.Name(id), directionArrow, zoomSpeed)
@@ -1309,8 +1317,8 @@ func (m model) renderStatusBar() string {
 	screenshotIndicator := ""
 	if m.animationState.Messages.ScreenshotMsg != "" {
 		msgStyle := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("white")).
-			Background(lipgloss.Color("green")).
+			Foreground(lipgloss.White).
+			Background(lipgloss.Green).
 			Bold(true)
 		screenshotIndicator = msgStyle.Render(" " + m.animationState.Messages.ScreenshotMsg + " ")
 	}
@@ -1319,8 +1327,8 @@ func (m model) renderStatusBar() string {
 	randomIndicator := ""
 	if m.animationState.Messages.RandomMsg != "" {
 		msgStyle := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("white")).
-			Background(lipgloss.Color("magenta")).
+			Foreground(lipgloss.White).
+			Background(lipgloss.Magenta).
 			Bold(true)
 		randomIndicator = msgStyle.Render(" " + m.animationState.Messages.RandomMsg + " ")
 	}
@@ -1329,8 +1337,8 @@ func (m model) renderStatusBar() string {
 	urlIndicator := ""
 	if m.animationState.Messages.URLMsg != "" {
 		msgStyle := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("white")).
-			Background(lipgloss.Color("blue")).
+			Foreground(lipgloss.White).
+			Background(lipgloss.Blue).
 			Bold(true)
 		urlIndicator = msgStyle.Render(" " + m.animationState.Messages.URLMsg + " ")
 	}
@@ -1355,8 +1363,8 @@ func (m model) renderStatusBar() string {
 
 	// Apply background styling to the entire status bar
 	statusStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("black")).
-		Background(lipgloss.Color("white")).
+		Foreground(lipgloss.Black).
+		Background(lipgloss.White).
 		Bold(true)
 
 	return statusStyle.Render(statusBar)
@@ -1573,9 +1581,9 @@ func main() {
 `
 		logoStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("81"))
 		for line := range strings.SplitSeq(logo, "\n") {
-			fmt.Fprintln(os.Stderr, logoStyle.Render(line))
+			lipgloss.Fprintln(os.Stderr, logoStyle.Render(line))
 		}
-		fmt.Fprintln(os.Stderr, lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Italic(true).Render("      ~ deep iterative crystalline exploration ~\n"))
+		lipgloss.Fprintln(os.Stderr, lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Italic(true).Render("      ~ deep iterative crystalline exploration ~\n"))
 		fmt.Fprintln(os.Stderr, "Usage:")
 		fmt.Fprintf(os.Stderr, "  fractalis [options] [url]\n")
 		fmt.Fprintf(os.Stderr, "  fractalis serve [port]\n\n")
@@ -1585,9 +1593,9 @@ func main() {
 		descStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("250"))
 
 		printGroup := func(title string, flags [][2]string) {
-			fmt.Fprintln(os.Stderr, titleStyle.Render(title))
+			lipgloss.Fprintln(os.Stderr, titleStyle.Render(title))
 			for _, f := range flags {
-				fmt.Fprintf(os.Stderr, "  %-25s %s\n", flagStyle.Render(f[0]), descStyle.Render(f[1]))
+				lipgloss.Fprintf(os.Stderr, "  %-25s %s\n", flagStyle.Render(f[0]), descStyle.Render(f[1]))
 			}
 			fmt.Fprintln(os.Stderr)
 		}
@@ -1884,7 +1892,7 @@ func main() {
 		m.vantage.SetSceneDuration(vantageSceneDuration * 20) // 20 ticks per second
 	}
 
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m)
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error running interactive mode: %v\n", err)
 		os.Exit(1)

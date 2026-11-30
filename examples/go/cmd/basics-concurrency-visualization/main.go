@@ -6,17 +6,12 @@ import (
 	"os"
 	"sync"
 
-	"github.com/charmbracelet/lipgloss"
-)
-
-const (
-	ansiMagenta = "5"
-	ansiCyan    = "6"
+	"charm.land/lipgloss/v2"
 )
 
 var (
-	cyan    = lipgloss.NewStyle().Foreground(lipgloss.Color(ansiCyan))
-	magenta = lipgloss.NewStyle().Foreground(lipgloss.Color(ansiMagenta))
+	cyan    = lipgloss.NewStyle().Foreground(lipgloss.Cyan)
+	magenta = lipgloss.NewStyle().Foreground(lipgloss.Magenta)
 )
 
 // TODO: Decide whether to use this.
@@ -48,14 +43,14 @@ var (
 // Up prints all numbers from 0-100, counting Up.
 func Up(w io.Writer) {
 	for i := 0; i <= 100; i++ {
-		fmt.Fprintf(w, cyan.Render("U%d "), i)
+		lipgloss.Fprintf(w, cyan.Render("U%d "), i)
 	}
 }
 
 // Down prints all numbers from 100-0, counting Down.
 func Down(w io.Writer) {
 	for i := 100; i >= 0; i-- {
-		fmt.Fprintf(w, magenta.Render("D%d "), i)
+		lipgloss.Fprintf(w, magenta.Render("D%d "), i)
 	}
 }
 

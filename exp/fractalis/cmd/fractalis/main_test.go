@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/qjcg/arcadia/exp/fractalis/internal/core/fractal"
 	"github.com/qjcg/arcadia/exp/fractalis/internal/core/persistence"
@@ -1331,9 +1331,15 @@ func TestRenderBookmarkInput(t *testing.T) {
 	}
 }
 
+// textKey builds the key press Bubble Tea v2 delivers for typed text.
+func textKey(text string) tea.KeyPressMsg {
+	r := []rune(text)
+	return tea.KeyPressMsg{Code: r[0], Text: text}
+}
+
 // pressKey sends a single rune key event to the model.
 func pressKey(m model, key string) model {
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+	updated, _ := m.Update(textKey(key))
 	return updated.(model)
 }
 
@@ -1605,7 +1611,7 @@ func TestURLScheduleSeedsTheModel(t *testing.T) {
 
 // keyRunes sends a character key through the update loop.
 func keyRunes(m model, keys string) model {
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(keys)})
+	updated, _ := m.Update(textKey(keys))
 	return updated.(model)
 }
 

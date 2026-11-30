@@ -652,8 +652,8 @@ The screenshot directory is created automatically when you save your first scree
 ## Dependencies
 
 - Standard library: `flag`, `fmt`, `os`, `strings`, `math`, `path/filepath`
-- `github.com/charmbracelet/bubbletea`: TUI framework for interactive mode
-- `github.com/charmbracelet/lipgloss`: Terminal styling
+- `charm.land/bubbletea/v2`: TUI framework for interactive mode
+- `charm.land/lipgloss/v2`: Terminal styling
 - `gopkg.in/yaml.v3`: YAML parsing for bookmark storage
 
 ## License
