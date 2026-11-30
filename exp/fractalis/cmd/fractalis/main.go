@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/qjcg/arcadia/exp/fractalis/internal/core/fractal"
 	"github.com/qjcg/arcadia/exp/fractalis/internal/core/persistence"
@@ -606,7 +606,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		// Handle bookmark name input mode
 		if m.savingBookmark {
 			switch msg.String() {
@@ -638,9 +638,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			default:
-				// Add character to input if it's a single character
-				if len(msg.String()) == 1 {
-					m.bookmarkInput += msg.String()
+				// Add printable text to the input. Bubble Tea v2 reports
+				// the typed characters in Text (a space key carries " ").
+				if msg.Text != "" {
+					m.bookmarkInput += msg.Text
 				}
 				return m, nil
 			}
@@ -1034,8 +1035,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View renders the current state
-func (m model) View() string {
+// View renders the current state in the alternate screen.
+func (m model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+// render returns the current state as a string.
+func (m model) render() string {
 	if !m.ready {
 		return "Initializing fractal viewer..."
 	}
@@ -1573,9 +1581,9 @@ func main() {
 `
 		logoStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("81"))
 		for line := range strings.SplitSeq(logo, "\n") {
-			fmt.Fprintln(os.Stderr, logoStyle.Render(line))
+			lipgloss.Fprintln(os.Stderr, logoStyle.Render(line))
 		}
-		fmt.Fprintln(os.Stderr, lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Italic(true).Render("      ~ deep iterative crystalline exploration ~\n"))
+		lipgloss.Fprintln(os.Stderr, lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Italic(true).Render("      ~ deep iterative crystalline exploration ~\n"))
 		fmt.Fprintln(os.Stderr, "Usage:")
 		fmt.Fprintf(os.Stderr, "  fractalis [options] [url]\n")
 		fmt.Fprintf(os.Stderr, "  fractalis serve [port]\n\n")
@@ -1585,9 +1593,9 @@ func main() {
 		descStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("250"))
 
 		printGroup := func(title string, flags [][2]string) {
-			fmt.Fprintln(os.Stderr, titleStyle.Render(title))
+			lipgloss.Fprintln(os.Stderr, titleStyle.Render(title))
 			for _, f := range flags {
-				fmt.Fprintf(os.Stderr, "  %-25s %s\n", flagStyle.Render(f[0]), descStyle.Render(f[1]))
+				lipgloss.Fprintf(os.Stderr, "  %-25s %s\n", flagStyle.Render(f[0]), descStyle.Render(f[1]))
 			}
 			fmt.Fprintln(os.Stderr)
 		}
@@ -1884,7 +1892,7 @@ func main() {
 		m.vantage.SetSceneDuration(vantageSceneDuration * 20) // 20 ticks per second
 	}
 
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m)
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error running interactive mode: %v\n", err)
 		os.Exit(1)
