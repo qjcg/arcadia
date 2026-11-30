@@ -1,0 +1,21 @@
+{
+  "title": "quartet",
+  "summary": "Adds pavona, fractalis and elbereth, guest networking through the /wisp/ proxy, and the ghostty-web terminal.",
+  "tools": [
+    "terebra",
+    "pavona",
+    "fractalis",
+    "elbereth"
+  ],
+  "terminal": "ghostty",
+  "network": true,
+  "guestPackages": [],
+  "memoryMiB": 768,
+  "try": [
+    "terebra --version",
+    "pavona --version",
+    "fractalis --version",
+    "elbereth version",
+    "wget -qO- https://example.com/"
+  ]
+}

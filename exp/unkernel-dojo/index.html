@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="unkernel.dev katas: aarch64 Alpine Linux in the browser with arcadia's Go tools on PATH." />
+    <title>unkernel dojo</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314160f'/%3E%3Cpath d='M8 23V9h4.2c3.4 0 5.5 1.8 5.5 4.6 0 2-1.1 3.4-2.8 4.1L19.6 23h-3.4l-4-5.2H11V23H8zm3-7.6h1.4c1.6 0 2.5-.8 2.5-2s-.9-1.9-2.5-1.9H11v3.9z' fill='%23e6b35a'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/web/app.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <p class="kicker">unkernel dojo</p>
+        <h1 id="title">…</h1>
+      </div>
+      <label class="picker">
+        kata
+        <select id="kata" aria-label="Kata to boot"></select>
+      </label>
+      <p class="lede" id="lede"></p>
+      <p class="status" id="status" role="status" data-state="working">Starting…</p>
+    </header>
+    <main>
+      <div id="screen"></div>
+      <div id="overlay" hidden>
+        <div class="panel">
+          <h2 id="overlay-title">Can’t boot</h2>
+          <p id="overlay-body"></p>
+          <button id="reload" type="button">Reload</button>
+        </div>
+      </div>
+    </main>
+    <footer>
+      <span id="hints"></span>
+      <button id="restart" type="button">Restart</button>
+      <a href="/licenses/THIRD-PARTY.md">Licenses</a>
+    </footer>
+    <script type="module" src="/web/boot.mjs"></script>
+  </body>
+</html>

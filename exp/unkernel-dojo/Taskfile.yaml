@@ -1,0 +1,28 @@
+# https://taskfile.dev
+version: '3'
+
+tasks:
+  install:
+    desc: Install the Node dependencies
+    cmds:
+      - npm install
+
+  stage:
+    desc: Build the Go tools, guest images, and vendored assets into staging/
+    cmds:
+      - node scripts/stage.mjs {{.CLI_ARGS}}
+
+  start:
+    desc: Serve the dojo (optional default kata, e.g. task start -- 03-emacs)
+    cmds:
+      - node server.mjs {{.CLI_ARGS}}
+
+  verify:
+    desc: Boot every kata in Node and check its tools, extras, and network
+    cmds:
+      - node scripts/verify.mjs {{.CLI_ARGS}}
+
+  verify:browser:
+    desc: Switch through every kata in headless Chrome
+    cmds:
+      - node scripts/verify-browser.mjs {{.CLI_ARGS}}

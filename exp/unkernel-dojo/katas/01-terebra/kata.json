@@ -1,0 +1,15 @@
+{
+  "title": "terebra",
+  "summary": "terebra on PATH in an aarch64 Alpine guest, with an xterm.js terminal and no guest network.",
+  "tools": [
+    "terebra"
+  ],
+  "terminal": "xterm",
+  "network": false,
+  "guestPackages": [],
+  "memoryMiB": 512,
+  "try": [
+    "terebra --version",
+    "terebra -c 'echo hello-from-guest'"
+  ]
+}
