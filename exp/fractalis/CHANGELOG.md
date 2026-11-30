@@ -8,11 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v0.3.1] - 2026-11-30
 
 ### Changed
-- 4337484 - point dependency list at charm.land v2 modules
-- 6e9edca - migrate to Bubble Tea v2 and Lip Gloss v2
+- 4337484d - point dependency list at charm.land v2 modules
+- 6e9edcab - migrate to Bubble Tea v2 and Lip Gloss v2
 
 ### Fixed
-- 927d43b - use lipgloss built-in colors instead of color names
+- 927d43b2 - use lipgloss built-in colors instead of color names
 
 ## [v0.3.0] - 2026-11-27
 
