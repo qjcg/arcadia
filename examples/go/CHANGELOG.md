@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [unreleased]
 
 ### Changed
+- f7a000b0 - migrate Charm libraries to v2
 - d1b98b35 - Bump go deps
 - 9386ccfc - Format cue files using v0.18.0
 - 6610a6f6 - Update deps
