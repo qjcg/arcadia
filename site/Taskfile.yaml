@@ -5,6 +5,9 @@
 version: '3'
 
 includes:
+  game:
+    taskfile: ../exp/under-the-bridge/Taskfile.yaml
+    dir: ../exp/under-the-bridge
   dojo:
     taskfile: ../exp/unkernel-dojo/Taskfile.yaml
     dir: ../exp/unkernel-dojo
@@ -26,10 +29,8 @@ tasks:
 
   build:game:
     desc: Type-check and build Under the Bridge into exp/under-the-bridge/dist
-    dir: ../exp/under-the-bridge
     cmds:
-      - npm ci
-      - npm run build
+      - task: game:build
 
   build:dojo:
     desc: Stage the Unkernel Dojo and export it into exp/unkernel-dojo/dist
