@@ -18,7 +18,7 @@ go tool task -t site/Taskfile.yaml build
 ```
 
 The result is `_site/`, which is gitignored. Needs Go, Node 24.22 or newer, and
-the dojo's own requirements (Python 3 and erofs-utils with zstd; see the
+the dojo's own requirements (erofs-utils with zstd; see the
 [dojo README][dojo]). The task:
 
 1. `build:game`: `npm ci` and `npm run build` in `exp/under-the-bridge`.
