@@ -1,7 +1,8 @@
 name: Pages
 
 # Builds the landing page, Under the Bridge, and the Unkernel Dojo into one
-# static site and deploys it to GitHub Pages. See site/README.md.
+# static site and deploys it to GitHub Pages. See site/README.md. The build
+# is Go only: no Node or npm.
 #
 # One-time setup: Settings -> Pages -> Build and deployment -> Source:
 # GitHub Actions.
@@ -16,6 +17,10 @@ on:
       - exp/**
       # Every stable command in cmd/ gets a landing-page card too.
       - cmd/**
+      # The build's Go tools (esbuild and tsgo) come from the root
+      # module.
+      - go.mod
+      - go.sum
       - .assets/thomas-cole_1838_dream-of-arcadia.webp
       - .github/workflows/pages.yml
   # Build-only check on pull requests; the deploy job runs on main only.
@@ -26,6 +31,8 @@ on:
       - exp/under-the-bridge/**
       - exp/*/README.md
       - cmd/*/README.md
+      - go.mod
+      - go.sum
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -49,11 +56,6 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
-
-      # Must satisfy exp/unkernel-dojo/package.json engines (>=24.22).
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
 
       # mkfs.erofs and fsck.erofs (with zstd) bake Emacs into the 03-emacs
       # guest image.
