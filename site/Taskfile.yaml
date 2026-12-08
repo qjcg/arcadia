@@ -34,7 +34,6 @@ tasks:
   build:dojo:
     desc: Stage the Unkernel Dojo and export it into exp/unkernel-dojo/dist
     cmds:
-      - task: dojo:install:ci
       - task: dojo:stage
       - task: dojo:export
 
