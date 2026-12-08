@@ -48,10 +48,10 @@ tasks:
       - cp -R ../exp/unkernel-dojo/dist {{.OUT}}/unkernel-dojo
 
   landing:
-    desc: Render the landing page (with a card for every exp/) into _site/
+    desc: Render the landing page (with a card per exp/ and cmd/) into _site/
     cmds:
       - mkdir -p {{.OUT}}/assets
-      - python3 scripts/render-cards.py --template index.html --exp ../exp --out {{.OUT}}/index.html
+      - python3 scripts/render-cards.py --template index.html --exp ../exp --cmd ../cmd --out {{.OUT}}/index.html
       - cp style.css favicon.svg {{.OUT}}/
       - cp ../.assets/thomas-cole_1838_dream-of-arcadia.webp {{.OUT}}/assets/dream-of-arcadia.webp
 

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Fill the landing page with a card for every exp/ folder.
+"""Fill the landing page with a card for every exp/ and cmd/ folder.
 
 Playable experiments (Under the Bridge, Unkernel Dojo) stay hardcoded in
-the template. Every other folder becomes a "source" or "CLI" card linking
-to its tree on GitHub. Titles and blurbs come from each README, or from a
-package comment / main.go when there is no README.
+the template. Every other exp/ folder becomes a "source" or "CLI" card
+linking to its tree on GitHub, and every cmd/ folder (the stable commands)
+becomes a card labelled "Stable command". Titles and blurbs come from each
+README, or from a package comment / main.go when there is no README.
 
 Usage (from site/):
 
   python3 scripts/render-cards.py \\
-      --template index.html --exp ../exp --out ../_site/index.html
+      --template index.html --exp ../exp --cmd ../cmd --out ../_site/index.html
 """
 
 from __future__ import annotations
@@ -20,9 +21,10 @@ import re
 import sys
 from pathlib import Path
 
-GITHUB_TREE = "https://github.com/qjcg/arcadia/tree/main/exp"
+GITHUB_TREE = "https://github.com/qjcg/arcadia/tree/main"
 PLAYABLE = frozenset({"under-the-bridge", "unkernel-dojo"})
-PLACEHOLDER = "<!-- exp-cards -->"
+EXP_PLACEHOLDER = "<!-- exp-cards -->"
+CMD_PLACEHOLDER = "<!-- cmd-cards -->"
 
 # Headings that are sections, not project titles.
 RESERVED_TITLES = frozenset(
@@ -67,7 +69,7 @@ SKIP_LINE = re.compile(
 )
 
 
-def is_cli(folder: Path, blurb: str) -> bool:
+def is_cli_name(folder: Path, blurb: str) -> bool:
     if re.search(r"^A library\b|\bis a library\b", blurb, re.I):
         return False
     if (folder / "main.go").is_file():
@@ -293,15 +295,22 @@ def describe(folder: Path) -> tuple[str, str]:
     return title, blurb
 
 
-def card_html(name: str, title: str, blurb: str, badge: str) -> str:
-    href = f"{GITHUB_TREE}/{name}"
+def card_html(
+    name: str,
+    title: str,
+    blurb: str,
+    badge: str,
+    group: str = "exp",
+    kind: str = "Experiment",
+) -> str:
+    href = f"{GITHUB_TREE}/{group}/{name}"
     return f"""        <li>
           <article class="card card-source">
             <div class="art art-plain" aria-hidden="true">
-              <span>exp/{html.escape(name)}</span>
+              <span>{group}/{html.escape(name)}</span>
             </div>
             <div class="card-body">
-              <p class="kicker">Experiment &middot; {html.escape(badge)}</p>
+              <p class="kicker">{kind} &middot; {html.escape(badge)}</p>
               <h3>
                 <a class="stretch" href="{html.escape(href)}">{html.escape(title)}</a>
               </h3>
@@ -316,28 +325,45 @@ def card_html(name: str, title: str, blurb: str, badge: str) -> str:
         </li>"""
 
 
-def collect(exp_dir: Path) -> list[tuple[str, str, str, str]]:
+def collect(root: Path, badge, skip: frozenset = frozenset()):
+    """One (name, title, blurb, badge) tuple per subfolder of root.
+
+    badge is a label, or a function (folder, blurb) -> label.
+    """
     cards = []
-    for folder in sorted(p for p in exp_dir.iterdir() if p.is_dir()):
-        if folder.name in PLAYABLE or folder.name.startswith("."):
+    if not root.is_dir():
+        return cards
+    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+        if folder.name in skip or folder.name.startswith("."):
             continue
         title, blurb = describe(folder)
-        badge = "CLI" if is_cli(folder, blurb) else "source"
-        cards.append((folder.name, title, blurb, badge))
+        label = badge(folder, blurb) if callable(badge) else badge
+        cards.append((folder.name, title, blurb, label))
     return cards
 
 
-def render(template: str, cards: list[tuple[str, str, str, str]]) -> str:
-    if PLACEHOLDER not in template:
-        raise SystemExit(f"template is missing {PLACEHOLDER}")
-    markup = "\n\n".join(card_html(*c) for c in cards)
-    return template.replace(PLACEHOLDER, markup)
+def cli_or_source(folder: Path, blurb: str) -> str:
+    return "CLI" if is_cli_name(folder, blurb) else "source"
+
+
+def render(template: str, sections) -> str:
+    """sections: placeholder -> list of card_html keyword groups."""
+    for ph, (cards, group, kind) in sections.items():
+        if ph not in template:
+            raise SystemExit(f"template is missing {ph}")
+        markup = "\n\n".join(
+            card_html(name, title, blurb, badge, group=group, kind=kind)
+            for name, title, blurb, badge in cards
+        )
+        template = template.replace(ph, markup)
+    return template
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--template", type=Path, required=True)
     ap.add_argument("--exp", type=Path, required=True)
+    ap.add_argument("--cmd", type=Path, default=Path("../cmd"))
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument(
         "--print",
@@ -345,14 +371,26 @@ def main() -> None:
         help="print the catalog to stdout (still writes --out)",
     )
     args = ap.parse_args()
-    cards = collect(args.exp)
-    html_out = render(args.template.read_text(encoding="utf-8"), cards)
+    exp_cards = collect(args.exp, cli_or_source, PLAYABLE)
+    cmd_cards = collect(args.cmd, cli_or_source)
+    html_out = render(
+        args.template.read_text(encoding="utf-8"),
+        {
+            EXP_PLACEHOLDER: (exp_cards, "exp", "Experiment"),
+            CMD_PLACEHOLDER: (cmd_cards, "cmd", "Stable command"),
+        },
+    )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(html_out, encoding="utf-8")
     if args.print:
-        for name, title, blurb, badge in cards:
-            print(f"{name}\t{badge}\t{title}\t{blurb}")
-        print(f"# {len(cards)} cards -> {args.out}", file=sys.stderr)
+        for group, cards in (("exp", exp_cards), ("cmd", cmd_cards)):
+            for name, title, blurb, badge in cards:
+                print(f"{group}/{name}\t{badge}\t{title}\t{blurb}")
+        print(
+            f"# {len(exp_cards)} exp cards, {len(cmd_cards)} cmd cards"
+            f" -> {args.out}",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":

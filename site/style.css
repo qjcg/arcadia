@@ -205,13 +205,9 @@ main {
 
 .lab-title { margin-top: clamp(2.5rem, 7vw, 4rem); }
 
-.cards-lab {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-}
-
-/* Hide the generated section when the placeholder has not been filled. */
-main:has(> .cards:last-of-type:not(:has(.card))) .lab-title,
-main:has(> .cards:last-of-type:not(:has(.card))) .cards:last-of-type {
+/* Hide a generated section when its placeholder has not been filled. */
+.lab-title:has(+ .cards:not(:has(.card))),
+.lab-title + .cards:not(:has(.card)) {
   display: none;
 }
 
@@ -222,6 +218,11 @@ main:has(> .cards:last-of-type:not(:has(.card))) .cards:last-of-type {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* After .cards, so a lone generated card keeps a column width. */
+.cards.cards-lab {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
 }
 
 .card {
