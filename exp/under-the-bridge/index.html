@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#10161c" />
+    <title>Under the Bridge — Saint-Lambert</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2310161c'/%3E%3Cpath d='M4 22 H28 M6 22 V14 H12 V22 M12 14 L18 22 M18 14 L12 22 M18 22 V14 H26 V22' stroke='%23d7b56d' fill='none' stroke-width='1.6'/%3E%3Ccircle cx='9' cy='12' r='1.4' fill='%23e23d4a'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <section id="title-screen" class="title-screen">
+      <div class="sky" aria-hidden="true">
+        <i class="flake" style="left: 6%"></i>
+        <i class="flake" style="left: 14%; animation-delay: -2s"></i>
+        <i class="flake" style="left: 27%; animation-delay: -5s"></i>
+        <i class="flake" style="left: 39%; animation-delay: -1s"></i>
+        <i class="flake" style="left: 51%; animation-delay: -7s"></i>
+        <i class="flake" style="left: 63%; animation-delay: -3s"></i>
+        <i class="flake" style="left: 74%; animation-delay: -6s"></i>
+        <i class="flake" style="left: 86%; animation-delay: -4s"></i>
+        <i class="flake" style="left: 93%; animation-delay: -8s"></i>
+      </div>
+      <svg class="bridge" viewBox="0 0 760 190" aria-hidden="true">
+        <rect x="0" y="132" width="760" height="58" fill="#0e1c24" />
+        <path d="M0 132 H760" stroke="#d7b56d" stroke-width="3" />
+        <g fill="none" stroke="#d5e2ea" stroke-width="2.2" stroke-linejoin="round">
+          <path d="M70 132 V78 H210 V132 M70 132 L210 78 M70 78 L210 132" />
+          <path d="M210 132 V78 H370 V132 M210 132 L370 78 M210 78 L370 132" />
+          <path d="M370 132 V78 H530 V132 M370 132 L530 78 M370 78 L530 132" />
+          <path d="M530 132 V78 H690 V132 M530 132 L690 78 M530 78 L690 132" />
+          <path d="M70 132 V156 M210 132 V168 M370 132 V168 M530 132 V168 M690 132 V156" stroke="#8aa0aa" />
+        </g>
+        <circle cx="92" cy="74" r="3.5" fill="#e23d4a" />
+        <g>
+          <rect x="22" y="100" width="40" height="32" fill="#1a2830" stroke="#d7b56d" />
+          <rect x="34" y="110" width="12" height="14" fill="#f0c14a" />
+        </g>
+      </svg>
+      <div class="title-copy">
+        <p class="eyebrow">Rive-Sud · South Shore of Montreal</p>
+        <h1>Under the Bridge</h1>
+        <p class="tag">Tu as manqué le dernier train.</p>
+        <p class="lede">
+          A turn-based roguelike under Saint-Lambert. The shops on Avenue Victoria, the lock, the station, and the iron of Pont Victoria — each floor a little farther from the last exo train.
+        </p>
+        <button id="start-btn" type="button" class="primary">Descend</button>
+        <div class="title-grid">
+          <section>
+            <h2>Controls</h2>
+            <ul>
+              <li><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> or <kbd>WASD</kbd> move, bump to attack</li>
+              <li><kbd>Y</kbd><kbd>U</kbd><kbd>B</kbd><kbd>N</kbd> or <kbd>HJKL</kbd> diagonals and vi keys</li>
+              <li><kbd>Space</kbd> wait · <kbd>Enter</kbd> take the stairs</li>
+              <li><kbd>G</kbd> take the return ticket · <kbd>X</kbd> go deeper anyway</li>
+              <li><kbd>1</kbd>–<kbd>0</kbd> use an item · <kbd>?</kbd> help</li>
+              <li>Tap a tile to walk. Tap a neighbour to step.</li>
+            </ul>
+          </section>
+          <section>
+            <h2>The town, downward</h2>
+            <ol class="guide">
+              <li><span>Avenue Victoria</span> shops and orange cones</li>
+              <li><span>Gare Saint-Lambert</span> platforms and the late train</li>
+              <li><span>Parc de la Voie Maritime</span> raccoons and bernaches</li>
+              <li><span>Écluse de Saint-Lambert</span> the seaway lock</li>
+              <li><span>Sous le Pont Victoria</span> iron, ice, a plow</li>
+              <li><span>Vieux-Saint-Lambert</span> snowbanks and the way home</li>
+            </ol>
+          </section>
+        </div>
+        <p class="fine">Family-friendly. Permadeath. Nothing here phones home. Find a billet de retour, then board — or keep descending.</p>
+      </div>
+    </section>
+
+    <section id="play-screen" class="play-screen" hidden>
+      <header class="topbar">
+        <div>
+          <p id="floor-kicker" class="eyebrow">Floor 1</p>
+          <h1 id="floor-name">Avenue Victoria</h1>
+        </div>
+        <div class="top-actions">
+          <button id="sound-btn" type="button">Sound on</button>
+          <button id="help-btn" type="button" aria-label="Help">?</button>
+        </div>
+      </header>
+      <div class="stage">
+        <div id="map-wrap" class="map-wrap">
+          <canvas id="map" aria-label="Dungeon map"></canvas>
+          <div id="banner" class="banner" hidden>
+            <p id="banner-title"></p>
+            <p id="banner-sub"></p>
+          </div>
+          <p id="look" class="look">You.</p>
+        </div>
+        <aside class="side">
+          <div class="panel">
+            <div class="bar-label"><span>HP</span><span id="hp-text">32/32</span></div>
+            <div class="track"><div id="hp-bar" class="fill hp"></div></div>
+            <div class="bar-label"><span id="xp-text">Niveau 1</span><span id="xp-num">0/18</span></div>
+            <div class="track"><div id="xp-bar" class="fill xp"></div></div>
+            <dl class="stats">
+              <div><dt>ATK</dt><dd id="stat-atk">4</dd></div>
+              <div><dt>DEF</dt><dd id="stat-def">0</dd></div>
+              <div><dt>Floor</dt><dd id="stat-floor">1</dd></div>
+              <div><dt>Turns</dt><dd id="stat-turns">0</dd></div>
+            </dl>
+            <p id="seed-line" class="seed-line"></p>
+          </div>
+          <div class="panel gear">
+            <button id="weapon-btn" type="button">Fists</button>
+            <button id="armor-btn" type="button">Thin coat</button>
+          </div>
+          <p id="ticket-callout" class="callout" hidden></p>
+          <div id="inventory" class="inventory"></div>
+          <div class="panel sight-panel">
+            <p class="panel-label">In sight</p>
+            <ul id="sight"></ul>
+          </div>
+          <div class="log-wrap">
+            <p class="panel-label">Station log</p>
+            <ol id="log" aria-live="polite"></ol>
+          </div>
+          <p class="hints">Arrows / WASD · Space wait · Enter stairs · G take · X deeper · 1–0 items</p>
+          <canvas id="minimap" aria-hidden="true"></canvas>
+        </aside>
+        <div class="touch" aria-label="Touch controls">
+        <button type="button" data-dir="0,-1" class="u" aria-label="North">↑</button>
+        <button type="button" data-dir="-1,0" class="l" aria-label="West">←</button>
+        <button type="button" id="pad-wait" class="c" aria-label="Wait">·</button>
+        <button type="button" data-dir="1,0" class="r" aria-label="East">→</button>
+        <button type="button" data-dir="0,1" class="d" aria-label="South">↓</button>
+        <div class="touch-extra">
+          <button type="button" id="pad-down">Stairs</button>
+          <button type="button" id="pad-take">Take</button>
+          <button type="button" id="pad-help">Help</button>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <section id="end-screen" class="overlay" hidden>
+      <div class="sheet">
+        <p id="end-kicker" class="eyebrow">Missed the train</p>
+        <h2 id="end-title">The night keeps the town</h2>
+        <p id="end-cause"></p>
+        <dl id="end-stats" class="end-stats"></dl>
+        <div class="end-actions">
+          <button id="end-same" type="button" class="primary">Same streets</button>
+          <button id="end-new" type="button">A different night</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="help-modal" class="overlay" hidden>
+      <div class="sheet">
+        <p class="eyebrow">How to last the night</p>
+        <h2>Controls</h2>
+        <ul class="help-list">
+          <li>Move with the arrow keys, WASD, or HJKL. Diagonals are Y U B N, and the number pad.</li>
+          <li>Walk into a creature to strike it. Space or period waits a turn.</li>
+          <li>Enter on the stairs goes down. With a billet de retour, Enter boards the train (press it twice). X goes deeper even if you hold the ticket.</li>
+          <li>G picks up the return ticket. Other things are picked up when you step on them.</li>
+          <li>Press 1 through 0, or tap a pocket, to use or equip something. Tap worn gear to put it away.</li>
+          <li>Ice slides you. Lock water is just cold. Fog hides what you have not seen.</li>
+          <li>On a phone, tap a tile to walk there, or use the pad.</li>
+        </ul>
+        <p>Poutine, tire d'érable, and café put you back together. A tuque and a bâton de hockey are worth keeping. An ordre de déneigement shoves everything you can see.</p>
+        <button id="help-close" type="button" class="primary">Back to the street</button>
+      </div>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
