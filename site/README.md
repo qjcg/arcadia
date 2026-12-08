@@ -27,17 +27,17 @@ the dojo's own requirements (Python 3 and erofs-utils with zstd; see the
    `.assets/`, and copies both builds into `_site/`.
 
 Cards for each `exp/` and `cmd/` folder are generated at assemble time by
-`scripts/render-cards.py`, from the folder's README (or a package comment
-when there is no README). Under the Bridge and the Unkernel Dojo keep their
-hand-authored cards and link to the live pages; every other card links to
-the folder on GitHub. The `cmd/` folders are the repo's stable commands, so
+`scripts/render-cards` (a Go program), from the folder's README (or a package
+comment when there is no README). Under the Bridge and the Unkernel Dojo keep
+their hand-authored cards and link to the live pages; every other card links
+to the folder on GitHub. The `cmd/` folders are the repo's stable commands, so
 they get their own "Stable commands" section after the experiments.
 
 To look at the landing page alone, without building the game or the dojo:
 
 ```sh
 go tool task -t site/Taskfile.yaml landing
-python3 -m http.server -d _site
+go run ./exp/servant -p 8000 _site
 ```
 
 The painting and the generated cards only appear in the assembled site.

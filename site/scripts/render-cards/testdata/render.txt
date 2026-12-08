@@ -1,0 +1,56 @@
+# Cards are generated for exp/ and cmd/, playable experiments are skipped.
+exec render-cards -template index.html -exp exp -cmd cmd -out out/index.html -print
+stdout '^exp/alpha\tCLI\tAlpha\tAlpha counts words\. It reads stdin\.$'
+stdout '^exp/lib\tsource\tlib\tA library for counting\.$'
+stdout '^exp/notes\tsource\tnotes\tNo README yet\.$'
+stdout '^exp/tiny\tCLI\ttiny\tprints a greeting\.$'
+stdout '^cmd/beta\tsource\tbeta\tBeta is stable\.$'
+! stdout 'under-the-bridge'
+stderr '# 4 exp cards, 1 cmd cards'
+
+grep 'href="https://github.com/qjcg/arcadia/tree/main/exp/alpha"' out/index.html
+grep 'Experiment &middot; CLI' out/index.html
+grep 'Stable command &middot; source' out/index.html
+grep 'href="https://github.com/qjcg/arcadia/tree/main/cmd/beta"' out/index.html
+grep 'hand-authored' out/index.html
+! grep 'exp-cards|cmd-cards' out/index.html
+
+# A template without a placeholder is an error.
+! exec render-cards -template bad.html -exp exp -cmd cmd -out out/bad.html
+stderr 'template is missing <!-- exp-cards -->'
+
+# Missing flags are an error.
+! exec render-cards
+stderr '-template, -exp and -out are required'
+
+-- index.html --
+<main>
+<p>hand-authored</p>
+<ul><!-- exp-cards --></ul>
+<ul><!-- cmd-cards --></ul>
+</main>
+-- bad.html --
+<main></main>
+-- exp/alpha/README.md --
+# Alpha
+
+Alpha counts words. It reads stdin. Run `alpha` to try it.
+-- exp/alpha/main.go --
+package main
+-- exp/lib/README.md --
+# lib
+
+A library for counting.
+-- exp/notes/NOTES.txt --
+scratch
+-- exp/tiny/main.go --
+// Package main prints a greeting.
+package main
+-- exp/under-the-bridge/README.md --
+# Under the Bridge
+
+A game.
+-- cmd/beta/README.md --
+# beta
+
+Beta is stable.
