@@ -17,5 +17,6 @@
 - [docs](docs): Documentation, including MADR-style ADRs in [docs/adrs](docs/adrs).
 - [examples](examples): Various examples.
 - [exp](exp): Experimental commands. Unstable, may change at any time.
+- [site](site): Landing page and build for the GitHub Pages site, which serves the [Unkernel Dojo](exp/unkernel-dojo) and [Under the Bridge](exp/under-the-bridge) in the browser.
 
 <img src="./.assets/thomas-cole_1834_the-arcadian-or-pastoral-state.webp" alt="Thomas Cole, The Arcadian or Pastoral State" style="display:block;margin:0 auto;" width="900" />
