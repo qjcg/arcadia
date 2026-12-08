@@ -5,7 +5,7 @@ whole site together. The live site is at `https://qjcg.github.io/arcadia/`.
 
 | Path                | What it is                            |
 | ------------------- | ------------------------------------- |
-| `/`                 | Landing page, with a card per `exp/`  |
+| `/`                 | Landing page, cards per `exp/`, `cmd/` |
 | `/under-the-bridge` | The Saint-Lambert roguelike (Vite)    |
 | `/unkernel-dojo`    | The dojo's static export              |
 
@@ -18,7 +18,7 @@ go tool task -t site/Taskfile.yaml build
 ```
 
 The result is `_site/`, which is gitignored. Needs Go, Node 24.22 or newer, and
-the dojo's own requirements (Python 3 and erofs-utils with zstd; see the
+the dojo's own requirements (erofs-utils with zstd; see the
 [dojo README][dojo]). The task:
 
 1. `build:game`: `npm ci` and `npm run build` in `exp/under-the-bridge`.
@@ -26,17 +26,18 @@ the dojo's own requirements (Python 3 and erofs-utils with zstd; see the
 3. `assemble`: renders the landing page, copies the painting from
    `.assets/`, and copies both builds into `_site/`.
 
-Cards for each `exp/` folder are generated at assemble time by
-`scripts/render-cards.py`, from the folder's README (or a package comment
-when there is no README). Under the Bridge and the Unkernel Dojo keep their
-hand-authored cards and link to the live pages; every other card links to
-the folder on GitHub.
+Cards for each `exp/` and `cmd/` folder are generated at assemble time by
+`scripts/render-cards` (a Go program), from the folder's README (or a package
+comment when there is no README). Under the Bridge and the Unkernel Dojo keep
+their hand-authored cards and link to the live pages; every other card links
+to the folder on GitHub. The `cmd/` folders are the repo's stable commands, so
+they get their own "Stable commands" section after the experiments.
 
 To look at the landing page alone, without building the game or the dojo:
 
 ```sh
 go tool task -t site/Taskfile.yaml landing
-python3 -m http.server -d _site
+go run ./exp/servant -p 8000 _site
 ```
 
 The painting and the generated cards only appear in the assembled site.

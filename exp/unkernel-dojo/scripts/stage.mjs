@@ -3,6 +3,7 @@
 //   licenses/  their notices
 //   bin/       the Go tools, cross-compiled for linux/arm64 from this checkout
 //   distros/   the stock Alpine image, plus one per kata with extra packages
+//              (baked by scripts/build-image, a Go program)
 //
 // usage: node scripts/stage.mjs [kata ...] [--force]
 // With no kata, stages all of them. --force rebuilds the guest images.
@@ -88,10 +89,10 @@ for (const kata of katas.filter((k) => k.guestPackages.length)) {
     console.log(`keeping ${path.relative(DOJO, out)} (${kata.guestPackages.join(" ")})`);
     continue;
   }
-  const pyArgs = [path.join(DOJO, "scripts", "build-image.py"), "--base", stock, "--out", out];
-  for (const pkg of kata.guestPackages) pyArgs.push("--package", pkg);
-  for (const pattern of kata.guestPrune || []) pyArgs.push("--prune", pattern);
-  run("python3", pyArgs);
+  const imageArgs = ["run", "./exp/unkernel-dojo/scripts/build-image", "-base", stock, "-out", out];
+  for (const pkg of kata.guestPackages) imageArgs.push("-package", pkg);
+  for (const pattern of kata.guestPrune || []) imageArgs.push("-prune", pattern);
+  run("go", imageArgs, { cwd: REPO });
   await writeFile(stamp, want);
 }
 console.log("stage done");

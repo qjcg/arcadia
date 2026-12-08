@@ -19,9 +19,8 @@ menu at the top picks the kata to boot. Each kata is one step of the build-up:
 
 ## Run
 
-Needs Node 24.22 or newer (the kernel needs JSPI), Go, Python 3, and
-erofs-utils with zstd (`mkfs.erofs`, `fsck.erofs`) for katas with extra
-guest packages.
+Needs Node 24.22 or newer (the kernel needs JSPI), Go, and erofs-utils with
+zstd (`mkfs.erofs`, `fsck.erofs`) for katas with extra guest packages.
 
 ```sh
 npm install
@@ -78,14 +77,17 @@ server builds from the `kata.json` files.
   - Cross-compiles each tool from this checkout with
     `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath
     -ldflags='-s -w'`.
-  - Fetches unkernel's stock Alpine image, and runs `build-image.py` for
+  - Fetches unkernel's stock Alpine image, and runs `build-image` for
     katas with `guestPackages`. That image is rebuilt only when its package
     list changes, or with `--force`.
-- `scripts/build-image.py`: extracts the stock erofs image, resolves the
-  packages' dependencies from the matching Alpine release's aarch64
-  APKINDEX, unpacks them on top, and repacks with unkernel's `KWDISTRO`
-  header. The Emacs image is about 32 MiB against 4 MiB stock. The page
-  prefetches 8 MiB and reads the rest on demand.
+- `scripts/build-image` (Go; run it from the repository root with
+  `go run ./exp/unkernel-dojo/scripts/build-image`): extracts the stock erofs
+  image, resolves the packages' dependencies from the matching Alpine
+  release's aarch64 APKINDEX, unpacks them on top, and repacks with
+  unkernel's `KWDISTRO` header. `MKFS_EROFS`, `FSCK_EROFS` and
+  `ALPINE_MIRROR` override the tools and the mirror. The Emacs image is about
+  32 MiB against 4 MiB stock. The page prefetches 8 MiB and reads the rest on
+  demand.
 - `scripts/wisp.mjs`: the [Wisp] v1 proxy behind `/wisp/`.
 - `scripts/verify.mjs [kata ...]`: boots each kata in Node through the SDK
   and checks `command -v` and a version command for every tool, the kata's
