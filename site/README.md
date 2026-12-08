@@ -6,7 +6,7 @@ whole site together. The live site is at `https://qjcg.github.io/arcadia/`.
 | Path                | What it is                            |
 | ------------------- | ------------------------------------- |
 | `/`                 | Landing page, cards per `exp/`, `cmd/` |
-| `/under-the-bridge` | The Saint-Lambert roguelike (Vite)    |
+| `/under-the-bridge` | The Saint-Lambert roguelike           |
 | `/unkernel-dojo`    | The dojo's static export              |
 
 ## Build
@@ -17,12 +17,14 @@ From the repository root:
 go tool task -t site/Taskfile.yaml build
 ```
 
-The result is `_site/`, which is gitignored. Needs Go, Node 24.22 or newer, and
-the dojo's own requirements (erofs-utils with zstd; see the
-[dojo README][dojo]). The task:
+The result is `_site/`, which is gitignored. Needs Go and the dojo's own
+requirements (erofs-utils with zstd; see the [dojo README][dojo]). There is no
+Node or npm step; only code that runs in the browser is JavaScript or
+TypeScript. The task:
 
-1. `build:game`: `npm ci` and `npm run build` in `exp/under-the-bridge`.
-2. `build:dojo`: `npm ci`, `stage` and `export` in `exp/unkernel-dojo`.
+1. `build:game`: type-checks Under the Bridge with tsgo and bundles it with
+   esbuild's Go API (`exp/under-the-bridge/scripts/bundle`).
+2. `build:dojo`: `stage` and `export` in `exp/unkernel-dojo` (Go programs).
 3. `assemble`: renders the landing page, copies the painting from
    `.assets/`, and copies both builds into `_site/`.
 
@@ -56,8 +58,8 @@ GitHub Actions.
 
 ## Notes
 
-- The game uses a relative Vite `base`, and the dojo export uses relative
-  URLs, so both work under `/arcadia/`.
+- The game build and the dojo export both use relative URLs, so both work
+  under `/arcadia/`.
 - The dojo needs cross-origin isolation, which Pages cannot send as headers;
   its export installs a service worker instead. Details are in the
   [dojo README][dojo].

@@ -1,0 +1,43 @@
+# https://taskfile.dev
+#
+# Under the Bridge builds with Go only: esbuild (as a Go library) bundles the
+# TypeScript, tsgo (TypeScript's Go port, a tool in the root go.mod)
+# type-checks it, and goja runs the headless playthrough.
+version: '3'
+
+tasks:
+  default:
+    cmds:
+      - task: dev
+
+  check:
+    desc: Type-check src/ and tests/ with tsgo
+    cmds:
+      - go tool tsgo --noEmit -p .
+
+  build:
+    desc: Type-check and build into dist/
+    cmds:
+      - task: check
+      - go run ./scripts/bundle
+
+  build:single:
+    desc: Type-check and build one self-contained HTML file into dist-single/
+    cmds:
+      - task: check
+      - go run ./scripts/bundle -single
+
+  dev:
+    desc: Serve a development build that rebuilds on every page load
+    cmds:
+      - go run ./scripts/bundle -serve 127.0.0.1:5173
+
+  preview:
+    desc: Serve dist/ (run task build first)
+    cmds:
+      - go run ../servant -p 4173 dist
+
+  test:
+    desc: Run the headless playthrough (in goja, no Node)
+    cmds:
+      - go test ./tests
