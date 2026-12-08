@@ -36,10 +36,10 @@ function addStylesheet(href) {
 }
 
 async function openXterm(screen) {
-  addStylesheet("/vendor/xterm/xterm.css");
+  addStylesheet("vendor/xterm/xterm.css");
   const [{ Terminal }, { FitAddon }] = await Promise.all([
-    import("/vendor/xterm/xterm.mjs"),
-    import("/vendor/xterm/addon-fit.mjs"),
+    import("../vendor/xterm/xterm.mjs"),
+    import("../vendor/xterm/addon-fit.mjs"),
   ]);
   const term = new Terminal({ ...options, lineHeight: 1.15 });
   const fit = new FitAddon();
@@ -51,7 +51,7 @@ async function openXterm(screen) {
 }
 
 async function openGhostty(screen, kata) {
-  const { FitAddon, Terminal, init } = await import("/vendor/ghostty/ghostty-web.js");
+  const { FitAddon, Terminal, init } = await import("../vendor/ghostty/ghostty-web.js");
   await init();
   const term = new Terminal(options);
   const fit = new FitAddon();

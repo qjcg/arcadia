@@ -1,0 +1,361 @@
+/* Arcadia: pastoral oil painting meets retro arcade cabinet.
+   Self-contained: system fonts only, no scripts, no external requests. */
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #f3ecdb;
+  --bg-2: #eadfc4;
+  --ink: #26261b;
+  --muted: #5e5a46;
+  --card: #fffaf0;
+  --line: #cdbf9a;
+  --moss: #45602c;
+  --accent: #a8431f;
+  --gold: #b9811a;
+  --shadow: #26261b;
+  --on-accent: #fffaf0;
+
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua",
+    Georgia, serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", "Source Code Pro", Menlo,
+    Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11140d;
+    --bg-2: #181c12;
+    --ink: #ece5d0;
+    --muted: #a8a28c;
+    --card: #1a1e14;
+    --line: #2f3624;
+    --moss: #b7c77a;
+    --accent: #e6b35a;
+    --gold: #e6b35a;
+    --shadow: #000;
+    --on-accent: #14160f;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at 50% -10%, var(--bg-2), transparent 60%),
+    var(--bg);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 1.0625rem;
+  line-height: 1.55;
+}
+
+a { color: inherit; }
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.skip {
+  position: absolute;
+  left: 0.75rem;
+  top: -4rem;
+  z-index: 10;
+  padding: 0.5rem 0.9rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+.skip:focus { top: 0.75rem; }
+
+/* ------------------------------------------------------------- hero */
+
+.hero {
+  position: relative;
+  isolation: isolate;
+  color: #f6f1e1;
+  background:
+    linear-gradient(180deg, rgb(12 14 8 / 0.55) 0%, rgb(12 14 8 / 0.25) 38%,
+      rgb(12 14 8 / 0.78) 100%),
+    url("assets/dream-of-arcadia.webp") center 38% / cover no-repeat,
+    linear-gradient(160deg, #2d3a22, #6d7a3c 55%, #c9a24e);
+  border-bottom: 4px solid var(--accent);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: 1rem 1.25rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-weight: 700;
+}
+
+.topbar-link {
+  text-decoration: none;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid rgb(246 241 225 / 0.5);
+  background: rgb(12 14 8 / 0.35);
+}
+.topbar-link:hover { background: rgb(12 14 8 / 0.6); }
+
+.hero-body {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: clamp(3rem, 12vw, 8rem) 1.25rem clamp(2.5rem, 8vw, 5rem);
+}
+
+.coin {
+  display: inline-block;
+  margin: 0 0 1rem;
+  padding: 0.25rem 0.6rem;
+  border: 2px solid #e6b35a;
+  color: #e6b35a;
+  background: rgb(12 14 8 / 0.5);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  animation: blink 1.6s steps(2, jump-none) infinite;
+}
+
+@keyframes blink { 50% { opacity: 0.7; } }
+
+h1 {
+  margin: 0;
+  font-weight: 500;
+  font-size: clamp(3.5rem, 13vw, 7.5rem);
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+  text-shadow: 0 2px 0 rgb(0 0 0 / 0.35), 0 6px 40px rgb(0 0 0 / 0.55);
+}
+
+.tagline {
+  max-width: 34rem;
+  margin: 1.25rem 0 0;
+  font-size: clamp(1.1rem, 2.6vw, 1.45rem);
+  font-style: italic;
+  line-height: 1.4;
+  text-shadow: 0 1px 12px rgb(0 0 0 / 0.6);
+}
+
+.sub {
+  max-width: 34rem;
+  margin: 0.9rem 0 0;
+  color: rgb(246 241 225 / 0.85);
+  text-shadow: 0 1px 10px rgb(0 0 0 / 0.6);
+}
+
+/* ------------------------------------------------------------- main */
+
+main {
+  flex: 1;
+  width: 100%;
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: clamp(2rem, 6vw, 3.5rem) 1.25rem 3rem;
+}
+
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 0 0 1.75rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.section-title::before,
+.section-title::after {
+  content: "";
+  flex: 1;
+  height: 0;
+  border-top: 2px dotted var(--line);
+}
+.section-title::before { flex: 0 0 2rem; }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: clamp(1.25rem, 3vw, 2rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 2px solid var(--ink);
+  box-shadow: 6px 6px 0 var(--shadow);
+  transition: transform 0.12s steps(3), box-shadow 0.12s steps(3);
+}
+
+.card:hover,
+.card:focus-within {
+  transform: translate(-3px, -3px);
+  box-shadow: 9px 9px 0 var(--accent);
+}
+
+.art {
+  border-bottom: 2px solid var(--ink);
+  background: #14160f;
+  line-height: 0;
+}
+.art svg { display: block; width: 100%; height: auto; aspect-ratio: 320 / 168; }
+
+.card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 1.25rem 1.35rem 1.4rem;
+}
+
+.kicker {
+  margin: 0 0 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+h3 {
+  margin: 0 0 0.6rem;
+  font-weight: 500;
+  font-size: 1.85rem;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.card-body p { margin: 0 0 1rem; }
+.card-body .kicker { margin-bottom: 0.35rem; }
+
+code {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  padding: 0.05em 0.3em;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+/* The whole card is the link; the heading link stretches over it. */
+.stretch { text-decoration: none; }
+.stretch::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 1.25rem;
+  padding: 0;
+  list-style: none;
+}
+.chips li {
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+}
+
+.cta { margin: auto 0 0; }
+.card-body .cta { margin-bottom: 0; }
+
+.btn {
+  display: inline-block;
+  padding: 0.55rem 1rem;
+  background: var(--moss);
+  color: var(--on-accent);
+  border: 2px solid var(--ink);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.btn b { display: inline-block; transition: transform 0.12s steps(3); }
+.card:hover .btn b,
+.card:focus-within .btn b { transform: translateX(4px); }
+
+.card-game .btn { background: var(--accent); }
+
+.source {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.9rem;
+  z-index: 2;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-underline-offset: 0.2em;
+}
+.source:hover { color: var(--ink); }
+
+/* ----------------------------------------------------------- footer */
+
+.footer {
+  padding: 1.75rem 1.25rem 2.25rem;
+  border-top: 2px dotted var(--line);
+  text-align: center;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.7;
+}
+.footer p { margin: 0; }
+.footer .credit { font-family: var(--serif); font-size: 0.85rem; }
+.footer a { text-underline-offset: 0.2em; }
+
+/* ------------------------------------------------------------ misc */
+
+@media (max-width: 480px) {
+  .topbar { font-size: 0.7rem; }
+  h3 { font-size: 1.6rem; }
+  .source { position: static; align-self: flex-end; margin: -0.5rem 1rem 0.9rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coin { animation: none; }
+  .card, .btn b { transition: none; }
+  .card:hover, .card:focus-within { transform: none; }
+}
+
+@media (forced-colors: active) {
+  .card { border: 2px solid CanvasText; box-shadow: none; }
+  .btn { border: 2px solid ButtonText; }
+}

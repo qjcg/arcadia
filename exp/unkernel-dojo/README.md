@@ -42,12 +42,13 @@ unkernel-dojo/
   index.html         the shell page with the kata menu
   server.mjs         serves every kata; headers, Range, Wisp proxy
   web/               shared page code: boot.mjs, terminal.mjs, app.css
-  scripts/           shared builds and checks
+  scripts/           shared builds and checks, and the static export
   katas/
     01-terebra/      kata.json + about.html
     02-quartet/
     03-emacs/
   staging/           build output, gitignored
+  dist/              static export, gitignored
 ```
 
 A kata is a folder with a `kata.json` and an optional `about.html` (the
@@ -94,18 +95,39 @@ server builds from the `kata.json` files.
   page in headless Chrome (`CHROME` overrides the path), switches to each
   kata through the menu, and checks that the page is cross-origin isolated,
   the guest reaches ready, and the tools are on `PATH`.
+- `scripts/export.mjs [--out DIR]`: writes the staged dojo as plain files
+  into `dist/` (see [Static export](#static-export)).
+- `scripts/coi.js`: the service worker the export uses for cross-origin
+  isolation.
 
 The same steps are in `Taskfile.yaml` (`task stage`, `task start`,
-`task verify`, `task verify:browser`).
+`task verify`, `task verify:browser`, `task export`).
 
 ## Hosting
 
-Every response sends `Cross-Origin-Opener-Policy: same-origin`,
+`node server.mjs` sends `Cross-Origin-Opener-Policy: same-origin`,
 `Cross-Origin-Embedder-Policy: require-corp` and
-`Cross-Origin-Resource-Policy: same-origin`, and files answer HTTP Range.
-Browsers cannot open TCP sockets, so guest networking needs the Wisp proxy
-running next to the page. A static host can serve `01-terebra`, but the
-networked katas need `node server.mjs` (or another Wisp server) in front.
+`Cross-Origin-Resource-Policy: same-origin` on every response, and files
+answer HTTP Range. Browsers cannot open TCP sockets, so guest networking
+needs the Wisp proxy running next to the page.
+
+### Static export
+
+`task export` (after `task stage`) writes the same layout as plain files into
+`dist/`, for a host that only serves files, such as GitHub Pages. Every URL in
+the page is relative, so the folder can be served from any subpath. Two things
+a file host cannot do are worked around:
+
+- Headers: `coi.js` is installed as a service worker that adds the three
+  isolation headers, and the page reloads once on the first visit. It needs
+  HTTPS or `localhost`.
+- Wisp: katas that want networking are exported with it off, and the page
+  header says so. The `wget` hints are dropped.
+
+The static page opens `01-terebra`, the lightest kata, when the URL has no
+`?kata=`. The repository's Pages workflow
+([`pages.yml`](../../.github/workflows/pages.yml)) builds and publishes this
+export next to Under the Bridge; see the [site README](../../site/README.md).
 
 ## Credits
 

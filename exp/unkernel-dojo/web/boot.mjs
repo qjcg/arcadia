@@ -2,8 +2,8 @@
 // The choice lives in ?kata=, so it is shareable and survives a refresh;
 // switching katas reloads the page with the new query.
 
-import { MemoryFs, checkSupport, createKernel } from "/vendor/unkernel/web.mjs";
-import { openTerminal } from "/web/terminal.mjs";
+import { MemoryFs, checkSupport, createKernel } from "../vendor/unkernel/web.mjs";
+import { openTerminal } from "./terminal.mjs";
 
 const $ = (sel) => document.querySelector(sel);
 const statusEl = $("#status");
@@ -31,12 +31,13 @@ $("#reload").onclick = () => location.reload();
 $("#restart").onclick = () => location.reload();
 
 function wispUrl() {
-  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${scheme}//${location.host}/wisp/`;
+  const url = new URL("wisp/", location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
 }
 
 async function pickKata() {
-  const { default: fallback, katas } = await (await fetch("/katas.json")).json();
+  const { default: fallback, katas } = await (await fetch("katas.json")).json();
   const asked = new URLSearchParams(location.search).get("kata");
   const kata = katas.find((k) => k.name === asked) || katas.find((k) => k.name === fallback) || katas.at(-1);
 
@@ -50,8 +51,13 @@ async function pickKata() {
 
   document.title = `${kata.title} — unkernel dojo`;
   $("#title").textContent = kata.title;
-  const about = await fetch(`/katas/${kata.name}/about.html`);
+  const about = await fetch(`katas/${kata.name}/about.html`);
   $("#lede").innerHTML = about.ok ? await about.text() : kata.summary;
+  if (kata.note) {
+    const note = document.createElement("em");
+    note.textContent = ` ${kata.note}`;
+    $("#lede").append(note);
+  }
   const hints = $("#hints");
   for (const hint of kata.try || []) {
     const span = document.createElement("span");
@@ -67,8 +73,8 @@ async function loadTools(tools) {
   const files = {};
   let done = 0;
   await Promise.all(tools.map(async (name) => {
-    const response = await fetch(`/bin/${name}`);
-    if (!response.ok) throw new Error(`GET /bin/${name} failed (${response.status})`);
+    const response = await fetch(`bin/${name}`);
+    if (!response.ok) throw new Error(`GET bin/${name} failed (${response.status})`);
     files[name] = new Uint8Array(await response.arrayBuffer());
     done += 1;
     setStatus(`Loading tools (${done}/${tools.length})`, "working");
@@ -117,6 +123,9 @@ async function boot() {
   window.__kata = kata;
 
   setStatus("Checking this browser", "working");
+  // A static export isolates the page with a service worker (scripts/coi.js);
+  // wait for it, which reloads the page on success.
+  if (!crossOriginIsolated && window.coiReady) await window.coiReady;
   const support = await checkSupport();
   if (!support.ok) {
     fail("This browser can’t run the kernel", support.problems.join("\n"));
@@ -147,7 +156,7 @@ async function boot() {
   let vm;
   try {
     vm = await createKernel({
-      distro: `/distros/${kata.image}`,
+      distro: `distros/${kata.image}`,
       memoryMiB: memory,
       memoryFallbackMiB: [384, 256].filter((m) => m < memory),
       worker: true,
