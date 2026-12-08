@@ -153,6 +153,7 @@ def main():
         work = Path(tmp)
         tree = work / "tree"
         print("extract", args.base)
+        tree.mkdir()
         subprocess.check_call([FSCK, f"--extract={tree}", "--overwrite", str(args.base)])
         version = (tree / "etc" / "alpine-release").read_text().strip()
         release = "v" + ".".join(version.split(".")[:2])
