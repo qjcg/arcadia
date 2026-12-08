@@ -5,7 +5,7 @@ whole site together. The live site is at `https://qjcg.github.io/arcadia/`.
 
 | Path                | What it is                            |
 | ------------------- | ------------------------------------- |
-| `/`                 | This directory's `index.html` and CSS |
+| `/`                 | Landing page, with a card per `exp/`  |
 | `/under-the-bridge` | The Saint-Lambert roguelike (Vite)    |
 | `/unkernel-dojo`    | The dojo's static export              |
 
@@ -23,12 +23,25 @@ the dojo's own requirements (Python 3 and erofs-utils with zstd; see the
 
 1. `build:game`: `npm ci` and `npm run build` in `exp/under-the-bridge`.
 2. `build:dojo`: `npm ci`, `stage` and `export` in `exp/unkernel-dojo`.
-3. `assemble`: copies the landing page, the painting from `.assets/`, and
-   both builds into `_site/`.
+3. `assemble`: renders the landing page, copies the painting from
+   `.assets/`, and copies both builds into `_site/`.
 
-To look at the page alone, serve this directory (it needs no build), for
-example with `python3 -m http.server -d site`. The painting only appears in
-the assembled site.
+Cards for each `exp/` folder are generated at assemble time by
+`scripts/render-cards.py`, from the folder's README (or a package comment
+when there is no README). Under the Bridge and the Unkernel Dojo keep their
+hand-authored cards and link to the live pages; every other card links to
+the folder on GitHub.
+
+To look at the landing page alone, without building the game or the dojo:
+
+```sh
+go tool task -t site/Taskfile.yaml landing
+python3 -m http.server -d _site
+```
+
+The painting and the generated cards only appear in the assembled site.
+Serving `site/` directly shows the two playable cards and hides the empty
+lab section.
 
 ## Deploy
 

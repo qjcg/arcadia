@@ -43,10 +43,17 @@ tasks:
     cmds:
       - rm -rf {{.OUT}}
       - mkdir -p {{.OUT}}/assets
-      - cp index.html style.css favicon.svg {{.OUT}}/
-      - cp ../.assets/thomas-cole_1838_dream-of-arcadia.webp {{.OUT}}/assets/dream-of-arcadia.webp
+      - task: landing
       - cp -R ../exp/under-the-bridge/dist {{.OUT}}/under-the-bridge
       - cp -R ../exp/unkernel-dojo/dist {{.OUT}}/unkernel-dojo
+
+  landing:
+    desc: Render the landing page (with a card for every exp/) into _site/
+    cmds:
+      - mkdir -p {{.OUT}}/assets
+      - python3 scripts/render-cards.py --template index.html --exp ../exp --out {{.OUT}}/index.html
+      - cp style.css favicon.svg {{.OUT}}/
+      - cp ../.assets/thomas-cole_1838_dream-of-arcadia.webp {{.OUT}}/assets/dream-of-arcadia.webp
 
   clean:
     desc: Remove _site/ and the game and dojo build output

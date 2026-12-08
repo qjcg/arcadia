@@ -166,6 +166,12 @@ h1 {
   text-shadow: 0 1px 10px rgb(0 0 0 / 0.6);
 }
 
+.hero code {
+  background: rgb(12 14 8 / 0.45);
+  border-color: rgb(246 241 225 / 0.35);
+  color: inherit;
+}
+
 /* ------------------------------------------------------------- main */
 
 main {
@@ -196,6 +202,18 @@ main {
   border-top: 2px dotted var(--line);
 }
 .section-title::before { flex: 0 0 2rem; }
+
+.lab-title { margin-top: clamp(2.5rem, 7vw, 4rem); }
+
+.cards-lab {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+
+/* Hide the generated section when the placeholder has not been filled. */
+main:has(> .cards:last-of-type:not(:has(.card))) .lab-title,
+main:has(> .cards:last-of-type:not(:has(.card))) .cards:last-of-type {
+  display: none;
+}
 
 .cards {
   display: grid;
@@ -325,6 +343,37 @@ code {
   text-underline-offset: 0.2em;
 }
 .source:hover { color: var(--ink); }
+
+.art-plain {
+  display: flex;
+  align-items: flex-end;
+  aspect-ratio: 320 / 80;
+  padding: 0.9rem 1.2rem;
+  background:
+    repeating-linear-gradient(
+      -16deg,
+      transparent 0 10px,
+      rgb(230 179 90 / 0.04) 10px 11px
+    ),
+    linear-gradient(165deg, #2d3a22, #14160f 70%);
+  color: #e6b35a;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.card-source .btn {
+  background: transparent;
+  color: var(--ink);
+}
+
+.card-source:hover .btn,
+.card-source:focus-within .btn {
+  background: var(--moss);
+  color: var(--on-accent);
+}
 
 /* ----------------------------------------------------------- footer */
 
