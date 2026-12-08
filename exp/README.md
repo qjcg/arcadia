@@ -9,4 +9,5 @@ independent modules start here and enter `cmd/` only at v1.0.0. See
 [`docs/agents/command-lifecycle.md`](../docs/agents/command-lifecycle.md).
 
 [`under-the-bridge`](under-the-bridge/) is a browser roguelike set in
-Saint-Lambert. It is a Vite + TypeScript web game, not a Go module.
+Saint-Lambert. It is a TypeScript web game with no module of its own; it
+builds and tests with Go tools (esbuild, tsgo and goja) from the root module.

@@ -12,23 +12,42 @@ Family-friendly. Nothing phones home.
 ## Play
 
 ```bash
-cd exp/under-the-bridge && npm install && npm run dev
+cd exp/under-the-bridge && go tool task dev
 ```
 
-Open the URL Vite prints (usually http://127.0.0.1:5173). Add
-`?seed=4` to walk the same streets twice.
+Open http://127.0.0.1:5173. The dev server rebuilds on every page load,
+so a refresh picks up changes. Add `?seed=4` to walk the same streets
+twice.
 
 A static build:
 
 ```bash
-cd exp/under-the-bridge && npm run build
-cd exp/under-the-bridge && npm run preview
+cd exp/under-the-bridge && go tool task build
+cd exp/under-the-bridge && go tool task preview
 ```
 
 The built files land in `dist/`. Any static host can serve that
-folder. `npm test` (from `exp/under-the-bridge`) runs a headless
-playthrough of generation, combat, items, stairs, and the train
-home.
+folder. `go tool task build:single` writes one self-contained file,
+`dist-single/under-the-bridge.html`, with the script and styles
+inlined.
+
+## Build and test
+
+The game is TypeScript that runs in the browser, but its tooling is
+Go, with no Node or npm:
+
+- `scripts/bundle` bundles `src/main.ts` and `src/style.css` with
+  esbuild's Go API and writes `index.html` with relative URLs (base
+  `./`), so the build works from any subpath. `-single` inlines
+  everything; `-serve ADDR` is the dev server.
+- `go tool tsgo --noEmit -p .` type-checks `src/` and `tests/` with
+  tsgo, TypeScript's Go port, a tool in the root `go.mod`
+  (`go tool task check`).
+- `go test ./tests` (or `go tool task test`) runs the headless
+  playthrough in `tests/playthrough.ts`: generation, combat, items,
+  stairs, the train home, and a bot that plays several seeded runs
+  down to the park and deeper. esbuild bundles it with the game code
+  it imports, and goja, a JavaScript engine in Go, runs it.
 
 ## How to last the night
 

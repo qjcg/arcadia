@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+import * as assert from "./assert";
 import { takeTurn } from "../src/bot";
 import { clearLine, computeFov } from "../src/fov";
 import {
@@ -306,7 +306,6 @@ check("deeper streets stay playable", () => {
 });
 
 if (failures.length > 0) {
-  console.error(`\n${failures.length} failed`);
-  process.exit(1);
+  throw new Error(`${failures.length} failed:\n${failures.join("\n")}`);
 }
 console.log("\nAll playthrough checks passed.");
