@@ -14,6 +14,8 @@ on:
       # Every experiment gets a landing-page card, and the dojo builds some of
       # their Go tools into its guest.
       - exp/**
+      # Every stable command in cmd/ gets a landing-page card too.
+      - cmd/**
       - .assets/thomas-cole_1838_dream-of-arcadia.webp
       - .github/workflows/pages.yml
   # Build-only check on pull requests; the deploy job runs on main only.
@@ -23,6 +25,7 @@ on:
       - exp/unkernel-dojo/**
       - exp/under-the-bridge/**
       - exp/*/README.md
+      - cmd/*/README.md
       - .github/workflows/pages.yml
   workflow_dispatch:
 
