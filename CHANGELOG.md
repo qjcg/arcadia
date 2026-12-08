@@ -5,10 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.55.0] - 2026-12-08
+
+### Added
+- 74be452 - add a landing-page card for every exp (#29)
+
 ## [v0.54.0] - 2026-12-08
 
 ### Added
-- 63466fd - publish the Unkernel Dojo and Under the Bridge on GitHub Pages (#28)
+- 63466fd3 - publish the Unkernel Dojo and Under the Bridge on GitHub Pages (#28)
 
 ## [v0.53.0] - 2026-11-30
 
