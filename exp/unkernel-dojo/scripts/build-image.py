@@ -34,6 +34,23 @@ PREFETCH = 8 * 1024 * 1024
 HEADER = 128
 
 
+def fsck_extract_cmd(tree: Path, image: Path):
+    """The fsck.erofs command line that unpacks image into tree.
+
+    erofs-utils 1.9.0-1.9.1 (Ubuntu 26.04) has a bug: when the image uses
+    fragments, a bare --extract also extracts the packed inode, and it does
+    so onto the extract path itself, leaving a regular file where the root
+    directory belongs ("path is not a directory"). Naming the root with
+    --path=/ skips that step. --path only exists from 1.9, so older tools
+    (1.8.x) get the plain form, which works there.
+    """
+    help_text = subprocess.run([FSCK, "--help"], capture_output=True, text=True)
+    cmd = [FSCK, f"--extract={tree}", "--overwrite"]
+    if "--path" in help_text.stdout + help_text.stderr:
+        cmd.append("--path=/")
+    return cmd + [str(image)]
+
+
 def load_indexes(work: Path, release: str):
     pkgs, provides = {}, {}
     for repo in ("main", "community"):
@@ -153,8 +170,7 @@ def main():
         work = Path(tmp)
         tree = work / "tree"
         print("extract", args.base)
-        tree.mkdir()
-        subprocess.check_call([FSCK, f"--extract={tree}", "--overwrite", str(args.base)])
+        subprocess.check_call(fsck_extract_cmd(tree, args.base))
         version = (tree / "etc" / "alpine-release").read_text().strip()
         release = "v" + ".".join(version.split(".")[:2])
         print("alpine", version, "->", release)
