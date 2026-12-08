@@ -7,6 +7,11 @@ tasks:
     cmds:
       - npm install
 
+  install:ci:
+    desc: Install the Node dependencies from the lockfile (CI)
+    cmds:
+      - npm ci
+
   stage:
     desc: Build the Go tools, guest images, and vendored assets into staging/
     cmds:
@@ -26,3 +31,8 @@ tasks:
     desc: Switch through every kata in headless Chrome
     cmds:
       - node scripts/verify-browser.mjs {{.CLI_ARGS}}
+
+  export:
+    desc: Export the staged dojo as a static site into dist/ (see README)
+    cmds:
+      - node scripts/export.mjs {{.CLI_ARGS}}
