@@ -1,0 +1,83 @@
+name: Pages
+
+# Builds the landing page, Under the Bridge, and the Unkernel Dojo into one
+# static site and deploys it to GitHub Pages. See site/README.md.
+#
+# One-time setup: Settings -> Pages -> Build and deployment -> Source:
+# GitHub Actions.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - exp/unkernel-dojo/**
+      - exp/under-the-bridge/**
+      # The dojo builds these Go tools into its guest.
+      - exp/terebra/**
+      - exp/pavona/**
+      - exp/fractalis/**
+      - exp/elbereth/**
+      - .assets/thomas-cole_1838_dream-of-arcadia.webp
+      - .github/workflows/pages.yml
+  # Build-only check on pull requests; the deploy job runs on main only.
+  pull_request:
+    paths:
+      - site/**
+      - exp/unkernel-dojo/**
+      - exp/under-the-bridge/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; let a running deploy finish rather than cancel it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+
+      # Must satisfy exp/unkernel-dojo/package.json engines (>=24.22).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # mkfs.erofs and fsck.erofs (with zstd) bake Emacs into the 03-emacs
+      # guest image.
+      - name: Install erofs-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y erofs-utils
+
+      - uses: actions/configure-pages@v6
+        if: github.event_name != 'pull_request'
+
+      - run: go tool task -t site/Taskfile.yaml build
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

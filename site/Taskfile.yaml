@@ -1,0 +1,54 @@
+# https://taskfile.dev
+#
+# Builds the GitHub Pages site into ../_site (see README.md). Run from the
+# repository root with: go tool task -t site/Taskfile.yaml build
+version: '3'
+
+includes:
+  dojo:
+    taskfile: ../exp/unkernel-dojo/Taskfile.yaml
+    dir: ../exp/unkernel-dojo
+
+vars:
+  OUT: ../_site
+
+tasks:
+  default:
+    cmds:
+      - task: build
+
+  build:
+    desc: Build the whole site (landing page, game, dojo) into _site/
+    cmds:
+      - task: build:game
+      - task: build:dojo
+      - task: assemble
+
+  build:game:
+    desc: Type-check and build Under the Bridge into exp/under-the-bridge/dist
+    dir: ../exp/under-the-bridge
+    cmds:
+      - npm ci
+      - npm run build
+
+  build:dojo:
+    desc: Stage the Unkernel Dojo and export it into exp/unkernel-dojo/dist
+    cmds:
+      - task: dojo:install:ci
+      - task: dojo:stage
+      - task: dojo:export
+
+  assemble:
+    desc: Combine the landing page, game, and dojo builds into _site/
+    cmds:
+      - rm -rf {{.OUT}}
+      - mkdir -p {{.OUT}}/assets
+      - cp index.html style.css favicon.svg {{.OUT}}/
+      - cp ../.assets/thomas-cole_1838_dream-of-arcadia.webp {{.OUT}}/assets/dream-of-arcadia.webp
+      - cp -R ../exp/under-the-bridge/dist {{.OUT}}/under-the-bridge
+      - cp -R ../exp/unkernel-dojo/dist {{.OUT}}/unkernel-dojo
+
+  clean:
+    desc: Remove _site/ and the game and dojo build output
+    cmds:
+      - rm -rf {{.OUT}} ../exp/under-the-bridge/dist ../exp/unkernel-dojo/dist

@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Arcadia</title>
+    <meta
+      name="description"
+      content="Arcadia: experiments you can run in your browser. Boot Linux in the Unkernel Dojo, or survive Saint-Lambert in Under the Bridge."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#14160f" />
+    <meta property="og:title" content="Arcadia" />
+    <meta
+      property="og:description"
+      content="Experiments from the qjcg/arcadia monorepo, playable in the browser."
+    />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#cartridges">Skip to the experiments</a>
+
+    <header class="hero">
+      <nav class="topbar" aria-label="Site">
+        <span class="wordmark">
+          <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+            <path
+              d="M6 25h20M8 25V12m16 13V12M5 12h22L16 5z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
+            <path
+              d="M12 25V12m4 13V12m4 13V12"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+          </svg>
+          arcadia
+        </span>
+        <a class="topbar-link" href="https://github.com/qjcg/arcadia">
+          Source on GitHub
+        </a>
+      </nav>
+
+      <div class="hero-body">
+        <p class="coin" aria-hidden="true">Player 1 &middot; Press start</p>
+        <h1>Arcadia</h1>
+        <p class="tagline">
+          A tranquil, beautifully ordered realm where sunlight filters through
+          tall trees and ideas grow as freely as wildflowers.
+        </p>
+        <p class="sub">
+          Two experiments from the monorepo, running right here in your tab.
+          Nothing to install.
+        </p>
+      </div>
+    </header>
+
+    <main id="cartridges">
+      <h2 class="section-title">
+        <span>Choose your cartridge</span>
+      </h2>
+
+      <ul class="cards">
+        <li>
+          <article class="card card-dojo">
+            <div class="art" aria-hidden="true">
+              <svg viewBox="0 0 320 168" preserveAspectRatio="xMidYMid slice">
+                <defs>
+                  <linearGradient id="dojo-sky" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#2d3a22" />
+                    <stop offset="1" stop-color="#6d7a3c" />
+                  </linearGradient>
+                </defs>
+                <rect width="320" height="168" fill="url(#dojo-sky)" />
+                <circle cx="262" cy="38" r="17" fill="#e6b35a" opacity=".9" />
+                <path
+                  d="M0 128 Q60 92 120 118 T240 108 T320 124V168H0z"
+                  fill="#1d2616"
+                />
+                <path
+                  d="M0 146 Q80 122 160 140 T320 138V168H0z"
+                  fill="#141a0f"
+                />
+                <g shape-rendering="crispEdges">
+                  <rect x="52" y="28" width="216" height="112" rx="6"
+                    fill="#0d0f09" stroke="#e6b35a" stroke-width="2" />
+                  <rect x="54" y="30" width="212" height="16" fill="#26301b" />
+                  <circle cx="66" cy="38" r="3" fill="#e07a5f" />
+                  <circle cx="78" cy="38" r="3" fill="#e6b35a" />
+                  <circle cx="90" cy="38" r="3" fill="#b7c77a" />
+                </g>
+                <g font-family="ui-monospace, Menlo, Consolas, monospace"
+                  font-size="11" fill="#ebe6d6">
+                  <text x="64" y="64"><tspan fill="#b7c77a">$</tspan> uname -m</text>
+                  <text x="64" y="80" fill="#e6b35a">aarch64</text>
+                  <text x="64" y="98"><tspan fill="#b7c77a">$</tspan> terebra --version</text>
+                  <text x="64" y="114"><tspan fill="#b7c77a">$</tspan> emacs -nw
+                    <tspan fill="#e6b35a">&#9608;</tspan></text>
+                </g>
+              </svg>
+            </div>
+            <div class="card-body">
+              <p class="kicker">Experiment &middot; WebAssembly</p>
+              <h3>
+                <a class="stretch" href="./unkernel-dojo/">Unkernel Dojo</a>
+              </h3>
+              <p>
+                Boot a real Linux kernel compiled to WebAssembly, in an
+                aarch64 Alpine guest, with arcadia's Go tools on the
+                <code>PATH</code>. Work through the katas, from a single tool
+                to Emacs.
+              </p>
+              <ul class="chips" aria-label="Details">
+                <li>3 katas</li>
+                <li>Real terminal</li>
+                <li>Needs a recent Chrome or Edge</li>
+              </ul>
+              <p class="cta">
+                <span class="btn">Enter the dojo <b aria-hidden="true">&rarr;</b></span>
+              </p>
+            </div>
+            <a class="source"
+              href="https://github.com/qjcg/arcadia/tree/main/exp/unkernel-dojo">
+              source
+            </a>
+          </article>
+        </li>
+
+        <li>
+          <article class="card card-game">
+            <div class="art" aria-hidden="true">
+              <svg viewBox="0 0 320 168" preserveAspectRatio="xMidYMid slice"
+                shape-rendering="crispEdges">
+                <rect width="320" height="168" fill="#10162b" />
+                <rect y="70" width="320" height="40" fill="#1b2442" />
+                <rect y="110" width="320" height="58" fill="#0b1020" />
+                <g fill="#ebe6d6">
+                  <rect x="24" y="18" width="3" height="3" />
+                  <rect x="70" y="40" width="2" height="2" />
+                  <rect x="118" y="14" width="3" height="3" />
+                  <rect x="176" y="34" width="2" height="2" />
+                  <rect x="214" y="12" width="3" height="3" />
+                  <rect x="290" y="46" width="2" height="2" />
+                </g>
+                <circle cx="252" cy="34" r="14" fill="#f2e3b3" />
+                <g fill="#3a4468">
+                  <rect x="0" y="86" width="320" height="10" />
+                  <rect x="40" y="96" width="14" height="46" />
+                  <rect x="140" y="96" width="14" height="46" />
+                  <rect x="240" y="96" width="14" height="46" />
+                </g>
+                <g fill="#10162b">
+                  <rect x="54" y="98" width="86" height="44" rx="0" />
+                  <rect x="154" y="98" width="86" height="44" />
+                </g>
+                <g fill="#4a5680">
+                  <rect x="60" y="104" width="74" height="4" />
+                  <rect x="66" y="112" width="62" height="4" />
+                  <rect x="160" y="104" width="74" height="4" />
+                  <rect x="166" y="112" width="62" height="4" />
+                </g>
+                <g fill="#e6b35a" opacity=".55">
+                  <rect x="20" y="130" width="40" height="2" />
+                  <rect x="150" y="136" width="60" height="2" />
+                  <rect x="250" y="128" width="50" height="2" />
+                </g>
+                <g font-family="ui-monospace, Menlo, Consolas, monospace"
+                  font-weight="700" font-size="16">
+                  <text x="86" y="154" fill="#e6b35a">@</text>
+                  <text x="190" y="154" fill="#e07a5f">r</text>
+                  <text x="268" y="154" fill="#b7c77a">!</text>
+                </g>
+              </svg>
+            </div>
+            <div class="card-body">
+              <p class="kicker">Game &middot; Roguelike</p>
+              <h3>
+                <a class="stretch" href="./under-the-bridge/">Under the Bridge</a>
+              </h3>
+              <p>
+                You missed the last exo train. Walk Avenue Victoria, the
+                Seaway lock and the dark beneath Pont Victoria in a turn-based
+                roguelike set in Saint-Lambert. Poutine heals. Raccoons do
+                not care.
+              </p>
+              <ul class="chips" aria-label="Details">
+                <li>Turn-based</li>
+                <li>Keyboard or touch</li>
+                <li>No saves, no tracking</li>
+              </ul>
+              <p class="cta">
+                <span class="btn">Play now <b aria-hidden="true">&rarr;</b></span>
+              </p>
+            </div>
+            <a class="source"
+              href="https://github.com/qjcg/arcadia/tree/main/exp/under-the-bridge">
+              source
+            </a>
+          </article>
+        </li>
+      </ul>
+    </main>
+
+    <footer class="footer">
+      <p>
+        <a href="https://github.com/qjcg/arcadia">qjcg/arcadia</a>
+        &middot; GPL-3.0 &middot; experiments are unstable and may change at
+        any time.
+      </p>
+      <p class="credit">
+        Backdrop: Thomas Cole, <cite>The Dream of Arcadia</cite> (1838),
+        public domain.
+      </p>
+    </footer>
+  </body>
+</html>

@@ -3,5 +3,6 @@
 .opencode
 dist/
 bin/
+_site/
 tailwindcss
 .agents/skills
