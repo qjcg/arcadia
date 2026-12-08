@@ -5,20 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.54.0] - 2026-12-08
+
+### Added
+- 63466fd - publish the Unkernel Dojo and Under the Bridge on GitHub Pages (#28)
+
 ## [v0.53.0] - 2026-11-30
 
 ### Added
-- 4dcb9b7 - add the terebra, quartet and emacs katas
-- 7387997 - add the shell page with the kata menu
-- 2bace70 - add the shared server and Wisp proxy
+- 4dcb9b77 - add the terebra, quartet and emacs katas
+- 73879979 - add the shell page with the kata menu
+- 2bace70c - add the shared server and Wisp proxy
 
 ### Changed
-- 6862d46 - add Node and headless browser checks, README and Taskfile
-- 3b97090 - add staging and guest image scripts
-- b757bbb - merge impl/t6-transition-core (#6)
-- b354b16 - merge impl/t3-engine-seam (#3)
-- d67624d - exempt tracker content from the 80-char markdown wrap rule
-- 74d49b4 - add fractalis pilots/transitions design, ADR 0004, and glossary terms
+- 6862d467 - add Node and headless browser checks, README and Taskfile
+- 3b97090a - add staging and guest image scripts
+- b757bbb8 - merge impl/t6-transition-core (#6)
+- b354b16f - merge impl/t3-engine-seam (#3)
+- d67624db - exempt tracker content from the 80-char markdown wrap rule
+- 74d49b47 - add fractalis pilots/transitions design, ADR 0004, and glossary terms
 
 ## [v0.52.1] - 2026-11-27
 
