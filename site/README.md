@@ -68,5 +68,5 @@ GitHub Actions.
 
 ## Link references
 
-[dojo]: ../exp/unkernel-dojo/README.md#static-export
+[dojo]: ../exp/unkernel-dojo/README.md#static-export-and-github-pages
 [workflow]: ../.github/workflows/pages.yml
