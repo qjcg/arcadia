@@ -1,9 +1,22 @@
 # https://taskfile.dev
+#
+# Run from this folder (go tool task stage), or from the repository root
+# through the site's Taskfile (go tool task -t site/Taskfile.yaml dojo:stage).
 version: '3'
 
 tasks:
+  test:
+    desc: Run the dojo's Go tests
+    cmds:
+      - go test ./... {{.CLI_ARGS}}
+
+  bump:
+    desc: Pin unkernel's latest release in unkernel.json (or -- -tag vX)
+    cmds:
+      - go run ./scripts/bump {{.CLI_ARGS}}
+
   stage:
-    desc: Build the Go tools, guest images, and vendored assets into staging/
+    desc: Build the desktop page, guest images, and tools into staging/
     cmds:
       - go run ./scripts/stage {{.CLI_ARGS}}
 
@@ -13,14 +26,19 @@ tasks:
       - go run ./server {{.CLI_ARGS}}
 
   verify:
-    desc: Boot every kata in headless Chrome and check its tools, extras, and network
+    desc: Boot every kata in headless Chrome and check its tools and extras
     cmds:
       - go run ./scripts/verify {{.CLI_ARGS}}
 
   verify:browser:
-    desc: Switch through every kata with the page's menu in headless Chrome
+    desc: Switch through every kata on the desktop in headless Chrome
     cmds:
       - go run ./scripts/verify-browser {{.CLI_ARGS}}
+
+  verify:static:
+    desc: Check the static export in dist/ as GitHub Pages would serve it
+    cmds:
+      - go run ./scripts/verify-browser -static dist {{.CLI_ARGS}}
 
   export:
     desc: Export the staged dojo as a static site into dist/ (see README)
