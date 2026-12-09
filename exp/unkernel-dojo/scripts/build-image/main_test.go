@@ -4,7 +4,14 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -308,43 +315,102 @@ func TestOverlay(t *testing.T) {
 	}
 }
 
-func TestLoadIndexes(t *testing.T) {
-	index := func(body string) []byte {
-		var buf bytes.Buffer
-		tw := tar.NewWriter(&buf)
-		for _, f := range []struct{ name, body string }{{".SIGN.RSA.k", "sig"}, {"DESCRIPTION", "d"}, {"APKINDEX", body}} {
-			tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o644, Size: int64(len(f.body))})
-			tw.Write([]byte(f.body))
-		}
-		tw.Close()
-		return gz(t, buf.Bytes())
+// tarMember is one gzip member holding a tar of files, as apk writes them.
+func tarMember(t *testing.T, files ...[2]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, f := range files {
+		tw.WriteHeader(&tar.Header{Name: f[0], Mode: 0o644, Size: int64(len(f[1]))})
+		tw.Write([]byte(f[1]))
 	}
-	main := index("P:a\nV:1\nD:b\n\nP:shared\nV:1\n")
-	community := index("P:b\nV:2\n\nP:shared\nV:2\n")
+	tw.Close()
+	return gz(t, buf.Bytes())
+}
+
+// signedIndex is an APKINDEX.tar.gz signed with key, as Alpine's are.
+func signedIndex(t *testing.T, key *rsa.PrivateKey, body string) []byte {
+	t.Helper()
+	index := tarMember(t, [2]string{"DESCRIPTION", "d"}, [2]string{"APKINDEX", body})
+	sum := sha256.Sum256(index)
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(tarMember(t, [2]string{".SIGN.RSA256.test.rsa.pub", string(sig)}), index...)
+}
+
+func testKey(t *testing.T) (*rsa.PrivateKey, map[string]*rsa.PublicKey) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key, map[string]*rsa.PublicKey{"test.rsa.pub": &key.PublicKey}
+}
+
+func TestLoadIndexes(t *testing.T) {
+	key, keys := testKey(t)
+	main := signedIndex(t, key, "P:a\nV:1\nC:Q1abc=\nD:b\n\nP:shared\nV:1\n")
+	community := signedIndex(t, key, "P:b\nV:2\n\nP:shared\nV:2\n")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v3.24/main/aarch64/APKINDEX.tar.gz":
 			w.Write(main)
 		case "/v3.24/community/aarch64/APKINDEX.tar.gz":
 			w.Write(community)
+		case "/v3.25/main/aarch64/APKINDEX.tar.gz":
+			ms, _ := members(main)
+			tampered := append(bytes.Clone(ms[0]), tarMember(t, [2]string{"APKINDEX", "P:evil\nV:1\n"})...)
+			w.Write(tampered)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer srv.Close()
 
-	pkgs, _, err := loadIndexes(srv.URL, "v3.24")
+	pkgs, _, err := loadIndexes(srv.URL, "v3.24", keys)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pkgs["a"].repo != "main" || pkgs["b"].repo != "community" {
-		t.Errorf("repos: a=%s b=%s", pkgs["a"].repo, pkgs["b"].repo)
+	if pkgs["a"].repo != "main" || pkgs["b"].repo != "community" || pkgs["a"].checksum != "Q1abc=" {
+		t.Errorf("a=%+v b=%+v", pkgs["a"], pkgs["b"])
 	}
 	if s := pkgs["shared"]; s.repo != "community" || s.ver != "2" {
 		t.Errorf("shared = %+v; community must replace main", s)
 	}
-	if _, _, err := loadIndexes(srv.URL, "v9.99"); err == nil || !strings.Contains(err.Error(), "404") {
+	if _, _, err := loadIndexes(srv.URL, "v9.99", keys); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("missing release error = %v", err)
+	}
+	if _, _, err := loadIndexes(srv.URL, "v3.25", keys); err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Errorf("tampered index error = %v", err)
+	}
+	other, _ := testKey(t)
+	if _, _, err := loadIndexes(srv.URL, "v3.24", map[string]*rsa.PublicKey{"test.rsa.pub": &other.PublicKey}); err == nil {
+		t.Error("an index signed by another key was accepted")
+	}
+}
+
+func TestVerifyAPK(t *testing.T) {
+	data := tarMember(t, [2]string{"usr/bin/hello", "hi"})
+	ds := sha256.Sum256(data)
+	control := tarMember(t, [2]string{".PKGINFO", "pkgname = hello\ndatahash = " + hex.EncodeToString(ds[:]) + "\n"})
+	cs := sha1.Sum(control)
+	checksum := "Q1" + base64.StdEncoding.EncodeToString(cs[:])
+	sig := tarMember(t, [2]string{".SIGN.RSA.x", "s"})
+	apk := append(append(bytes.Clone(sig), control...), data...)
+	if err := verifyAPK(apk, checksum); err != nil {
+		t.Fatal(err)
+	}
+	badData := append(append(bytes.Clone(sig), control...), tarMember(t, [2]string{"usr/bin/hello", "evil"})...)
+	if err := verifyAPK(badData, checksum); err == nil || !strings.Contains(err.Error(), "datahash") {
+		t.Errorf("tampered data: %v", err)
+	}
+	if err := verifyAPK(apk, "Q1"+base64.StdEncoding.EncodeToString(make([]byte, 20))); err == nil {
+		t.Error("a wrong index checksum was accepted")
+	}
+	if err := verifyAPK(apk, ""); err == nil {
+		t.Error("a missing index checksum was accepted")
 	}
 }
 

@@ -85,7 +85,11 @@ func build(base, out string, packages, prune []string, mirror string, tools erof
 		return err
 	}
 
-	pkgs, provides, err := loadIndexes(mirror, release)
+	keys, err := loadKeys(filepath.Join(tree, "etc", "apk", "keys"))
+	if err != nil {
+		return err
+	}
+	pkgs, provides, err := loadIndexes(mirror, release, keys)
 	if err != nil {
 		return err
 	}
@@ -106,6 +110,9 @@ func build(base, out string, packages, prune []string, mirror string, tools erof
 		blob, err := httpGet(fmt.Sprintf("%s/%s/%s/aarch64/%s", mirror, release, pkg.repo, fn))
 		if err != nil {
 			return err
+		}
+		if err := verifyAPK(blob, pkg.checksum); err != nil {
+			return fmt.Errorf("%s: %w", fn, err)
 		}
 		unpacked := filepath.Join(work, "pkg", name)
 		if err := os.MkdirAll(unpacked, 0o755); err != nil {
