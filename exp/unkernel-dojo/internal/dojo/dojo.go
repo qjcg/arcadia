@@ -73,7 +73,7 @@ func Locate() (Paths, error) {
 }
 
 func isDojo(dir string) bool {
-	for _, name := range []string{"index.html", "web", "katas"} {
+	for _, name := range []string{PinFile, "web", "katas"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			return false
 		}

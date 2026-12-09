@@ -1,17 +1,22 @@
-// Command stage fills staging/ with everything the katas serve:
+// Command stage fills staging/ with the dojo's site: unkernel's desktop
+// page built from the pinned source, and everything it serves.
 //
-//	vendor/    unkernel's browser runtime, xterm.js, ghostty-web
-//	licenses/  their notices
-//	bin/       the Go tools, cross-compiled for linux/arm64 from this checkout
-//	distros/   the stock Alpine image, plus one per kata with extra packages
-//	           (baked by scripts/build-image)
+//	index.html, assets/   the desktop page (internal/webui), with the Dojo
+//	                      folder in its launcher (web/)
+//	kernel/               the release's kernels, GL and Vulkan helpers
+//	distros/              the release's images, plus one per kata with extra
+//	                      Alpine packages (baked by scripts/build-image)
+//	bin/                  the Go tools, cross-compiled for linux/arm64
+//	licenses.md           unkernel's THIRD-PARTY.md and the page's packages
+//	dojo.json             what the page reads before it starts (web/state.ts)
 //
 // usage: go run ./scripts/stage [-force] [kata ...]
 //
-// With no kata, it stages all of them. -force rebuilds the guest images. The
-// browser files come out of their pinned npm registry tarballs, downloaded
-// over HTTPS and checked against their sha512 integrity; nothing runs Node or
-// npm. Downloads are cached in ~/.cache/unkernel (see dojo.CacheDir).
+// With no kata, it stages all of them. -force rebuilds the guest images.
+// The release is the one in unkernel.json: its source tarball and page.json
+// are checked against the SHA-256 there, every release asset against
+// page.json, and every npm package against unkernel's lockfile. Nothing runs
+// Node or npm. Downloads are cached in ~/.cache/unkernel (see dojo.CacheDir).
 package main
 
 import (
@@ -20,11 +25,9 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,7 +43,6 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	// Accept --force after the kata names too, as the old script did.
 	var names []string
 	for _, arg := range flag.Args() {
 		if arg == "--force" || arg == "-force" {
@@ -52,45 +54,6 @@ func main() {
 	if err := run(context.Background(), names, *force); err != nil {
 		log.Fatal(err)
 	}
-}
-
-type stager struct {
-	paths dojo.Paths
-}
-
-func (s stager) rel(p string) string {
-	if r, err := filepath.Rel(s.paths.Dojo, p); err == nil {
-		return r
-	}
-	return p
-}
-
-// extract copies files out of a package: want maps a path inside the package
-// to a destination under staging/.
-func (s stager) extract(ctx context.Context, pkg dojo.Package, want map[string]string) error {
-	written, err := pkg.Extract(ctx, func(name string) string {
-		if dest, ok := want[name]; ok {
-			return filepath.Join(s.paths.Staging, dest)
-		}
-		return ""
-	})
-	if err != nil {
-		return err
-	}
-	for _, w := range written {
-		fmt.Printf("staged %s (%s@%s)\n", s.rel(w), pkg.Name, pkg.Version)
-	}
-	if len(written) != len(want) {
-		var missing []string
-		for name := range want {
-			if !slices.Contains(written, filepath.Join(s.paths.Staging, want[name])) {
-				missing = append(missing, name)
-			}
-		}
-		slices.Sort(missing)
-		return fmt.Errorf("%s@%s has no %s", pkg.Name, pkg.Version, strings.Join(missing, ", "))
-	}
-	return nil
 }
 
 func command(dir string, env []string, name string, args ...string) error {
@@ -106,88 +69,92 @@ func command(dir string, env []string, name string, args ...string) error {
 	return nil
 }
 
-func copyFile(from, to string) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		return err
-	}
-	out, err := os.Create(to)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
-}
-
 func run(ctx context.Context, names []string, force bool) error {
 	paths, err := dojo.Locate()
 	if err != nil {
 		return err
 	}
-	s := stager{paths: paths}
 	katas, err := paths.LoadKatas(names)
 	if err != nil {
 		return err
 	}
-
-	// Vendored browser assets and their licenses.
-	if err := s.extract(ctx, dojo.Unkernel, map[string]string{
-		"dist/web.mjs":          "vendor/unkernel/web.mjs",
-		"dist/_chunks/core.mjs": "vendor/unkernel/_chunks/core.mjs",
-		"dist/unkernel.wasm":    "vendor/unkernel/unkernel.wasm",
-		"LICENSE":               "licenses/unkernel-GPL-2.0.txt",
-		"LICENSE-MIT":           "licenses/unkernel-MIT.txt",
-		"THIRD-PARTY.md":        "licenses/THIRD-PARTY.md",
-	}); err != nil {
+	pin, err := paths.LoadPin()
+	if err != nil {
 		return err
 	}
-	terminals := map[string]bool{}
-	for _, k := range katas {
-		terminals[k.Terminal] = true
+	page, _, err := pin.Page(ctx)
+	if err != nil {
+		return err
 	}
-	if terminals["xterm"] {
-		if err := s.extract(ctx, dojo.Xterm, map[string]string{
-			"lib/xterm.mjs": "vendor/xterm/xterm.mjs",
-			"css/xterm.css": "vendor/xterm/xterm.css",
-			"LICENSE":       "licenses/xterm.txt",
-		}); err != nil {
-			return err
-		}
-		if err := s.extract(ctx, dojo.XtermFit, map[string]string{
-			"lib/addon-fit.mjs": "vendor/xterm/addon-fit.mjs",
-		}); err != nil {
-			return err
-		}
+	out := paths.Staging
+	fmt.Printf("unkernel %s (%s), Linux %s\n", pin.Tag, pin.Commit[:12], page.Linux)
+
+	// The desktop page. assets/ is rebuilt from scratch: its names are hashes.
+	if err := os.RemoveAll(filepath.Join(out, "assets")); err != nil {
+		return err
 	}
-	if terminals["ghostty"] {
-		// ghostty-web.js plus the small chunk it imports lazily, and its
-		// WASM terminal core.
-		written, err := dojo.GhosttyWeb.Extract(ctx, func(name string) string {
-			dir, file := path.Split(name)
-			switch {
-			case dir == "dist/" && (strings.HasSuffix(file, ".js") || file == "ghostty-vt.wasm"):
-				return filepath.Join(paths.Staging, "vendor", "ghostty", file)
-			case name == "LICENSE":
-				return filepath.Join(paths.Staging, "licenses", "ghostty-web.txt")
-			}
-			return ""
-		})
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	pkgs, err := paths.BuildPage(ctx, pin, page, out)
+	if err != nil {
+		return err
+	}
+	for _, p := range pkgs {
+		fmt.Printf("bundled %s@%s\n", p.Name, p.Version)
+	}
+
+	// The kernel: the gzipped copy where the release has one (the SDK
+	// gunzips it), as unkernel's page loads it from its mirror.
+	stageAsset := func(a dojo.Asset, dir string) (string, error) {
+		if a.GZ != nil {
+			a = *a.GZ
+		}
+		file, err := pin.Fetch(ctx, a)
+		if err != nil {
+			return "", err
+		}
+		rel := dir + "/" + a.File
+		if err := dojo.CopyFile(file, filepath.Join(out, filepath.FromSlash(rel))); err != nil {
+			return "", err
+		}
+		fmt.Printf("staged %s\n", rel)
+		return rel, nil
+	}
+	site := &dojo.Site{Repo: pin.Repo, Tag: pin.Tag, Linux: page.Linux, Default: katas[0].Name}
+	if site.Kernel.Up, err = stageAsset(page.Kernel, "kernel"); err != nil {
+		return err
+	}
+	if page.KernelSMP != nil {
+		rel, err := stageAsset(*page.KernelSMP, "kernel")
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(written, filepath.Join(paths.Staging, "vendor", "ghostty", "ghostty-vt.wasm")) {
-			return fmt.Errorf("ghostty-web@%s has no dist/ghostty-vt.wasm", dojo.GhosttyWeb.Version)
+		site.Kernel.SMP = &rel
+	}
+	for _, a := range page.GL { // virgl.mjs loads virgl.wasm from next to itself
+		a.GZ = nil
+		rel, err := stageAsset(a, "kernel")
+		if err != nil {
+			return err
 		}
-		for _, w := range written {
-			fmt.Printf("staged %s (%s@%s)\n", s.rel(w), dojo.GhosttyWeb.Name, dojo.GhosttyWeb.Version)
+		if strings.HasSuffix(rel, ".mjs") {
+			site.Kernel.GL = &rel
 		}
+	}
+	if page.VK != nil {
+		rel, err := stageAsset(*page.VK, "kernel")
+		if err != nil {
+			return err
+		}
+		site.Kernel.VK = &rel
+	}
+	for _, d := range page.Distros {
+		rel, err := stageAsset(d, "distros")
+		if err != nil {
+			return err
+		}
+		site.Distros = append(site.Distros, dojo.SiteImage{Name: d.Name, URL: rel, Size: d.Size, ImageID: d.Image})
 	}
 
 	// Go tools, built from this repository's own source.
@@ -200,13 +167,13 @@ func run(ctx context.Context, names []string, force bool) error {
 		}
 	}
 	for _, tool := range tools {
-		out := filepath.Join(paths.Staging, "bin", tool)
+		bin := filepath.Join(out, "bin", tool)
 		pkg := dojo.Tools[tool].Pkg
 		if err := command(paths.Repo, []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=arm64"},
-			"go", "build", "-trimpath", "-ldflags=-s -w", "-o", out, pkg); err != nil {
+			"go", "build", "-trimpath", "-ldflags=-s -w", "-o", bin, pkg); err != nil {
 			return err
 		}
-		data, err := os.ReadFile(out)
+		data, err := os.ReadFile(bin)
 		if err != nil {
 			return err
 		}
@@ -214,53 +181,70 @@ func run(ctx context.Context, names []string, force bool) error {
 		fmt.Printf("built %s (%s) sha256 %s\n", tool, pkg, hex.EncodeToString(sum[:]))
 	}
 
-	// Guest images.
-	stock, err := dojo.FetchDistro(ctx, "alpine")
+	// Kata images: the release's Alpine image plus the kata's packages.
+	alpine, err := page.Distro("alpine")
 	if err != nil {
 		return err
 	}
-	stockOut := filepath.Join(paths.Staging, "distros", "alpine.erofs")
-	if err := copyFile(stock, stockOut); err != nil {
+	stock, err := pin.Fetch(ctx, alpine)
+	if err != nil {
 		return err
 	}
-	fmt.Printf("staged %s\n", s.rel(stockOut))
 	for _, kata := range katas {
-		if len(kata.GuestPackages) == 0 {
-			continue
+		sk := dojo.SiteKata{
+			Name: kata.Name, Title: kata.Title, Summary: kata.Summary, Tools: kata.Tools,
+			Network: kata.Network, Checks: kata.Checks, Try: kata.Try,
 		}
-		out := filepath.Join(paths.Staging, "distros", kata.Image())
-		stamp := out + ".json"
-		prune := kata.GuestPrune
-		if prune == nil {
-			prune = []string{}
+		if sk.Checks == nil {
+			sk.Checks = []dojo.Check{}
 		}
-		want, err := dojo.Marshal(map[string]any{
-			"base":     filepath.Base(filepath.Dir(stock)),
-			"packages": kata.GuestPackages,
-			"prune":    prune,
-		})
-		if err != nil {
-			return err
+		if sk.Try == nil {
+			sk.Try = []string{}
 		}
-		have, _ := os.ReadFile(stamp)
-		if _, err := os.Stat(out); err == nil && !force && string(have) == string(want) {
-			fmt.Printf("keeping %s (%s)\n", s.rel(out), strings.Join(kata.GuestPackages, " "))
-			continue
+		if img := kata.Image(); img != "" {
+			file := filepath.Join(out, "distros", img)
+			if err := bakeImage(paths, stock, alpine.SHA256, file, kata, force); err != nil {
+				return err
+			}
+			st, err := os.Stat(file)
+			if err != nil {
+				return err
+			}
+			sk.Image = &dojo.SiteImage{URL: "distros/" + img, Size: st.Size()}
 		}
-		args := []string{"run", "./exp/unkernel-dojo/scripts/build-image", "-base", stock, "-out", out}
-		for _, p := range kata.GuestPackages {
-			args = append(args, "-package", p)
-		}
-		for _, p := range kata.GuestPrune {
-			args = append(args, "-prune", p)
-		}
-		if err := command(paths.Repo, nil, "go", args...); err != nil {
-			return err
-		}
-		if err := os.WriteFile(stamp, want, 0o644); err != nil {
-			return err
-		}
+		site.Katas = append(site.Katas, sk)
+	}
+	site.Wisp = "wisp/"
+	if err := site.Write(out); err != nil {
+		return err
 	}
 	fmt.Println("stage done")
 	return nil
+}
+
+// bakeImage runs build-image for a kata with guestPackages, unless the image
+// is already there for the same base and package list.
+func bakeImage(paths dojo.Paths, stock, stockSum, out string, kata *dojo.Kata, force bool) error {
+	stamp := out + ".json"
+	prune := kata.GuestPrune
+	if prune == nil {
+		prune = []string{}
+	}
+	want := fmt.Sprintf("%q %q %q\n", stockSum, kata.GuestPackages, prune)
+	have, _ := os.ReadFile(stamp)
+	if _, err := os.Stat(out); err == nil && !force && string(have) == want {
+		fmt.Printf("keeping %s (%s)\n", filepath.Base(out), strings.Join(kata.GuestPackages, " "))
+		return nil
+	}
+	args := []string{"run", "./exp/unkernel-dojo/scripts/build-image", "-base", stock, "-out", out}
+	for _, p := range kata.GuestPackages {
+		args = append(args, "-package", p)
+	}
+	for _, p := range kata.GuestPrune {
+		args = append(args, "-prune", p)
+	}
+	if err := command(paths.Repo, nil, "go", args...); err != nil {
+		return err
+	}
+	return os.WriteFile(stamp, []byte(want), 0o644)
 }

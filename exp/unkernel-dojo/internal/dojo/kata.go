@@ -21,27 +21,22 @@ type Kata struct {
 	Name          string   `json:"-"`
 	Dir           string   `json:"-"`
 	Title         string   `json:"title"`
+	Summary       string   `json:"summary"`
 	Tools         []string `json:"tools"`
-	Terminal      string   `json:"terminal"`
 	Network       bool     `json:"network"`
 	GuestPackages []string `json:"guestPackages"`
 	GuestPrune    []string `json:"guestPrune"`
 	Checks        []Check  `json:"checks"`
-	MemoryMiB     int      `json:"memoryMiB"`
 	Try           []string `json:"try"`
-
-	// Fields is the whole kata.json, in file order, behind the name and
-	// the defaults, for the page's katas.json.
-	Fields *Object `json:"-"`
 }
 
-// Image is the guest image a kata boots: the stock Alpine image, or one with
-// the kata's extra Alpine packages baked in.
+// Image is the guest image file a kata boots: "" for the release's stock
+// Alpine image, or one with the kata's extra Alpine packages baked in.
 func (k *Kata) Image() string {
 	if len(k.GuestPackages) > 0 {
 		return "alpine-" + k.Name + ".erofs"
 	}
-	return "alpine.erofs"
+	return ""
 }
 
 // ListKatas returns the names of the folders in katas/ with a kata.json,
@@ -64,7 +59,8 @@ func (p Paths) ListKatas() ([]string, error) {
 	return names, nil
 }
 
-// LoadKata reads katas/<name>/kata.json.
+// LoadKata reads katas/<name>/kata.json. Unknown fields are an error, so a
+// typo does not go unnoticed.
 func (p Paths) LoadKata(name string) (*Kata, error) {
 	dir := filepath.Join(p.Katas, name)
 	data, err := os.ReadFile(filepath.Join(dir, "kata.json"))
@@ -73,22 +69,14 @@ func (p Paths) LoadKata(name string) (*Kata, error) {
 		return nil, fmt.Errorf("unknown kata %q; choose one of: %s", name, strings.Join(names, ", "))
 	}
 	kata := &Kata{Name: name, Dir: dir}
-	if err := json.Unmarshal(data, kata); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(kata); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	file, err := ParseObject(data)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
+	if kata.Title == "" {
+		kata.Title = name
 	}
-	fields := &Object{}
-	fields.Set("name", name)
-	fields.Set("guestPackages", []string{})
-	fields.Set("checks", []Check{})
-	fields.Set("network", false)
-	for _, key := range file.Keys() {
-		fields.SetRaw(key, file.Raw(key))
-	}
-	kata.Fields = fields
 	for _, tool := range kata.Tools {
 		if _, ok := Tools[tool]; !ok {
 			return nil, fmt.Errorf("%s: unknown tool %s", name, tool)
@@ -133,120 +121,4 @@ func (p Paths) ResolveKata(arg string) string {
 		}
 	}
 	return arg
-}
-
-// Object is a JSON object that keeps its key order, like a JavaScript
-// object does.
-type Object struct {
-	keys []string
-	vals map[string]json.RawMessage
-}
-
-// ParseObject parses a JSON object, keeping its key order.
-func ParseObject(data []byte) (*Object, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil, fmt.Errorf("not a JSON object")
-	}
-	obj := &Object{}
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			return nil, err
-		}
-		obj.SetRaw(tok.(string), raw)
-	}
-	return obj, nil
-}
-
-// Keys returns the keys in order.
-func (o *Object) Keys() []string { return slices.Clone(o.keys) }
-
-// Raw returns the JSON for key, or nil.
-func (o *Object) Raw(key string) json.RawMessage { return o.vals[key] }
-
-// SetRaw sets key to raw JSON. A new key goes last; an existing one keeps its
-// place.
-func (o *Object) SetRaw(key string, raw json.RawMessage) {
-	if o.vals == nil {
-		o.vals = map[string]json.RawMessage{}
-	}
-	if _, ok := o.vals[key]; !ok {
-		o.keys = append(o.keys, key)
-	}
-	o.vals[key] = raw
-}
-
-// Set sets key to v, marshalled.
-func (o *Object) Set(key string, v any) {
-	raw, err := Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	o.SetRaw(key, raw)
-}
-
-// Clone returns a copy that can change without touching o.
-func (o *Object) Clone() *Object {
-	c := &Object{}
-	for _, k := range o.keys {
-		c.SetRaw(k, o.vals[k])
-	}
-	return c
-}
-
-// MarshalJSON writes the object with its keys in order.
-func (o *Object) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	buf.WriteByte('{')
-	for i, k := range o.keys {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		key, _ := Marshal(k)
-		buf.Write(key)
-		buf.WriteByte(':')
-		buf.Write(o.vals[k])
-	}
-	buf.WriteByte('}')
-	return buf.Bytes(), nil
-}
-
-// Marshal is compact json.Marshal without HTML escaping, the way
-// JavaScript's JSON.stringify writes.
-func Marshal(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	out := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, out); err != nil {
-		return nil, err
-	}
-	return compact.Bytes(), nil
-}
-
-// Manifest is the page's katas.json: the default kata, and every kata's
-// fields plus the image it boots.
-func Manifest(fallback string, katas []*Kata, edit func(*Kata, *Object)) ([]byte, error) {
-	entries := make([]*Object, 0, len(katas))
-	for _, kata := range katas {
-		entry := kata.Fields.Clone()
-		entry.Set("image", kata.Image())
-		if edit != nil {
-			edit(kata, entry)
-		}
-		entries = append(entries, entry)
-	}
-	return Marshal(struct {
-		Default string    `json:"default"`
-		Katas   []*Object `json:"katas"`
-	}{fallback, entries})
 }

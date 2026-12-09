@@ -1,16 +1,14 @@
 {
   "title": "quartet",
-  "summary": "Adds pavona, fractalis and elbereth, guest networking through the /wisp/ proxy, and the ghostty-web terminal.",
+  "summary": "Adds pavona, fractalis and elbereth, and guest networking through the dojo server's Wisp proxy.",
   "tools": [
     "terebra",
     "pavona",
     "fractalis",
     "elbereth"
   ],
-  "terminal": "ghostty",
   "network": true,
   "guestPackages": [],
-  "memoryMiB": 768,
   "try": [
     "terebra --version",
     "pavona --version",

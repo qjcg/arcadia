@@ -18,9 +18,11 @@ func TestPageErrorsAndEval(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write([]byte(`<html><body><p id="status" data-state="ready">Ready</p>
-<div id="overlay" hidden><p id="overlay-body"></p></div>
-<script>console.error("boom"); fetch("/missing"); window.answer = 42;</script></body></html>`))
+		_, _ = w.Write([]byte(`<html><body><script>
+console.error("boom"); fetch("/missing"); window.answer = 42;
+window.KW = { errors: [], screenText: () => "~ ⇒ " };
+setTimeout(() => { window.__dojoState = "ready"; }, 100);
+</script></body></html>`))
 	}))
 	defer ts.Close()
 	b, err := Launch(context.Background())
@@ -36,9 +38,12 @@ func TestPageErrorsAndEval(t *testing.T) {
 	if err := p.Navigate(ts.URL + "/"); err != nil {
 		t.Fatal(err)
 	}
-	state, status, overlay, err := p.WaitBoot(10 * time.Second)
-	if err != nil || state != "ready" || status != "Ready" || overlay != "" {
-		t.Fatalf("WaitBoot = %q %q %q %v", state, status, overlay, err)
+	state, status, errs, err := p.WaitBoot(10 * time.Second)
+	if err != nil || state != "ready" || status != "ready" || errs != "" {
+		t.Fatalf("WaitBoot = %q %q %q %v", state, status, errs, err)
+	}
+	if s, err := p.Screen(); err != nil || s != "~ ⇒ " {
+		t.Fatalf("Screen() = %q, %v", s, err)
 	}
 	var n int
 	if err := p.Eval(p.Ctx, `Promise.resolve(window.answer)`, &n); err != nil || n != 42 {
@@ -48,8 +53,8 @@ func TestPageErrorsAndEval(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(500 * time.Millisecond)
-	errs := strings.Join(p.Errors(), "\n")
-	if !strings.Contains(errs, "console: boom") || !strings.Contains(errs, "HTTP 404 "+ts.URL+"/missing") {
-		t.Fatalf("Errors() = %q", errs)
+	logged := strings.Join(p.Errors(), "\n")
+	if !strings.Contains(logged, "console: boom") || !strings.Contains(logged, "HTTP 404 "+ts.URL+"/missing") {
+		t.Fatalf("Errors() = %q", logged)
 	}
 }
