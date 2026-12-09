@@ -5,10 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.0.0] - 2026-12-09
+
+### Added
+- 1d2380f - add task bump to follow upstream releases
+
+### Changed
+- 15a8564 - point at the dojo README's Pages section
+- 99f2f21 - open a PR daily when unkernel has a new release
+- 2a50f0a - test, stage and boot every kata from the export
+- 52c6929 - describe the desktop, Pages limits and upgrades
+- 5e93d0f - run unkernel's full desktop from a pinned release
+- 7efd12a - build the site without Node
+- 4fdd429 - build with esbuild in Go, test in goja
+- 915d9a1 - port the server and scripts from Node to Go
+
+### Fixed
+- b3f39cc - verify Alpine packages the way apk does
+- fce49ca - stop the Wisp proxy from being an open relay
+
 ## [v0.56.0] - 2026-12-08
 
 ### Added
-- 5f604fd - add a Stable commands section for cmd/ on the landing page (#30)
+- 5f604fde - add a Stable commands section for cmd/ on the landing page (#30)
 
 ## [v0.55.0] - 2026-12-08
 
