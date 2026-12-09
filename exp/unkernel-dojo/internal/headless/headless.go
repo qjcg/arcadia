@@ -191,19 +191,29 @@ func (p *Page) WaitFor(expr string, timeout, interval time.Duration) error {
 	}
 }
 
-// WaitBoot waits until the dojo page's status is ready or error, and
-// returns which, plus the status text and the error overlay's text.
-func (p *Page) WaitBoot(timeout time.Duration) (state, status, overlay string, err error) {
-	if err := p.WaitFor(`["ready","error"].includes(document.querySelector("#status")?.dataset.state)`, timeout, 500*time.Millisecond); err != nil {
+// WaitBoot waits until the desktop has booted the guest and the dojo has
+// mounted the kata's tools (web/dojo.ts sets window.__dojoState), or the
+// page reports a fatal error (KW.errors), and returns "ready" or "error",
+// plus the dojo's state and the page's fatal errors.
+func (p *Page) WaitBoot(timeout time.Duration) (state, status, errs string, err error) {
+	const fatal = `(globalThis.KW?.errors ?? []).filter((e) => e.fatal)`
+	if err := p.WaitFor(`window.__dojoState === "ready" || String(window.__dojoState ?? "").startsWith("error") || `+fatal+`.length > 0`, timeout, 500*time.Millisecond); err != nil {
 		return "", "", "", err
 	}
-	var r struct{ State, Status, Overlay string }
+	var r struct{ State, Status, Errors string }
 	err = p.Eval(p.Ctx, `({
-		state: document.querySelector("#status").dataset.state,
-		status: document.querySelector("#status").textContent,
-		overlay: document.querySelector("#overlay").hidden ? "" : document.querySelector("#overlay-body").textContent,
+		state: window.__dojoState === "ready" ? "ready" : "error",
+		status: String(window.__dojoState ?? ""),
+		errors: `+fatal+`.map((e) => (e.title || e.kind) + ": " + e.message).join("\n"),
 	})`, &r)
-	return r.State, r.Status, r.Overlay, err
+	return r.State, r.Status, r.Errors, err
+}
+
+// Screen returns the console terminal's text (KW.screenText()).
+func (p *Page) Screen() (string, error) {
+	var s string
+	err := p.Eval(p.Ctx, `globalThis.KW?.screenText ? KW.screenText() : ""`, &s)
+	return s, err
 }
 
 // Result is a command's outcome in the guest.
@@ -216,7 +226,8 @@ type Result struct {
 // Output is stdout followed by stderr.
 func (r Result) Output() string { return r.Stdout + r.Stderr }
 
-// Sh runs `sh -lc script` as root in the booted guest (window.__vm).
+// Sh runs `sh -lc script` as root in the booted guest (KW.vm, the page's
+// unkernel VM).
 func (p *Page) Sh(script string, timeout time.Duration) (Result, error) {
 	ctx, cancel := context.WithTimeout(p.Ctx, timeout)
 	defer cancel()
@@ -224,7 +235,7 @@ func (p *Page) Sh(script string, timeout time.Duration) (Result, error) {
 	var r Result
 	err := p.Eval(ctx, fmt.Sprintf(`(async () => {
 		const text = (v) => v == null ? "" : typeof v === "string" ? v : new TextDecoder().decode(v);
-		const r = await window.__vm.exec("sh", ["-lc", %s], { user: "root" });
+		const r = await KW.vm.exec("sh", ["-lc", %s], { user: "root" });
 		return { stdout: text(r.stdout), stderr: text(r.stderr), exitCode: r.exitCode };
 	})()`, arg), &r)
 	if errors.Is(err, context.DeadlineExceeded) {

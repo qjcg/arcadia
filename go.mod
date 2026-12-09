@@ -9,6 +9,7 @@ require (
 	github.com/dop251/goja v0.0.0-20261203221755-2444fb574d84
 	github.com/evanw/esbuild v0.28.2
 	github.com/rogpeppe/go-internal v1.16.1-0.20261005065351-38c169d642f5
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
@@ -436,7 +437,6 @@ require (
 	gopkg.in/ini.v1 v1.68.0 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 	gotest.tools/gotestsum v1.13.0 // indirect
 	helm.sh/helm/v4 v4.3.2 // indirect
 	k8s.io/api v0.37.3 // indirect

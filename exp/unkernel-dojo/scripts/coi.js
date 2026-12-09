@@ -6,9 +6,12 @@
 //   service worker:  re-serves every response with the COOP, COEP and CORP
 //                    headers unkernel needs for SharedArrayBuffer.
 //
-// scripts/export.mjs copies this next to index.html and loads it from there,
-// so the worker's scope is the dojo folder. server.mjs does not need it: it
-// sends the headers itself.
+// scripts/export (Go) copies this next to index.html and loads it first in
+// <head>, so the worker's scope is the dojo folder. The dojo's own server
+// (go run ./server) does not need it: it sends the headers itself. unkernel's
+// page also registers a worker of its own (vm-sw.js, the guest preview) at
+// /vm/ on the origin's root, which only works when the page is served from
+// there (see the README).
 
 if (typeof window === "undefined") {
   self.addEventListener("install", () => self.skipWaiting());
@@ -32,7 +35,7 @@ if (typeof window === "undefined") {
     );
   });
 } else if (!window.crossOriginIsolated) {
-  // boot.mjs waits on this. It settles only when isolation cannot be had; on
+  // web/dojo.ts waits on this. It settles only when isolation cannot be had; on
   // success the page reloads first and the promise never resolves.
   window.coiReady = new Promise((giveUp) => {
     const tried = "coi-reload";
