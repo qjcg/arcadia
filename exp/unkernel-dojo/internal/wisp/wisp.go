@@ -51,12 +51,111 @@ const (
 	chunk       = 32 * 1024
 )
 
+// Defaults for the Handler's limits.
+const (
+	DefaultMaxStreams  = 64      // open streams per WebSocket
+	DefaultMaxSessions = 16      // WebSockets at once
+	DefaultMaxMessage  = 1 << 20 // bytes in one Wisp packet from the client
+)
+
 // Handler upgrades a request to a WebSocket and proxies its streams.
+//
+// By default it refuses destinations that are not public internet
+// addresses (loopback, private, link-local, CGNAT, multicast and the
+// like; see Public), checked on the address actually dialled, after DNS,
+// so a name cannot point it at the host or its LAN. AllowPrivate lifts
+// that, for a guest that should reach services on the host.
 type Handler struct {
-	// Dial opens the outbound connection; nil means a net.Dialer.
+	// Dial opens the outbound connection; nil means a net.Dialer with the
+	// address check.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Logf logs connections; nil means log.Printf.
 	Logf func(format string, args ...any)
+	// AllowPrivate lets the guest reach non-public addresses.
+	AllowPrivate bool
+	// MaxStreams, MaxSessions and MaxMessage bound what clients can hold
+	// open or send; zero means the Default.
+	MaxStreams, MaxSessions int
+	MaxMessage              int64
+
+	once     sync.Once
+	sessions chan struct{}
+}
+
+// blocked are the ranges Public refuses, beyond what net.IP's own
+// predicates cover.
+var blocked = func() []*net.IPNet {
+	var nets []*net.IPNet
+	for _, s := range []string{
+		"0.0.0.0/8",      // "this network"
+		"100.64.0.0/10",  // carrier-grade NAT (also tailnets)
+		"192.0.0.0/24",   // IETF protocol assignments
+		"198.18.0.0/15",  // benchmarking (and Wisp clients' stand-in addresses)
+		"240.0.0.0/4",    // reserved, and broadcast
+		"64:ff9b:1::/48", // local-use NAT64
+		"2001:db8::/32",  // documentation
+	} {
+		_, n, err := net.ParseCIDR(s)
+		if err != nil {
+			panic(err)
+		}
+		nets = append(nets, n)
+	}
+	return nets
+}()
+
+// Public reports whether ip is a public internet address: not loopback,
+// private (RFC 1918, ULA), link-local, multicast, unspecified, or one of
+// the special ranges in blocked. IPv4-mapped IPv6 addresses are checked as
+// IPv4.
+func Public(ip net.IP) bool {
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+		return false
+	}
+	for _, n := range blocked {
+		if n.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// errBlocked is a refused destination; it maps to CloseUnreachable.
+var errBlocked = errors.New("destination is not a public address (the proxy runs with private addresses refused)")
+
+// publicOnly is a net.Dialer Control hook that refuses non-public
+// addresses, on the resolved address being connected to.
+func publicOnly(network, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if !Public(net.ParseIP(host)) {
+		return errBlocked
+	}
+	return nil
+}
+
+func (h *Handler) dialer() func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if h.Dial != nil {
+		return h.Dial
+	}
+	d := &net.Dialer{}
+	if !h.AllowPrivate {
+		d.Control = publicOnly
+	}
+	return d.DialContext
+}
+
+func orDefault[T int | int64](v, def T) T {
+	if v > 0 {
+		return v
+	}
+	return def
 }
 
 func packet(typ byte, id uint32, payload []byte) []byte {
@@ -76,6 +175,8 @@ func Reason(err error) byte {
 	var dnsErr *net.DNSError
 	var netErr net.Error
 	switch {
+	case errors.Is(err, errBlocked):
+		return CloseUnreachable
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return CloseRefused
 	case errors.As(err, &dnsErr):
@@ -158,11 +259,19 @@ func (h *Handler) logf(format string, args ...any) {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.once.Do(func() { h.sessions = make(chan struct{}, orDefault(h.MaxSessions, DefaultMaxSessions)) })
+	select {
+	case h.sessions <- struct{}{}:
+		defer func() { <-h.sessions }()
+	default:
+		http.Error(w, "too many Wisp sessions", http.StatusServiceUnavailable)
+		return
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		return
 	}
-	ws.SetReadLimit(-1)
+	ws.SetReadLimit(orDefault(h.MaxMessage, DefaultMaxMessage) + 5)
 	ctx, cancel := context.WithCancel(r.Context())
 	s := &session{h: h, ctx: ctx, ws: ws, streams: map[uint32]*stream{}}
 	defer func() {
@@ -236,8 +345,17 @@ func (s *session) open(id uint32, payload []byte) {
 	// blocks the session while it stays within its credit.
 	st := &stream{queue: make(chan []byte, credit+1), cancel: cancel}
 	s.mu.Lock()
-	s.streams[id] = st
+	_, dup := s.streams[id]
+	full := len(s.streams) >= orDefault(s.h.MaxStreams, DefaultMaxStreams)
+	if !dup && !full {
+		s.streams[id] = st
+	}
 	s.mu.Unlock()
+	if dup || full {
+		cancel()
+		s.sendClose(id, CloseInvalid)
+		return
+	}
 	addr := net.JoinHostPort(host, strconv.Itoa(int(port)))
 	go s.run(ctx, id, st, addr)
 }
@@ -245,10 +363,7 @@ func (s *session) open(id uint32, payload []byte) {
 func (s *session) run(ctx context.Context, id uint32, st *stream, addr string) {
 	defer st.cancel()
 	defer s.drop(id)
-	dial := s.h.Dial
-	if dial == nil {
-		dial = (&net.Dialer{}).DialContext
-	}
+	dial := s.h.dialer()
 	dctx, dcancel := context.WithTimeout(ctx, connectWait)
 	conn, err := dial(dctx, "tcp", addr)
 	dcancel()
