@@ -1,0 +1,78 @@
+name: unkernel-dojo
+
+# Tests the Unkernel Dojo: go test, then stage the desktop page and every
+# kata, export it as the static site GitHub Pages serves, and boot every kata
+# from that export in headless Chrome, offline (no Wisp proxy), under
+# /arcadia/unkernel-dojo/. See exp/unkernel-dojo/README.md.
+#
+# The unkernel-bump workflow dispatches this on its pull request branches,
+# since pull requests opened with GITHUB_TOKEN start no workflows.
+
+on:
+  pull_request:
+    paths:
+      - exp/unkernel-dojo/**
+      - go.mod
+      - go.sum
+      - .github/workflows/unkernel-dojo.yml
+  push:
+    branches: [main]
+    paths:
+      - exp/unkernel-dojo/**
+      - go.mod
+      - go.sum
+      - .github/workflows/unkernel-dojo.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unkernel-dojo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: exp/unkernel-dojo
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+
+      # mkfs.erofs and fsck.erofs (with zstd) bake Emacs into the 03-emacs
+      # guest image.
+      - name: Install erofs-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y erofs-utils
+
+      # The pinned release's assets, source and npm packages; everything in
+      # it is checked against unkernel.json on use.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/unkernel
+          key: unkernel-${{ hashFiles('exp/unkernel-dojo/unkernel.json') }}
+
+      - run: go tool task test
+
+      - run: go tool task stage
+
+      - run: go tool task export
+
+      - name: Boot every kata from the static export
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: go tool task verify:static -- -shots "$RUNNER_TEMP/shots"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: unkernel-dojo-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
