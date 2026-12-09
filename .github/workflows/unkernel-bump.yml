@@ -1,0 +1,84 @@
+name: unkernel-bump
+
+# Daily: if pithings/unkernel has a new release, pin it in
+# exp/unkernel-dojo/unkernel.json (go tool task bump) and open a pull request.
+# See "Upgrading unkernel" in exp/unkernel-dojo/README.md.
+#
+# One-time setup: Settings -> Actions -> General -> Workflow permissions ->
+# "Allow GitHub Actions to create and approve pull requests". Pull requests
+# opened with GITHUB_TOKEN start no workflows, so this dispatches the
+# unkernel-dojo workflow on the new branch; its result shows on the PR.
+
+on:
+  schedule:
+    - cron: "23 10 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to pin (default the latest)
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: unkernel-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+
+      - id: bump
+        working-directory: exp/unkernel-dojo
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: go tool task bump -- ${TAG:+-tag "$TAG"}
+
+      - name: Open a pull request
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.bump.outputs.tag }}
+          PREVIOUS: ${{ steps.bump.outputs.previous }}
+          COMMIT: ${{ steps.bump.outputs.commit }}
+          LINUX: ${{ steps.bump.outputs.linux }}
+          COMPARE: ${{ steps.bump.outputs.compare }}
+        run: |
+          branch="unkernel-bump/$TAG"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "chore(unkernel-dojo): bump unkernel to $TAG"
+          git push origin "$branch"
+          body=$(cat <<BODY
+          Pins [pithings/unkernel $TAG](https://github.com/pithings/unkernel/releases/tag/$TAG)
+          (commit \`$COMMIT\`, Linux $LINUX) in \`exp/unkernel-dojo/unkernel.json\`,
+          up from \`$PREVIOUS\`.
+
+          Upstream changes: $COMPARE
+
+          Opened by the unkernel-bump workflow, which also started the
+          unkernel-dojo workflow on this branch: go test, stage, export, and
+          every kata booted from the static export in headless Chrome. If a
+          dojo patch no longer applies, stage fails naming it; fix it in
+          \`exp/unkernel-dojo/internal/dojo/page.go\` on this branch.
+          BODY
+          )
+          gh pr create --base "${{ github.event.repository.default_branch }}" \
+            --head "$branch" --title "chore(unkernel-dojo): bump unkernel to $TAG" --body "$body"
+          gh workflow run unkernel-dojo.yml --ref "$branch"
