@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/rsa"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 // pkg is one entry of an Alpine APKINDEX.
 type pkg struct {
 	name, ver, repo string
+	checksum        string // C:, "Q1" + base64 SHA-1 of the control member
 	deps            []string
 }
 
@@ -51,7 +53,7 @@ func httpGet(url string) ([]byte, error) {
 // loadIndexes reads the main and community indexes of a release. A package
 // in community replaces one of the same name in main. provides maps what a
 // package provides (so:libz.so.1, cmd:emacs, ...) to the packages offering it.
-func loadIndexes(mirror, release string) (map[string]*pkg, map[string][]string, error) {
+func loadIndexes(mirror, release string, keys map[string]*rsa.PublicKey) (map[string]*pkg, map[string][]string, error) {
 	pkgs := map[string]*pkg{}
 	provides := map[string][]string{}
 	for _, repo := range []string{"main", "community"} {
@@ -59,6 +61,9 @@ func loadIndexes(mirror, release string) (map[string]*pkg, map[string][]string, 
 		blob, err := httpGet(url)
 		if err != nil {
 			return nil, nil, err
+		}
+		if err := verifyIndex(blob, keys); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", url, err)
 		}
 		text, err := readIndex(blob)
 		if err != nil {
@@ -69,9 +74,14 @@ func loadIndexes(mirror, release string) (map[string]*pkg, map[string][]string, 
 	return pkgs, provides, nil
 }
 
-// readIndex returns the APKINDEX file inside an APKINDEX.tar.gz.
+// readIndex returns the APKINDEX file inside an APKINDEX.tar.gz, which is
+// in the last gzip member (the first holds the signature).
 func readIndex(blob []byte) (string, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(blob))
+	ms, err := members(blob)
+	if err != nil {
+		return "", err
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(ms[len(ms)-1]))
 	if err != nil {
 		return "", err
 	}
@@ -109,6 +119,9 @@ func parseIndex(text, repo string, pkgs map[string]*pkg, provides map[string][]s
 		p := &pkg{name: names[0], repo: repo}
 		if v := fields['V']; len(v) > 0 {
 			p.ver = v[0]
+		}
+		if c := fields['C']; len(c) > 0 {
+			p.checksum = c[0]
 		}
 		if d := fields['D']; len(d) > 0 {
 			p.deps = strings.Fields(d[0])
