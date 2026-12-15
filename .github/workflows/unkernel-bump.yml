@@ -57,14 +57,20 @@ jobs:
         run: |
           branch="unkernel-bump/$TAG"
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "$branch already exists"
-            exit 0
+            # The branch is left over from an earlier run, which may have
+            # failed to open its pull request; open it now if none is open.
+            if [ "$(gh pr list --head "$branch" --state open --json number --jq length)" != "0" ]; then
+              echo "$branch already has an open pull request"
+              exit 0
+            fi
+            echo "$branch already exists; opening its pull request"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$branch"
+            git commit -am "chore(unkernel-dojo): bump unkernel to $TAG"
+            git push origin "$branch"
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git commit -am "chore(unkernel-dojo): bump unkernel to $TAG"
-          git push origin "$branch"
           body=$(cat <<BODY
           Pins [pithings/unkernel $TAG](https://github.com/pithings/unkernel/releases/tag/$TAG)
           (commit \`$COMMIT\`, Linux $LINUX) in \`exp/unkernel-dojo/unkernel.json\`,
