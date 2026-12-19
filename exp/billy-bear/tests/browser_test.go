@@ -94,7 +94,10 @@ func TestBrowserEmulator(t *testing.T) {
 		}
 	}
 
-	// Desktop 1024x860 viewport
+	dispatchKey := func(typ, code string) {
+		eval(fmt.Sprintf("window.dispatchEvent(new KeyboardEvent(%q, { code: %q, bubbles: true, cancelable: true }))", typ, code))
+	}
+
 	if _, err := chromedp.Run(ctx, chromedp.EmulateViewport(1024, 860)); err != nil {
 		t.Fatalf("viewport: %v", err)
 	}
@@ -102,7 +105,6 @@ func TestBrowserEmulator(t *testing.T) {
 		t.Fatalf("navigate: %v", err)
 	}
 
-	// Wait for em-fceux + ROM boot
 	ready := false
 	for i := 0; i < 80; i++ {
 		ok, err := chromedp.Run(ctx, chromedp.Evaluate[bool]("Boolean(window.__billyBear && window.__billyBear.ready)"))
@@ -116,46 +118,64 @@ func TestBrowserEmulator(t *testing.T) {
 		t.Fatalf("emulator did not become ready in time (errors: %v)", jsErrors)
 	}
 
-	// Let title screen render & orbit briefly
-	time.Sleep(700 * time.Millisecond)
-	shotTitle := capture("title.png")
-
-	// Press START to enter Honeycomb Island gameplay
-	eval("window.__billyBear.press('START')")
-	time.Sleep(200 * time.Millisecond)
-	eval("window.__billyBear.release('START')")
-	time.Sleep(500 * time.Millisecond)
-	shotView1 := capture("island-view1.png")
-
-	if bytes.Equal(shotTitle, shotView1) {
-		t.Errorf("title.png and island-view1.png are identical — START did not enter gameplay")
-	}
-
-	// Rotate 3D camera CW ~8 steps (~90 degrees) and move/jump/swing Billy!
-	eval("window.__billyBear.press('CAM_CW')")
-	time.Sleep(850 * time.Millisecond)
-	eval("window.__billyBear.release('CAM_CW')")
-
-	// Walk right & forward, jump + swing frying pan
-	eval("window.__billyBear.press('RIGHT'); window.__billyBear.press('UP')")
-	time.Sleep(450 * time.Millisecond)
-	eval("window.__billyBear.release('RIGHT'); window.__billyBear.release('UP')")
-	eval("window.__billyBear.press('A'); window.__billyBear.press('B')")
-	time.Sleep(180 * time.Millisecond)
-	eval("window.__billyBear.release('A'); window.__billyBear.release('B')")
+	// Let title screen render briefly, then press Enter to start gameplay!
+	time.Sleep(350 * time.Millisecond)
+	dispatchKey("keydown", "Enter")
 	time.Sleep(150 * time.Millisecond)
-	shotView2 := capture("island-view2.png")
+	dispatchKey("keyup", "Enter")
+	time.Sleep(250 * time.Millisecond)
+	shotSpawn := capture("01-spawn.png")
 
-	if bytes.Equal(shotView1, shotView2) {
-		t.Errorf("island-view1.png and island-view2.png are identical — camera rotation/movement did not change view")
+	// 2. Hold ArrowRight for ~600ms (~36 frames) -> smooth walk & 2D scroll (zero warping!)
+	dispatchKey("keydown", "ArrowRight")
+	time.Sleep(600 * time.Millisecond)
+	dispatchKey("keyup", "ArrowRight")
+	time.Sleep(120 * time.Millisecond)
+	shotWalk := capture("02-walk-right.png")
+	if bytes.Equal(shotSpawn, shotWalk) {
+		t.Errorf("01-spawn.png and 02-walk-right.png are identical — ArrowRight did not move/scroll")
 	}
 
-	// Mobile 390x844 viewport with touch gamepad
+	// 3. Hold ArrowUp + press Space (Jump) -> capture mid-jump with ground shadow separation!
+	dispatchKey("keydown", "ArrowUp")
+	time.Sleep(350 * time.Millisecond)
+	dispatchKey("keydown", "Space")
+	time.Sleep(160 * time.Millisecond)
+	shotJump := capture("03-jump-hill.png")
+	dispatchKey("keyup", "Space")
+	dispatchKey("keyup", "ArrowUp")
+	time.Sleep(350 * time.Millisecond)
+	if bytes.Equal(shotWalk, shotJump) {
+		t.Errorf("02-walk-right.png and 03-jump-hill.png are identical")
+	}
+
+	// 4. Rotate 3D camera with KeyE (4 steps = 90 deg) -> island rotates around Billy!
+	dispatchKey("keydown", "KeyE")
+	time.Sleep(500 * time.Millisecond)
+	dispatchKey("keyup", "KeyE")
+	time.Sleep(200 * time.Millisecond)
+	shotRot := capture("04-camera-rotated.png")
+	if bytes.Equal(shotJump, shotRot) {
+		t.Errorf("03-jump-hill.png and 04-camera-rotated.png are identical — camera did not rotate")
+	}
+
+	// 5. Swing Frying Pan (KeyX) + walk to show active gameplay (05-gameplay.png)
+	dispatchKey("keydown", "ArrowLeft")
+	dispatchKey("keydown", "KeyX")
+	time.Sleep(100 * time.Millisecond)
+	shotPlay := capture("05-gameplay.png")
+	dispatchKey("keyup", "KeyX")
+	dispatchKey("keyup", "ArrowLeft")
+	if bytes.Equal(shotRot, shotPlay) {
+		t.Errorf("04-camera-rotated.png and 05-gameplay.png are identical")
+	}
+
+	// 6. Mobile 390x844 viewport with touch gamepad
 	if _, err := chromedp.Run(ctx, chromedp.EmulateViewport(390, 844, chromedp.EmulateScale(2), chromedp.EmulateMobile)); err != nil {
 		t.Fatalf("mobile viewport: %v", err)
 	}
-	time.Sleep(350 * time.Millisecond)
-	capture("mobile.png")
+	time.Sleep(300 * time.Millisecond)
+	capture("06-mobile.png")
 
 	mu.Lock()
 	defer mu.Unlock()
