@@ -31,7 +31,7 @@ const (
 )
 
 // playable experiments have hand-authored cards in the template.
-var playable = map[string]bool{"under-the-bridge": true, "unkernel-dojo": true}
+var playable = map[string]bool{"billy-bear": true, "under-the-bridge": true, "unkernel-dojo": true}
 
 // card is one generated landing-page card.
 type card struct {
