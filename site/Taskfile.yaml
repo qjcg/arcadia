@@ -11,6 +11,9 @@ includes:
   dojo:
     taskfile: ../exp/unkernel-dojo/Taskfile.yaml
     dir: ../exp/unkernel-dojo
+  billy:
+    taskfile: ../exp/billy-bear/Taskfile.yaml
+    dir: ../exp/billy-bear
 
 vars:
   OUT: ../_site
@@ -24,6 +27,7 @@ tasks:
     desc: Build the whole site (landing page, game, dojo) into _site/
     cmds:
       - task: build:game
+      - task: build:billy
       - task: build:dojo
       - task: assemble
 
@@ -31,6 +35,11 @@ tasks:
     desc: Type-check and build Under the Bridge into exp/under-the-bridge/dist
     cmds:
       - task: game:build
+
+  build:billy:
+    desc: Build Billy Bear NES ROM and browser player into exp/billy-bear/dist
+    cmds:
+      - task: billy:build
 
   build:dojo:
     desc: Stage the Unkernel Dojo and export it into exp/unkernel-dojo/dist
@@ -45,6 +54,7 @@ tasks:
       - mkdir -p {{.OUT}}/assets
       - task: landing
       - cp -R ../exp/under-the-bridge/dist {{.OUT}}/under-the-bridge
+      - cp -R ../exp/billy-bear/dist {{.OUT}}/billy-bear
       - cp -R ../exp/unkernel-dojo/dist {{.OUT}}/unkernel-dojo
 
   landing:
@@ -58,4 +68,4 @@ tasks:
   clean:
     desc: Remove _site/ and the game and dojo build output
     cmds:
-      - rm -rf {{.OUT}} ../exp/under-the-bridge/dist ../exp/unkernel-dojo/dist
+      - rm -rf {{.OUT}} ../exp/under-the-bridge/dist ../exp/billy-bear/dist ../exp/unkernel-dojo/dist

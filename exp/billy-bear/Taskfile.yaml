@@ -1,0 +1,31 @@
+# https://taskfile.dev
+#
+# Billy Bear builds with Go only: a pure-Go 6502 assembler builds the genuine
+# iNES ROM (billy-bear.nes), and esbuild's Go API bundles the browser emulator
+# player with pinned jsnes@3.1.0 (SHA-512 verified). No Python, no Node/npm.
+version: '3'
+
+tasks:
+  default:
+    cmds:
+      - task: dev
+
+  rom:
+    desc: Assemble the genuine NROM-256 billy-bear.nes ROM into dist/
+    cmds:
+      - go run ./cmd/build-rom -out dist/billy-bear.nes
+
+  build:
+    desc: Build the NES ROM and browser emulator player into dist/
+    cmds:
+      - go run ./scripts/bundle -out dist
+
+  dev:
+    desc: Build and serve the browser player on 127.0.0.1:5174
+    cmds:
+      - go run ./scripts/bundle -out dist -serve 127.0.0.1:5174
+
+  test:
+    desc: Run Go unit tests for the 6502 assembler and ROM builder
+    cmds:
+      - go test -v ./...
