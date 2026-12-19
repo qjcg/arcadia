@@ -5,12 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v1.0.0] - 2026-12-09
+## [v1.0.0] - 2026-12-19
 
 ### Added
+- 2a2592c - add genuine 6502 NES ROM game and browser player
 - 1d2380f - add task bump to follow upstream releases
 
 ### Changed
+- 02859de - trigger Pages build check on exp/billy-bear/** PR changes
 - 15a8564 - point at the dojo README's Pages section
 - 99f2f21 - open a PR daily when unkernel has a new release
 - 2a50f0a - test, stage and boot every kata from the export
