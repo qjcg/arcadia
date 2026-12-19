@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>Billy Bear &middot; NES ROM</title>
+    <title>Billy Bear 3D &middot; NES MMC5 ROM</title>
     <meta
       name="description"
-      content="Billy Bear, Underprepared Explorer: a genuine 6502 NES ROM running in a browser emulator."
+      content="Billy Bear 3D on Honeycomb Island: a genuine 6502 MMC5 NES ROM built in Go and running in an FCEUX WASM browser emulator."
     />
     <meta name="theme-color" content="#14160f" />
     <link rel="stylesheet" href="./style.css" />
@@ -15,8 +15,8 @@
     <header class="topbar">
       <div class="brand">
         <a class="back" href="../" aria-label="Back to Arcadia">&larr; Arcadia</a>
-        <h1>Billy Bear</h1>
-        <span class="badge">NES &middot; NROM</span>
+        <h1>Billy Bear 3D</h1>
+        <span class="badge">NES &middot; MMC5</span>
       </div>
       <div class="actions">
         <button id="btn-mute" type="button" class="tool-btn" aria-pressed="false">Sound: On</button>
@@ -27,7 +27,7 @@
 
     <main class="cabinet">
       <div class="screen-bezel">
-        <canvas id="nes-screen" width="256" height="240" aria-label="Billy Bear NES screen"></canvas>
+        <canvas id="nes-screen" width="256" height="240" aria-label="Billy Bear 3D NES screen"></canvas>
         <div id="status-banner" class="status-banner" aria-live="polite">Loading ROM&hellip;</div>
       </div>
 
@@ -40,9 +40,15 @@
           <button type="button" class="pad-btn dpad-down" data-btn="DOWN" aria-label="Down">&#9660;</button>
         </div>
 
-        <div class="center-pills" role="group" aria-label="Select and Start">
-          <button type="button" class="pill-btn" data-btn="SELECT">SELECT</button>
-          <button type="button" class="pill-btn" data-btn="START">START</button>
+        <div class="center-pills" role="group" aria-label="Camera, Select and Start">
+          <div class="cam-row">
+            <button type="button" class="pill-btn cam-btn" data-btn="CAM_CCW" aria-label="Rotate Camera Left">&#8634; CAM</button>
+            <button type="button" class="pill-btn cam-btn" data-btn="CAM_CW" aria-label="Rotate Camera Right">CAM &#8635;</button>
+          </div>
+          <div class="cam-row">
+            <button type="button" class="pill-btn" data-btn="SELECT">SELECT</button>
+            <button type="button" class="pill-btn" data-btn="START">START</button>
+          </div>
         </div>
 
         <div class="ab-cluster" role="group" aria-label="Action buttons">
@@ -60,6 +66,7 @@
       <footer class="legend">
         <p>
           <strong>Move:</strong> Arrows / WASD &middot;
+          <strong>Orbit Camera:</strong> Q / E or Select &middot;
           <strong>Jump (A):</strong> Z / K / Space &middot;
           <strong>Belly-Bounce:</strong> Hold Down in midair &middot;
           <strong>Frying Pan (B):</strong> X / J &middot;

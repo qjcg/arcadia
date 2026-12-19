@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha512"
 	"encoding/base64"
@@ -19,9 +20,9 @@ import (
 )
 
 const (
-	jsnesURL       = "https://registry.npmjs.org/jsnes/-/jsnes-3.1.0.tgz"
-	jsnesSHA512B64 = "BGuJwA8n76NrJMOrPACC/3tJyFoxlPOn8Lw8QzdvsE7+q7IASYwf8GnNBJbbp32XZZl1NKHS/ORE4LFGjwMkTg=="
-	jsnesCacheFile = ".cache/jsnes-3.1.0.js"
+	emFceuxURL       = "https://registry.npmjs.org/em-fceux/-/em-fceux-2.2.0.tgz"
+	emFceuxSHA512B64 = "dEeVfPw+D3T3qtyy+5jXRaurR+FsvW9RojAlDF2hk6NzIAL7T0tLzAAoq0JC9aPYNN8T+nnxBgOJHc4R4/WAkQ=="
+	emFceuxCacheDir  = ".cache/em-fceux-2.2.0"
 )
 
 func main() {
@@ -48,8 +49,8 @@ func build(outDir string) error {
 		return err
 	}
 
-	// 1. Build genuine iNES ROM (billy-bear.nes)
-	nesBytes, err := rom.BuildROM()
+	// 1. Build genuine 3D MMC5 iNES ROM (billy-bear.nes)
+	nesBytes, stats, err := rom.BuildROMWithStats()
 	if err != nil {
 		return fmt.Errorf("build ROM: %w", err)
 	}
@@ -57,29 +58,39 @@ func build(outDir string) error {
 		return err
 	}
 
-	// 2. Ensure verified jsnes@3.1.0 is cached locally
-	jsnesPath, err := ensureJSNES()
+	// 2. Ensure verified em-fceux@2.2.0 (fceux.js + fceux.wasm) is cached locally
+	jsPath, wasmPath, err := ensureEmFceux()
 	if err != nil {
-		return fmt.Errorf("stage jsnes: %w", err)
+		return fmt.Errorf("stage em-fceux: %w", err)
 	}
-	absJSNES, err := filepath.Abs(jsnesPath)
+	absJS, err := filepath.Abs(jsPath)
 	if err != nil {
 		return err
 	}
 
-	// 3. Bundle web/main.js + jsnes with esbuild's Go API
+	// Copy fceux.wasm into dist/
+	wasmBytes, err := os.ReadFile(wasmPath)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "fceux.wasm"), wasmBytes, 0o644); err != nil {
+		return err
+	}
+
+	// 3. Bundle web/main.js + em-fceux with esbuild's Go API
 	res := api.Build(api.BuildOptions{
-		EntryPoints: []string{"web/main.js"},
-		Bundle:      true,
+		EntryPoints:       []string{"web/main.js"},
+		Bundle:            true,
 		MinifyWhitespace:  true,
 		MinifyIdentifiers: true,
 		MinifySyntax:      true,
-		Format:      api.FormatIIFE,
-		Target:      api.ES2020,
-		Outfile:     filepath.Join(outDir, "app.js"),
-		Write:       true,
+		Format:            api.FormatIIFE,
+		Target:            api.ES2020,
+		Outfile:           filepath.Join(outDir, "app.js"),
+		Write:             true,
+		External: []string{"fs", "path"},
 		Alias: map[string]string{
-			"jsnes": absJSNES,
+			"em-fceux": absJS,
 		},
 	})
 	if len(res.Errors) > 0 {
@@ -101,43 +112,49 @@ func build(outDir string) error {
 		}
 	}
 
-	fmt.Printf("built %s/ (billy-bear.nes: %d bytes)\n", outDir, len(nesBytes))
+	fmt.Printf("built %s/ (billy-bear.nes: %d bytes, %d views, %d/%d tiles)\n",
+		outDir, len(nesBytes), stats.NumViews, stats.CodebookSize, rom.MaxSceneTiles)
 	return nil
 }
 
-func ensureJSNES() (string, error) {
-	if info, err := os.Stat(jsnesCacheFile); err == nil && info.Size() > 0 {
-		return jsnesCacheFile, nil
+func ensureEmFceux() (jsPath, wasmPath string, err error) {
+	jsPath = filepath.Join(emFceuxCacheDir, "fceux.js")
+	wasmPath = filepath.Join(emFceuxCacheDir, "fceux.wasm")
+	if info1, err1 := os.Stat(jsPath); err1 == nil && info1.Size() > 0 {
+		if info2, err2 := os.Stat(wasmPath); err2 == nil && info2.Size() > 0 {
+			return jsPath, wasmPath, nil
+		}
 	}
-	if err := os.MkdirAll(filepath.Dir(jsnesCacheFile), 0o755); err != nil {
-		return "", err
+	if err := os.MkdirAll(emFceuxCacheDir, 0o755); err != nil {
+		return "", "", err
 	}
 
-	resp, err := http.Get(jsnesURL)
+	resp, err := http.Get(emFceuxURL)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download %s: HTTP %d", jsnesURL, resp.StatusCode)
+		return "", "", fmt.Errorf("download %s: HTTP %d", emFceuxURL, resp.StatusCode)
 	}
 	tgz, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	sum := sha512.Sum512(tgz)
 	got := base64.StdEncoding.EncodeToString(sum[:])
-	if got != jsnesSHA512B64 {
-		return "", fmt.Errorf("jsnes sha512 mismatch: got %s, want %s", got, jsnesSHA512B64)
+	if got != emFceuxSHA512B64 {
+		return "", "", fmt.Errorf("em-fceux sha512 mismatch: got %s, want %s", got, emFceuxSHA512B64)
 	}
 
-	gz, err := gzip.NewReader(strings.NewReader(string(tgz)))
+	gz, err := gzip.NewReader(bytes.NewReader(tgz))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer gz.Close()
 
+	var gotJS, gotWASM bool
 	tr := tar.NewReader(gz)
 	for {
 		hdr, err := tr.Next()
@@ -145,18 +162,31 @@ func ensureJSNES() (string, error) {
 			break
 		}
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		if hdr.Name == "package/dist/jsnes.js" {
+		switch hdr.Name {
+		case "package/dist/fceux.js":
 			data, err := io.ReadAll(tr)
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
-			if err := os.WriteFile(jsnesCacheFile, data, 0o644); err != nil {
-				return "", err
+			if err := os.WriteFile(jsPath, data, 0o644); err != nil {
+				return "", "", err
 			}
-			return jsnesCacheFile, nil
+			gotJS = true
+		case "package/dist/fceux.wasm":
+			data, err := io.ReadAll(tr)
+			if err != nil {
+				return "", "", err
+			}
+			if err := os.WriteFile(wasmPath, data, 0o644); err != nil {
+				return "", "", err
+			}
+			gotWASM = true
 		}
 	}
-	return "", errors.New("package/dist/jsnes.js not found in tarball")
+	if !gotJS || !gotWASM {
+		return "", "", errors.New("em-fceux dist files not found in tarball")
+	}
+	return jsPath, wasmPath, nil
 }

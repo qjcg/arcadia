@@ -1,36 +1,54 @@
 package rom
 
-import (
-	"bytes"
-	"encoding/binary"
-	"testing"
-)
+import "testing"
 
-func TestBuildROM(t *testing.T) {
-	data, err := BuildROM()
+func TestBuildMMC5ROM(t *testing.T) {
+	data, stats, err := BuildROMWithStats()
 	if err != nil {
-		t.Fatalf("BuildROM failed: %v", err)
+		t.Fatalf("BuildROMWithStats failed: %v", err)
 	}
-	if len(data) != TotalROMSize {
-		t.Fatalf("ROM size = %d, want %d", len(data), TotalROMSize)
+	t.Logf("MMC5 ROM: %d bytes (%d KB PRG, %d KB CHR), %d views, %d/%d unique tiles (raw %d)",
+		stats.TotalBytes, stats.PRGBytes/1024, stats.CHRBytes/1024,
+		stats.NumViews, stats.CodebookSize, MaxSceneTiles, stats.RawUnique)
+
+	// Verify iNES header
+	wantSize := 16 + 256*1024 + 256*1024
+	if len(data) != wantSize {
+		t.Fatalf("ROM size = %d, want %d", len(data), wantSize)
 	}
-	if !bytes.Equal(data[0:4], []byte{'N', 'E', 'S', 0x1A}) {
-		t.Fatalf("bad iNES magic: % X", data[0:4])
+	if string(data[:4]) != "NES" {
+		t.Fatalf("bad iNES magic: %q", data[:4])
 	}
-	if data[4] != 2 || data[5] != 1 || data[6] != 0x01 {
-		t.Fatalf("unexpected header flags: PRG=%d CHR=%d F6=%02X", data[4], data[5], data[6])
+	if data[4] != 16 || data[5] != 32 {
+		t.Fatalf("unexpected PRG/CHR banks: PRG=%d CHR=%d", data[4], data[5])
+	}
+	mapper := (data[6] >> 4) | (data[7] & 0xF0)
+	if mapper != 5 {
+		t.Fatalf("mapper = %d, want 5 (MMC5)", mapper)
 	}
 
-	// Verify 6502 hardware vectors ($FFFA-$FFFF -> offsets 16+32762..16+32767)
-	vecOff := INESHeaderSize + PRGSize - 6
-	nmi := binary.LittleEndian.Uint16(data[vecOff:])
-	reset := binary.LittleEndian.Uint16(data[vecOff+2:])
-	irq := binary.LittleEndian.Uint16(data[vecOff+4:])
+	// Verify reset vector points into boot bank $E000-$FFFF
+	prgEnd := 16 + 256*1024
+	resetVec := uint16(data[prgEnd-4]) | (uint16(data[prgEnd-3]) << 8)
+	nmiVec := uint16(data[prgEnd-6]) | (uint16(data[prgEnd-5]) << 8)
+	if resetVec < 0xE000 || nmiVec < 0xE000 {
+		t.Fatalf("vectors not in boot bank $E000-$FFFF: NMI=$%04X RESET=$%04X", nmiVec, resetVec)
+	}
 
-	for name, addr := range map[string]uint16{"NMI": nmi, "RESET": reset, "IRQ": irq} {
-		if addr < 0x8000 || addr >= 0xFFFA {
-			t.Errorf("%s vector = $%04X, out of PRG-ROM code range", name, addr)
+	// Verify heightmap has walkable land at Billy's spawn (110, 156) and all 6 Honeycombs
+	hm := BakeHeightmap()
+	checkLand := func(name string, gx, gz byte) {
+		h := hm[int(gz>>2)*HeightmapSize+int(gx>>2)]
+		if h == 0 {
+			t.Errorf("%s at (%d, %d) is in water (height=0)!", name, gx, gz)
 		}
 	}
-	t.Logf("billy-bear.nes valid: %d bytes, NMI=$%04X RESET=$%04X IRQ=$%04X", len(data), nmi, reset, irq)
+	checkLand("Billy spawn", 132, 166)
+	db := buildDataBank()
+	for i := 0; i < 6; i++ {
+		checkLand("Honeycomb", db[0x1240+i], db[0x1248+i])
+	}
+	for i := 0; i < 4; i++ {
+		checkLand("Fox waypoint", db[0x1250+i], db[0x1254+i])
+	}
 }
