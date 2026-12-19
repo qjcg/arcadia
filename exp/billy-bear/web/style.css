@@ -128,8 +128,9 @@ body {
 
 #nes-screen {
   display: block;
-  width: 100%;
-  aspect-ratio: 256 / 240;
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: 256 / 224;
   background: #000;
   border-radius: 6px;
   image-rendering: pixelated;
@@ -288,18 +289,37 @@ body {
     border-radius: 10px;
   }
   .gamepad {
-    padding: 0.75rem 0.65rem;
-    gap: 0.35rem;
+    padding: 0.65rem 0.5rem;
+    gap: 0.3rem;
   }
   .dpad {
-    grid-template-columns: repeat(3, 40px);
-    grid-template-rows: repeat(3, 40px);
+    grid-template-columns: repeat(3, 34px);
+    grid-template-rows: repeat(3, 34px);
+  }
+  .pill-btn {
+    font-size: 0.62rem;
+    padding: 0.34rem 0.45rem;
+    letter-spacing: 0.04em;
+  }
+  .ab-cluster {
+    gap: 0.45rem;
   }
   .ab-btn {
-    width: 52px;
-    height: 52px;
+    width: 46px;
+    height: 46px;
+    font-size: 1rem;
   }
   .legend {
     font-size: 0.74rem;
   }
+}
+
+.cam-row {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.cam-btn {
+  border-color: #5b6944;
+  color: var(--gold);
 }

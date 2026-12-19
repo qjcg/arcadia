@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -12,9 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/emulation"
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
@@ -37,10 +35,17 @@ func TestBrowserEmulator(t *testing.T) {
 
 	url := fmt.Sprintf("http://%s/", ln.Addr().String())
 	shotDir := os.Getenv("BILLY_SCREENSHOT_DIR")
+	if shotDir != "" {
+		if err := os.MkdirAll(shotDir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", shotDir, err)
+		}
+	}
 
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.NoSandbox,
-		chromedp.Flag("disable-gpu", true),
+		chromedp.Flag("use-gl", "angle"),
+		chromedp.Flag("use-angle", "swiftshader"),
+		chromedp.Flag("enable-unsafe-swiftshader", true),
 		chromedp.Flag("autoplay-policy", "no-user-gesture-required"),
 	)
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), opts...)
@@ -67,140 +72,94 @@ func TestBrowserEmulator(t *testing.T) {
 
 	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithListener(listen))
 	defer cancel()
-	ctx, cancelTimeout := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
 
-	saveShot := func(name string) {
-		if shotDir == "" {
-			return
-		}
+	capture := func(name string) []byte {
 		png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
 		if err != nil {
 			t.Fatalf("screenshot %s: %v", name, err)
 		}
-		if err := os.MkdirAll(shotDir, 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", shotDir, err)
+		if shotDir != "" {
+			if err := os.WriteFile(filepath.Join(shotDir, name), png, 0o644); err != nil {
+				t.Fatalf("write %s: %v", name, err)
+			}
 		}
-		if err := os.WriteFile(filepath.Join(shotDir, name), png, 0o644); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
+		return png
 	}
 
-	canvasHash := func() string {
-		js := "(() => {" +
-			"const c = document.getElementById('nes-screen');" +
-			"const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;" +
-			"let nonZero = 0, sum = 0;" +
-			"for (let i = 0; i < d.length; i += 16) {" +
-			"  const v = d[i] + d[i+1] + d[i+2];" +
-			"  if (v > 0) nonZero++;" +
-			"  sum = (sum * 31 + v) >>> 0;" +
-			"}" +
-			"return nonZero + ':' + sum.toString(16);" +
-			"})()"
-		h, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
-		if err != nil {
-			t.Fatalf("canvasHash: %v", err)
-		}
-		return h
-	}
-
-	keyAction := func(evType input.DispatchKeyEventType, key, code string) chromedp.Action[chromedp.Void] {
-		return chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
-			_, err := cdp.Call(ctx, target, input.DispatchKeyEvent, input.DispatchKeyEventParams{
-				Type: evType,
-				Key:  key,
-				Code: code,
-			})
-			return err
-		})
-	}
-
-	pressKey := func(key, code string, hold time.Duration) {
-		if err := chromedp.Do(ctx,
-			keyAction(input.DispatchKeyEventTypeKeyDown, key, code),
-			chromedp.Sleep(hold),
-			keyAction(input.DispatchKeyEventTypeKeyUp, key, code),
-		); err != nil {
-			t.Fatalf("pressKey %s: %v", code, err)
+	eval := func(js string) {
+		if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+			t.Fatalf("eval %q: %v", js, err)
 		}
 	}
 
-	// 1. Desktop title screen
-	if err := chromedp.Do(ctx,
-		chromedp.EmulateViewport(1024, 820),
-		chromedp.Navigate(url),
-		chromedp.WaitVisible("#nes-screen"),
-		chromedp.Sleep(1100*time.Millisecond),
-	); err != nil {
-		t.Fatalf("load page: %v", err)
+	// Desktop 1024x860 viewport
+	if _, err := chromedp.Run(ctx, chromedp.EmulateViewport(1024, 860)); err != nil {
+		t.Fatalf("viewport: %v", err)
+	}
+	if _, err := chromedp.Run(ctx, chromedp.Navigate(url)); err != nil {
+		t.Fatalf("navigate: %v", err)
 	}
 
-	titleHash := canvasHash()
-	t.Logf("title canvas hash: %s", titleHash)
-	if strings.HasPrefix(titleHash, "0:") {
-		st, _ := chromedp.Run(ctx, chromedp.Evaluate[string]("document.getElementById('status-banner')?.textContent || ''"))
-		t.Fatalf("title screen canvas is blank! status=%q jsErrors=%v", st, jsErrors)
+	// Wait for em-fceux + ROM boot
+	ready := false
+	for i := 0; i < 80; i++ {
+		ok, err := chromedp.Run(ctx, chromedp.Evaluate[bool]("Boolean(window.__billyBear && window.__billyBear.ready)"))
+		if err == nil && ok {
+			ready = true
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
 	}
-	saveShot("title.png")
-
-	// 2. Press Enter (Start) to begin Stage 1: Trailhead Woods
-	pressKey("Enter", "Enter", 150*time.Millisecond)
-	if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
-	// Walk right a bit to scroll into Trailhead Woods
-	pressKey("ArrowRight", "ArrowRight", 700*time.Millisecond)
-	if err := chromedp.Do(ctx, chromedp.Sleep(150*time.Millisecond)); err != nil {
-		t.Fatal(err)
+	if !ready {
+		t.Fatalf("emulator did not become ready in time (errors: %v)", jsErrors)
 	}
 
-	playHash := canvasHash()
-	t.Logf("gameplay canvas hash: %s", playHash)
-	if playHash == titleHash {
-		t.Fatal("pressing Start did not transition from title screen to gameplay!")
-	}
-	saveShot("gameplay.png")
+	// Let title screen render & orbit briefly
+	time.Sleep(700 * time.Millisecond)
+	shotTitle := capture("title.png")
 
-	// 3. Action shot: jump + swing cast-iron frying pan!
-	if err := chromedp.Do(ctx,
-		keyAction(input.DispatchKeyEventTypeKeyDown, "z", "KeyZ"),
-		keyAction(input.DispatchKeyEventTypeKeyDown, "x", "KeyX"),
-		chromedp.Sleep(140*time.Millisecond),
-	); err != nil {
-		t.Fatal(err)
-	}
-	actionHash := canvasHash()
-	t.Logf("action canvas hash: %s", actionHash)
-	saveShot("action.png")
+	// Press START to enter Honeycomb Island gameplay
+	eval("window.__billyBear.press('START')")
+	time.Sleep(200 * time.Millisecond)
+	eval("window.__billyBear.release('START')")
+	time.Sleep(500 * time.Millisecond)
+	shotView1 := capture("island-view1.png")
 
-	if err := chromedp.Do(ctx,
-		keyAction(input.DispatchKeyEventTypeKeyUp, "z", "KeyZ"),
-		keyAction(input.DispatchKeyEventTypeKeyUp, "x", "KeyX"),
-	); err != nil {
-		t.Fatal(err)
+	if bytes.Equal(shotTitle, shotView1) {
+		t.Errorf("title.png and island-view1.png are identical — START did not enter gameplay")
 	}
 
-	// 4. Mobile viewport (390x844) showing NES screen + touch controls
-	if err := chromedp.Do(ctx,
-		chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
-			_, err := cdp.Call(ctx, target, emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
-				Width:             390,
-				Height:            844,
-				DeviceScaleFactor: 2,
-				Mobile:            true,
-			})
-			return err
-		}),
-		chromedp.Sleep(300*time.Millisecond),
-	); err != nil {
-		t.Fatal(err)
+	// Rotate 3D camera CW ~8 steps (~90 degrees) and move/jump/swing Billy!
+	eval("window.__billyBear.press('CAM_CW')")
+	time.Sleep(850 * time.Millisecond)
+	eval("window.__billyBear.release('CAM_CW')")
+
+	// Walk right & forward, jump + swing frying pan
+	eval("window.__billyBear.press('RIGHT'); window.__billyBear.press('UP')")
+	time.Sleep(450 * time.Millisecond)
+	eval("window.__billyBear.release('RIGHT'); window.__billyBear.release('UP')")
+	eval("window.__billyBear.press('A'); window.__billyBear.press('B')")
+	time.Sleep(180 * time.Millisecond)
+	eval("window.__billyBear.release('A'); window.__billyBear.release('B')")
+	time.Sleep(150 * time.Millisecond)
+	shotView2 := capture("island-view2.png")
+
+	if bytes.Equal(shotView1, shotView2) {
+		t.Errorf("island-view1.png and island-view2.png are identical — camera rotation/movement did not change view")
 	}
-	saveShot("mobile.png")
+
+	// Mobile 390x844 viewport with touch gamepad
+	if _, err := chromedp.Run(ctx, chromedp.EmulateViewport(390, 844, chromedp.EmulateScale(2), chromedp.EmulateMobile)); err != nil {
+		t.Fatalf("mobile viewport: %v", err)
+	}
+	time.Sleep(350 * time.Millisecond)
+	capture("mobile.png")
 
 	mu.Lock()
 	defer mu.Unlock()
 	if len(jsErrors) > 0 {
-		t.Fatalf("browser JS errors: %v", jsErrors)
+		t.Fatalf("browser JS/console errors: %v", jsErrors)
 	}
 }

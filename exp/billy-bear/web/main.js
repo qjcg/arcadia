@@ -1,89 +1,22 @@
-import * as jsnesMod from "jsnes";
-const jsnes = jsnesMod.NES ? jsnesMod : (jsnesMod.default || jsnesMod);
+import FCEUX from "em-fceux";
 
-const SCREEN_W = 256;
-const SCREEN_H = 240;
-const FRAME_MS = 1000 / 60;
-
-const canvas = document.getElementById("nes-screen");
-const ctx = canvas.getContext("2d", { alpha: false });
-const statusEl = document.getElementById("status-banner");
-const muteBtn = document.getElementById("btn-mute");
-const resetBtn = document.getElementById("btn-reset");
-
-const imageData = ctx.createImageData(SCREEN_W, SCREEN_H);
-const buf32 = new Uint32Array(imageData.data.buffer);
-
-// Simple ring buffer for NES APU audio samples
-const AUDIO_BUF_SIZE = 8192;
-const audioL = new Float32Array(AUDIO_BUF_SIZE);
-const audioR = new Float32Array(AUDIO_BUF_SIZE);
-let audioWrite = 0;
-let audioRead = 0;
-let audioCtx = null;
-let muted = false;
-
-function unlockAudio() {
-  if (audioCtx) {
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
-    }
-    return;
-  }
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  if (!AudioCtx) return;
-  try {
-    audioCtx = new AudioCtx({ sampleRate: 44100 });
-    const node = audioCtx.createScriptProcessor(1024, 0, 2);
-    node.onaudioprocess = (ev) => {
-      const outL = ev.outputBuffer.getChannelData(0);
-      const outR = ev.outputBuffer.getChannelData(1);
-      for (let i = 0; i < outL.length; i++) {
-        if (muted || audioRead === audioWrite) {
-          outL[i] = 0;
-          outR[i] = 0;
-        } else {
-          outL[i] = audioL[audioRead];
-          outR[i] = audioR[audioRead];
-          audioRead = (audioRead + 1) & (AUDIO_BUF_SIZE - 1);
-        }
-      }
-    };
-    node.connect(audioCtx.destination);
-  } catch {
-    audioCtx = null;
-  }
-}
-
-const nes = new jsnes.NES({
-  onFrame(frameBuffer) {
-    for (let i = 0; i < SCREEN_W * SCREEN_H; i++) {
-      buf32[i] = 0xff000000 | frameBuffer[i];
-    }
-    ctx.putImageData(imageData, 0, 0);
-  },
-  onAudioSample(left, right) {
-    const next = (audioWrite + 1) & (AUDIO_BUF_SIZE - 1);
-    if (next !== audioRead) {
-      audioL[audioWrite] = left;
-      audioR[audioWrite] = right;
-      audioWrite = next;
-    }
-  },
-});
-
-const BTN_MAP = {
-  A: jsnes.Controller.BUTTON_A,
-  B: jsnes.Controller.BUTTON_B,
-  SELECT: jsnes.Controller.BUTTON_SELECT,
-  START: jsnes.Controller.BUTTON_START,
-  UP: jsnes.Controller.BUTTON_UP,
-  DOWN: jsnes.Controller.BUTTON_DOWN,
-  LEFT: jsnes.Controller.BUTTON_LEFT,
-  RIGHT: jsnes.Controller.BUTTON_RIGHT,
+// em-fceux controller bit indices:
+// Controller 1 (bits 0..7): A=0, B=1, Select=2, Start=3, Up=4, Down=5, Left=6, Right=7
+// Controller 2 (bits 8..15): Left=14 (CAM CCW), Right=15 (CAM CW)
+const BIT = {
+  A: 1 << 0,
+  B: 1 << 1,
+  SELECT: 1 << 2,
+  START: 1 << 3,
+  UP: 1 << 4,
+  DOWN: 1 << 5,
+  LEFT: 1 << 6,
+  RIGHT: 1 << 7,
+  CAM_CCW: 1 << 14,
+  CAM_CW: 1 << 15,
 };
 
-const KEY_MAP = {
+const KEY_TO_BTN = {
   ArrowUp: "UP",
   KeyW: "UP",
   ArrowDown: "DOWN",
@@ -100,110 +33,146 @@ const KEY_MAP = {
   Enter: "START",
   ShiftRight: "SELECT",
   ShiftLeft: "SELECT",
+  KeyQ: "CAM_CCW",
+  BracketLeft: "CAM_CCW",
+  KeyE: "CAM_CW",
+  BracketRight: "CAM_CW",
 };
 
-function pressBtn(name) {
-  unlockAudio();
-  const id = BTN_MAP[name];
-  if (id !== undefined) nes.buttonDown(1, id);
+const statusEl = document.getElementById("status-banner");
+const btnMute = document.getElementById("btn-mute");
+const btnReset = document.getElementById("btn-reset");
+
+let fceux = null;
+let controllerBits = 0;
+let muted = false;
+let romBytes = null;
+let rafId = 0;
+let audioUnlocked = false;
+
+function unlockAudio() {
+  if (!fceux || audioUnlocked) return;
+  audioUnlocked = true;
+  if (fceux._audioContext && fceux._audioContext.state === "suspended") {
+    fceux._audioContext.resume().catch(() => {});
+  }
 }
 
-function releaseBtn(name) {
-  const id = BTN_MAP[name];
-  if (id !== undefined) nes.buttonUp(1, id);
+function setBtn(name, down) {
+  const mask = BIT[name];
+  if (!mask) return;
+  if (down) {
+    controllerBits |= mask;
+  } else {
+    controllerBits &= ~mask;
+  }
+  if (fceux) {
+    fceux.setControllerBits(controllerBits);
+  }
 }
 
+function loop() {
+  if (fceux) {
+    fceux.update();
+  }
+  rafId = requestAnimationFrame(loop);
+}
+
+// Keyboard controls
 window.addEventListener("keydown", (e) => {
-  if (e.code === "KeyM") {
-    toggleMute();
-    return;
-  }
-  const btn = KEY_MAP[e.code];
-  if (btn) {
-    e.preventDefault();
-    pressBtn(btn);
-  }
+  const name = KEY_TO_BTN[e.code];
+  if (!name) return;
+  e.preventDefault();
+  unlockAudio();
+  setBtn(name, true);
 });
 
 window.addEventListener("keyup", (e) => {
-  const btn = KEY_MAP[e.code];
-  if (btn) {
-    e.preventDefault();
-    releaseBtn(btn);
-  }
+  const name = KEY_TO_BTN[e.code];
+  if (!name) return;
+  e.preventDefault();
+  setBtn(name, false);
 });
 
-// Touch / Pointer buttons
+window.addEventListener("blur", () => {
+  controllerBits = 0;
+  if (fceux) fceux.setControllerBits(0);
+});
+
+// Touch / pointer gamepad controls
 for (const el of document.querySelectorAll("[data-btn]")) {
   const name = el.getAttribute("data-btn");
-  const onDown = (e) => {
+  const press = (e) => {
     e.preventDefault();
+    unlockAudio();
     el.classList.add("active");
-    pressBtn(name);
+    setBtn(name, true);
   };
-  const onUp = (e) => {
+  const release = (e) => {
     e.preventDefault();
     el.classList.remove("active");
-    releaseBtn(name);
+    setBtn(name, false);
   };
-  el.addEventListener("pointerdown", onDown);
-  el.addEventListener("pointerup", onUp);
-  el.addEventListener("pointercancel", onUp);
-  el.addEventListener("pointerleave", onUp);
+  el.addEventListener("pointerdown", press);
+  el.addEventListener("pointerup", release);
+  el.addEventListener("pointercancel", release);
+  el.addEventListener("pointerleave", release);
 }
 
-function toggleMute() {
+btnMute.addEventListener("click", () => {
+  unlockAudio();
   muted = !muted;
-  muteBtn.textContent = muted ? "Sound: Off" : "Sound: On";
-  muteBtn.setAttribute("aria-pressed", String(muted));
-}
-
-muteBtn.addEventListener("click", () => {
-  unlockAudio();
-  toggleMute();
+  if (fceux) fceux.setMuted(muted);
+  btnMute.textContent = muted ? "Sound: Off" : "Sound: On";
+  btnMute.setAttribute("aria-pressed", String(muted));
 });
 
-let romBinary = "";
-resetBtn.addEventListener("click", () => {
+btnReset.addEventListener("click", () => {
   unlockAudio();
-  if (romBinary) {
-    nes.loadROM(romBinary);
+  if (fceux && romBytes) {
+    controllerBits = 0;
+    fceux.setControllerBits(0);
+    fceux.reset();
   }
 });
-
-let lastTime = 0;
-let accum = 0;
-let running = false;
-
-function loop(now) {
-  if (!running) return;
-  if (lastTime === 0) lastTime = now;
-  const dt = Math.min(now - lastTime, 100);
-  lastTime = now;
-  accum += dt;
-  while (accum >= FRAME_MS) {
-    nes.frame();
-    accum -= FRAME_MS;
-  }
-  requestAnimationFrame(loop);
-}
 
 async function boot() {
   try {
-    const resp = await fetch("./billy-bear.nes");
-    if (!resp.ok) throw new Error("HTTP " + resp.status);
-    const bytes = new Uint8Array(await resp.arrayBuffer());
-    let bin = "";
-    for (let i = 0; i < bytes.length; i++) {
-      bin += String.fromCharCode(bytes[i]);
+    statusEl.textContent = "Loading MMC5 WASM emulator…";
+    const [mod, resp] = await Promise.all([
+      FCEUX({ locateFile: (path) => "./" + path }),
+      fetch("./billy-bear.nes"),
+    ]);
+    if (!resp.ok) throw new Error("Failed to fetch billy-bear.nes (HTTP " + resp.status + ")");
+    romBytes = new Uint8Array(await resp.arrayBuffer());
+
+    fceux = mod;
+    if (!fceux.init("#nes-screen")) {
+      throw new Error("FCEUX canvas init failed");
     }
-    romBinary = bin;
-    nes.loadROM(romBinary);
+    fceux.setConfig("system-port-2", "controller");
+    fceux.loadGame(romBytes, "billy-bear.nes");
+    fceux.setMuted(muted);
     statusEl.hidden = true;
-    running = true;
-    requestAnimationFrame(loop);
+
+    // Expose tiny test hook for automated verification
+    window.__billyBear = {
+      ready: true,
+      md5: fceux.gameMd5(),
+      press: (name) => setBtn(name, true),
+      release: (name) => setBtn(name, false),
+      stepFrames: (n) => {
+        for (let i = 0; i < n; i++) {
+          fceux.update();
+        }
+      },
+    };
+
+    cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(loop);
   } catch (err) {
-    statusEl.textContent = "Failed to load ROM: " + err.message;
+    statusEl.textContent = "Error: " + (err && err.message ? err.message : String(err));
+    console.error(err);
   }
 }
 
