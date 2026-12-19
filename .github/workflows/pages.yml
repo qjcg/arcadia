@@ -1,6 +1,6 @@
 name: Pages
 
-# Builds the landing page, Under the Bridge, and the Unkernel Dojo into one
+# Builds the landing page, Billy Bear, Under the Bridge, and the Unkernel Dojo into one
 # static site and deploys it to GitHub Pages. See site/README.md. The build
 # is Go only: no Node or npm.
 #
@@ -28,6 +28,7 @@ on:
     paths:
       - site/**
       - exp/unkernel-dojo/**
+      - exp/billy-bear/**
       - exp/under-the-bridge/**
       - exp/*/README.md
       - cmd/*/README.md
