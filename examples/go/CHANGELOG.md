@@ -8,24 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v0.1.7] - 2026-12-23
 
 ### Changed
-- 92d6b46 - Update go deps
-- f7a000b - migrate Charm libraries to v2
-- d1b98b3 - Bump go deps
-- 9386ccf - Format cue files using v0.18.0
-- 6610a6f - Update deps
-- 0c2b8da - Update deps
-- 4f4e841 - Update deps
-- f52a5b4 - Update deps
-- e0df6f5 - Bump deps
-- 3e477ef - Bump deps
-- 12b469e - Update deps
-- 1305b2c - Update deps
-- 2733f2b - Bump deps
-- 348b521 - keep task update from breaking the build
-- 878b20c - Update deps
+- 92d6b46b - Update go deps
+- f7a000b0 - migrate Charm libraries to v2
+- d1b98b35 - Bump go deps
+- 9386ccfc - Format cue files using v0.18.0
+- 6610a6f6 - Update deps
+- 0c2b8da9 - Update deps
+- 4f4e841f - Update deps
+- f52a5b46 - Update deps
+- e0df6f5f - Bump deps
+- 3e477efd - Bump deps
+- 12b469e9 - Update deps
+- 1305b2c9 - Update deps
+- 2733f2b3 - Bump deps
+- 348b5218 - keep task update from breaking the build
+- 878b20c2 - Update deps
 
 ### Fixed
-- 04759ec - make task lint pass
+- 04759ec0 - make task lint pass
 
 ## [v0.1.6] - 2026-07-18
 

@@ -8,11 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v0.10.2] - 2026-12-23
 
 ### Changed
-- 92d6b46 - Update go deps
-- 814ed5d - fix readonly and declare -p expectations for mvdan/sh v3.15
+- 92d6b46b - Update go deps
+- 814ed5dd - fix readonly and declare -p expectations for mvdan/sh v3.15
 
 ### Fixed
-- 04759ec - make task lint pass
+- 04759ec0 - make task lint pass
 
 ## [v0.10.1] - 2026-11-27
 

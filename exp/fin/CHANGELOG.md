@@ -8,19 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v0.2.5] - 2026-12-23
 
 ### Changed
-- 92d6b46 - Update go deps
-- d1b98b3 - Bump go deps
-- 6610a6f - Update deps
-- 4f4e841 - Update deps
-- f52a5b4 - Update deps
-- 3e477ef - Bump deps
-- 348b521 - keep task update from breaking the build
-- 878b20c - Update deps
-- 53b49e2 - Update deps
-- 51f343c - Bump go deps
+- 92d6b46b - Update go deps
+- d1b98b35 - Bump go deps
+- 6610a6f6 - Update deps
+- 4f4e841f - Update deps
+- f52a5b46 - Update deps
+- 3e477efd - Bump deps
+- 348b5218 - keep task update from breaking the build
+- 878b20c2 - Update deps
+- 53b49e27 - Update deps
+- 51f343c6 - Bump go deps
 
 ### Fixed
-- 04759ec - make task lint pass
+- 04759ec0 - make task lint pass
 
 ## [v0.2.4] - 2026-07-05
 

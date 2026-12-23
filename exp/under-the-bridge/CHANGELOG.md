@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v0.1.0] - 2026-12-23
 
 ### Changed
-- 92d6b46 - Update go deps
-- 4fdd429 - build with esbuild in Go, test in goja
+- 92d6b46b - Update go deps
+- 4fdd4294 - build with esbuild in Go, test in goja
 
 ### Fixed
-- 04759ec - make task lint pass
+- 04759ec0 - make task lint pass

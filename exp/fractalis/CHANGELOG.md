@@ -8,10 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v0.3.2] - 2026-12-23
 
 ### Changed
-- 92d6b46 - Update go deps
+- 92d6b46b - Update go deps
 
 ### Fixed
-- 04759ec - make task lint pass
+- 04759ec0 - make task lint pass
 
 ## [v0.3.1] - 2026-11-30
 
