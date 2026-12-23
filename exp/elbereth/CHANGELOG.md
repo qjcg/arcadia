@@ -5,25 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [unreleased]
+## [v0.1.3] - 2026-12-23
 
 ### Changed
-- d1b98b35 - Bump go deps
-- 4f4e841f - Update deps
-- 3e477efd - Bump deps
-- 348b5218 - keep task update from breaking the build
-- 878b20c2 - Update deps
-- 53b49e27 - Update deps
-- 51f343c6 - Bump go deps
-- 79771f93 - Update all changelogs
-- ae73b3c2 - Update all the changelogs
-- c48959a8 - Update all changelogs
-- 6731ec0a - Update all changelogs
-- 7cb48abd - Add changelogs for all modules via `sv changelog -aw`
-- 49cce786 - Update deps
-- a8cd3eec - Update go deps
-- 7cae5fa3 - Update go deps
-- 54dd9f3e - Update go deps
+- 92d6b46 - Update go deps
+- d1b98b3 - Bump go deps
+- 4f4e841 - Update deps
+- 3e477ef - Bump deps
+- 348b521 - keep task update from breaking the build
+- 878b20c - Update deps
+- 53b49e2 - Update deps
+- 51f343c - Bump go deps
+- 79771f9 - Update all changelogs
+- ae73b3c - Update all the changelogs
+- c48959a - Update all changelogs
+- 6731ec0 - Update all changelogs
+- 7cb48ab - Add changelogs for all modules via `sv changelog -aw`
+- 49cce78 - Update deps
+- a8cd3ee - Update go deps
+- 7cae5fa - Update go deps
+- 54dd9f3 - Update go deps
+
+### Fixed
+- 04759ec - make task lint pass
 
 ## [v0.1.2] - 2026-05-24
 

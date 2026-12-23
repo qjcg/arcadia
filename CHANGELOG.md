@@ -5,28 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v1.0.0] - 2026-12-19
+## [v1.0.0] - 2026-12-23
 
 ### Added
-- b5a058b - fix movement warping and upgrade to Oblo-style scrollable 3D
 - 1b6a855 - replace 2D NROM game with BX3D-style 3D MMC5 NES ROM
 - 2a2592c - add genuine 6502 NES ROM game and browser player
-- 1d2380f - add task bump to follow upstream releases
 
 ### Changed
+- 92d6b46 - Update go deps
 - 02859de - trigger Pages build check on exp/billy-bear/** PR changes
 - 15a8564 - point at the dojo README's Pages section
 - 99f2f21 - open a PR daily when unkernel has a new release
 - 2a50f0a - test, stage and boot every kata from the export
-- 52c6929 - describe the desktop, Pages limits and upgrades
 - 5e93d0f - run unkernel's full desktop from a pinned release
 - 7efd12a - build the site without Node
 - 4fdd429 - build with esbuild in Go, test in goja
 - 915d9a1 - port the server and scripts from Node to Go
 
 ### Fixed
-- b3f39cc - verify Alpine packages the way apk does
-- fce49ca - stop the Wisp proxy from being an open relay
+- 04759ec - make task lint pass
 
 ## [v0.56.0] - 2026-12-08
 
@@ -45,14 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v0.53.0] - 2026-11-30
 
-### Added
-- 4dcb9b77 - add the terebra, quartet and emacs katas
-- 73879979 - add the shell page with the kata menu
-- 2bace70c - add the shared server and Wisp proxy
-
 ### Changed
-- 6862d467 - add Node and headless browser checks, README and Taskfile
-- 3b97090a - add staging and guest image scripts
 - b757bbb8 - merge impl/t6-transition-core (#6)
 - b354b16f - merge impl/t3-engine-seam (#3)
 - d67624db - exempt tracker content from the 80-char markdown wrap rule

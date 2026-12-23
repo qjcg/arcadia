@@ -5,7 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [unreleased]
+## [v0.10.2] - 2026-12-23
+
+### Changed
+- 92d6b46 - Update go deps
+- 814ed5d - fix readonly and declare -p expectations for mvdan/sh v3.15
+
+### Fixed
+- 04759ec - make task lint pass
 
 ## [v0.10.1] - 2026-11-27
 
