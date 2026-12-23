@@ -25,7 +25,7 @@ var httpClient = &http.Client{Timeout: 5 * time.Minute}
 // httpGet fetches url, retrying a few times on network errors and 5xx.
 func httpGet(url string) ([]byte, error) {
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := range 3 {
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * 2 * time.Second)
 		}
@@ -104,9 +104,9 @@ func readIndex(blob []byte) (string, error) {
 // parseIndex adds the packages of one APKINDEX to pkgs and provides. Blocks
 // are separated by blank lines; each line is "K:value".
 func parseIndex(text, repo string, pkgs map[string]*pkg, provides map[string][]string) {
-	for _, block := range strings.Split(text, "\n\n") {
+	for block := range strings.SplitSeq(text, "\n\n") {
 		fields := map[byte][]string{}
-		for _, line := range strings.Split(block, "\n") {
+		for line := range strings.SplitSeq(block, "\n") {
 			line = strings.TrimSuffix(line, "\r")
 			if len(line) > 2 && line[1] == ':' {
 				fields[line[0]] = append(fields[line[0]], line[2:])
@@ -128,7 +128,7 @@ func parseIndex(text, repo string, pkgs map[string]*pkg, provides map[string][]s
 		}
 		pkgs[p.name] = p
 		for _, line := range fields['p'] {
-			for _, item := range strings.Fields(line) {
+			for item := range strings.FieldsSeq(line) {
 				key, _, _ := strings.Cut(item, "=")
 				provides[key] = append(provides[key], p.name)
 			}

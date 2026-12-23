@@ -31,13 +31,7 @@ const NumHoneycombs = 7
 
 // worldToGame converts world coordinate in [-1.0, +1.0] to 6502 uint8 (128 = 0.0, 100 units = 1.0).
 func worldToGame(w float64) byte {
-	v := int(math.Round(w*100.0 + 128.0))
-	if v < 16 {
-		v = 16
-	}
-	if v > 240 {
-		v = 240
-	}
+	v := min(max(int(math.Round(w*100.0+128.0)), 16), 240)
 	return byte(v)
 }
 
@@ -50,7 +44,7 @@ func buildDataBank() []byte {
 	copy(bank[0x0000:], hm)
 
 	// 2. cosTable ($B000) and sinTable ($B020) for 16 camera views
-	for v := 0; v < NumViews; v++ {
+	for v := range NumViews {
 		theta := float64(v) * (2.0 * math.Pi / float64(NumViews))
 		c := int(math.Round(math.Cos(theta) * 127.0))
 		s := int(math.Round(math.Sin(theta) * 127.0))
@@ -59,29 +53,20 @@ func buildDataBank() []byte {
 	}
 
 	// 3. invDepthTable ($B040): 16-bit screen offset = (v * invDepth[d]) >> 6
-	for d := 0; d < 256; d++ {
+	for d := range 256 {
 		dd := float64(d)
 		if dd < 68 {
 			dd = 68
 		}
-		inv := int(math.Round(FocalLen * 40.96 / dd))
-		if inv > 255 {
-			inv = 255
-		}
+		inv := min(int(math.Round(FocalLen*40.96/dd)), 255)
 		bank[0x1040+d] = byte(inv)
 	}
 
 	// 4. scaleFromDepth ($B140): 0 (far) .. 7 (near)
 	// Depth byte d ranges from ~90 (front edge) to ~195 (back edge)
-	for d := 0; d < 256; d++ {
+	for d := range 256 {
 		t := (190.0 - float64(d)) / (190.0 - 92.0)
-		s := int(math.Round(t * 7.0))
-		if s < 0 {
-			s = 0
-		}
-		if s > 7 {
-			s = 7
-		}
+		s := min(max(int(math.Round(t*7.0)), 0), 7)
 		bank[0x1140+d] = byte(s)
 	}
 
@@ -131,7 +116,7 @@ func buildDataBank() []byte {
 	}
 
 	// 8. Mod-30 table ($B260, 64 bytes)
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		bank[0x1260+i] = byte(i % 30)
 	}
 
@@ -143,12 +128,12 @@ func buildDataBank() []byte {
 	copy(bank[0x1320:], MainBass[:])
 
 	// 10. Row offset tables for fast VBlank streaming
-	for r := 0; r < WorldRows; r++ {
+	for r := range WorldRows {
 		off := r * WorldCols
 		bank[0x1340+r] = byte(off & 0xFF)
 		bank[0x1380+r] = byte(off >> 8)
 	}
-	for r := 0; r < 30; r++ {
+	for r := range 30 {
 		off := r * 32
 		bank[0x13C0+r] = byte(off & 0xFF)
 		bank[0x13E0+r] = byte(off >> 8)

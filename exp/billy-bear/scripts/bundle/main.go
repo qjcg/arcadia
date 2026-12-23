@@ -88,7 +88,7 @@ func build(outDir string) error {
 		Target:            api.ES2020,
 		Outfile:           filepath.Join(outDir, "app.js"),
 		Write:             true,
-		External: []string{"fs", "path"},
+		External:          []string{"fs", "path"},
 		Alias: map[string]string{
 			"em-fceux": absJS,
 		},

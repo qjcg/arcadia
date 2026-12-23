@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -176,13 +177,9 @@ func (b *builder) options(o api.BuildOptions) api.BuildOptions {
 		"import.meta.env.DEV":  "false",
 		"import.meta.env.PROD": "true",
 	}
-	for k, v := range b.opt.Define {
-		define[k] = v
-	}
+	maps.Copy(define, b.opt.Define)
 	alias := map[string]string{}
-	for k, v := range b.opt.Alias {
-		alias[k] = v
-	}
+	maps.Copy(alias, b.opt.Alias)
 	o.Bundle = true
 
 	o.Format = api.FormatESModule

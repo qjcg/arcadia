@@ -12,13 +12,13 @@ const (
 	ScreenH       = 240
 	WorldW        = 512
 	WorldH        = 384
-	WorldCols     = WorldW / 8          // 64
-	WorldRows     = WorldH / 8          // 48
+	WorldCols     = WorldW / 8            // 64
+	WorldRows     = WorldH / 8            // 48
 	WorldTiles    = WorldCols * WorldRows // 3072
-	DepthCols     = WorldW / 8          // 64
-	DepthRows     = WorldH / 16         // 24 (matches 8x16 OAM sprites)
+	DepthCols     = WorldW / 8            // 64
+	DepthRows     = WorldH / 16           // 24 (matches 8x16 OAM sprites)
 	DepthBytes    = DepthCols * DepthRows // 1536
-	HeightmapSize = 64                  // 64x64 grid covering [-1, 1] x [-1, 1]
+	HeightmapSize = 64                    // 64x64 grid covering [-1, 1] x [-1, 1]
 
 	// Shared camera constants (must match 6502 projection tables)
 	CamOrbitR = 2.05
@@ -48,6 +48,7 @@ func (a vec3) norm() vec3 {
 	}
 	return vec3{a.x / l, a.y / l, a.z / l}
 }
+
 func (a vec3) cross(b vec3) vec3 {
 	return vec3{
 		a.y*b.z - a.z*b.y,
@@ -177,10 +178,10 @@ func segDist2D(px, pz, ax, az, bx, bz float64) float64 {
 
 // TrailDist returns approximate distance to the sandy footpaths leading to bridges and landmarks.
 func TrailDist(x, z float64) float64 {
-	d1 := segDist2D(x, z, -0.30, 0.30, 0.24, 0.30)  // South bridge path
-	d2 := segDist2D(x, z, 0.24, 0.30, 0.44, 0.02)   // East path to terraced shrine
-	d3 := segDist2D(x, z, 0.44, 0.02, 0.22, -0.25)  // Shrine to NE bridge
-	d4 := segDist2D(x, z, -0.12, -0.25, 0.22, -0.25) // NE bridge path
+	d1 := segDist2D(x, z, -0.30, 0.30, 0.24, 0.30)    // South bridge path
+	d2 := segDist2D(x, z, 0.24, 0.30, 0.44, 0.02)     // East path to terraced shrine
+	d3 := segDist2D(x, z, 0.44, 0.02, 0.22, -0.25)    // Shrine to NE bridge
+	d4 := segDist2D(x, z, -0.12, -0.25, 0.22, -0.25)  // NE bridge path
 	d5 := segDist2D(x, z, -0.12, -0.25, -0.36, -0.34) // Path up to Emerald Peak
 	best := d1
 	for _, d := range []float64{d2, d3, d4, d5} {
@@ -533,7 +534,7 @@ func RenderAllViews() []RenderedView {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, runtime.NumCPU())
 
-	for v := 0; v < NumViews; v++ {
+	for v := range NumViews {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(vi int) {
@@ -561,16 +562,16 @@ func renderView(viewIdx int) RenderedView {
 	rgb := make([]uint8, WorldW*WorldH*3)
 	pixelDepth := make([]float64, WorldW*WorldH)
 
-	for py := 0; py < WorldH; py++ {
+	for py := range WorldH {
 		sy := float64(WorldH/2 - py)
-		for px := 0; px < WorldW; px++ {
+		for px := range WorldW {
 			sx := float64(px - WorldW/2)
 			rd := fwd.mul(FocalLen).add(right.mul(sx)).add(up.mul(sy)).norm()
 
 			t := 0.55
 			hit := false
 			mat := matWater
-			for step := 0; step < 68; step++ {
+			for range 68 {
 				p := camPos.add(rd.mul(t))
 				d, m := mapScene(p)
 				if d < 0.003 {
@@ -669,13 +670,13 @@ func renderView(viewIdx int) RenderedView {
 
 	// Bake 64x24 depth buffer (8x16 cells matching 8x16 OAM sprites)
 	tileDepth := make([]uint8, DepthBytes)
-	for dyCell := 0; dyCell < DepthRows; dyCell++ {
-		for dxCell := 0; dxCell < DepthCols; dxCell++ {
+	for dyCell := range DepthRows {
+		for dxCell := range DepthCols {
 			sum := 0.0
 			minD := 4.5
-			for py := 0; py < 16; py++ {
+			for py := range 16 {
 				rowOff := (dyCell*16+py)*WorldW + dxCell*8
-				for px := 0; px < 8; px++ {
+				for px := range 8 {
 					d := pixelDepth[rowOff+px]
 					sum += d
 					if d < minD {
@@ -685,13 +686,7 @@ func renderView(viewIdx int) RenderedView {
 			}
 			avgD := sum / 128.0
 			d := avgD*0.65 + minD*0.35
-			q := int(math.Round(d * 64.0))
-			if q < 1 {
-				q = 1
-			}
-			if q > 255 {
-				q = 255
-			}
+			q := min(max(int(math.Round(d*64.0)), 1), 255)
 			tileDepth[dyCell*DepthCols+dxCell] = uint8(q)
 		}
 	}
@@ -704,21 +699,15 @@ func renderView(viewIdx int) RenderedView {
 // Value = 0 for water/impassable, or height in game units (2..80) for walkable land/bridges.
 func BakeHeightmap() []byte {
 	hm := make([]byte, HeightmapSize*HeightmapSize)
-	for zi := 0; zi < HeightmapSize; zi++ {
+	for zi := range HeightmapSize {
 		wz := (float64(zi*4+2) - 128.0) / 100.0
-		for xi := 0; xi < HeightmapSize; xi++ {
+		for xi := range HeightmapSize {
 			wx := (float64(xi*4+2) - 128.0) / 100.0
 			h := TerrainHeight(wx, wz)
 			if h <= 0.014 {
 				hm[zi*HeightmapSize+xi] = 0
 			} else {
-				v := int(math.Round(h * 100.0))
-				if v < 2 {
-					v = 2
-				}
-				if v > 80 {
-					v = 80
-				}
+				v := min(max(int(math.Round(h*100.0)), 2), 80)
 				hm[zi*HeightmapSize+xi] = byte(v)
 			}
 		}

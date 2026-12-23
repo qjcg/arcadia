@@ -223,7 +223,7 @@ func verify(browser *headless.Browser, base string, paths dojo.Paths, kata *dojo
 // lastLines returns the last n non-empty lines of s.
 func lastLines(s string, n int) string {
 	var lines []string
-	for _, l := range strings.Split(s, "\n") {
+	for l := range strings.SplitSeq(s, "\n") {
 		if strings.TrimSpace(l) != "" {
 			lines = append(lines, l)
 		}

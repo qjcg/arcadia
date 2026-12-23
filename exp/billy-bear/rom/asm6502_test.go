@@ -30,7 +30,7 @@ func TestAsmBasicAndBranches(t *testing.T) {
 		0xCA,       // DEX ($8005)
 		0xD0, 0xFD, // BNE -3 ($8005)
 		0x4C, 0x0B, 0x80, // JMP $800B
-		0x60,       // RTS
+		0x60, // RTS
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("got % X, want % X", got, want)

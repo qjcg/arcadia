@@ -106,7 +106,7 @@ func TestBrowserEmulator(t *testing.T) {
 	}
 
 	ready := false
-	for i := 0; i < 80; i++ {
+	for range 80 {
 		ok, err := chromedp.Run(ctx, chromedp.Evaluate[bool]("Boolean(window.__billyBear && window.__billyBear.ready)"))
 		if err == nil && ok {
 			ready = true

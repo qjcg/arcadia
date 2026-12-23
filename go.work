@@ -8,6 +8,7 @@ use (
 	./exp/ap
 	./exp/awesome-lint
 	./exp/barr
+	./exp/billy-bear
 	./exp/diplomat
 	./exp/dude
 	./exp/elbereth
@@ -27,4 +28,6 @@ use (
 	./exp/sliders
 	./exp/slidesdeck
 	./exp/terebra
+	./exp/under-the-bridge
+	./exp/unkernel-dojo
 )

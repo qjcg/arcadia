@@ -15,7 +15,7 @@ func TestBuildMMC5ROM(t *testing.T) {
 	if len(data) != wantSize {
 		t.Fatalf("ROM size = %d, want %d", len(data), wantSize)
 	}
-	if string(data[:4]) != "NES" {
+	if string(data[:4]) != "NES\x1a" {
 		t.Fatalf("bad iNES magic: %q", data[:4])
 	}
 	if data[4] != 16 || data[5] != 32 {
@@ -48,13 +48,13 @@ func TestBuildMMC5ROM(t *testing.T) {
 	checkLand("NE Bridge center", worldToGame(0.06), worldToGame(-0.25))
 
 	db := buildDataBank()
-	for i := 0; i < NumHoneycombs; i++ {
+	for i := range NumHoneycombs {
 		checkLand("Honeycomb", db[0x1240+i], db[0x1248+i])
 	}
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		checkLand("Fox waypoint", db[0x1250+i], db[0x1254+i])
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		checkLand("Critter", db[0x1258+i], db[0x125C+i])
 	}
 }

@@ -15,14 +15,14 @@ type ROMStats struct {
 // BuildROM builds the genuine MMC5 (Mapper 5) Oblo-style scrollable 3D Billy Bear iNES ROM:
 //   - 16-byte iNES header (Mapper 5 = MMC5, 256 KB PRG-ROM, 256 KB CHR-ROM)
 //   - 256 KB PRG-ROM (32 x 8 KB banks $80..$9F):
-//       $80..$8F: 16 scrollable 512x384 (64x48 tile) 3D River Fork Island views (1 view per 8 KB bank)
-//                 +$0000: Tiles (3072B), +$0C00: ExRAM (3072B), +$1800: 64x24 Depth (1536B)
-//       $90:      64x64 terrain heightmap, trig/projection tables, entity data, scroll tables, music
-//       $9E..$9F: 6502 MMC5 3D scrolling engine + NMI + Scanline IRQ + vectors ($C000-$FFFF)
+//     $80..$8F: 16 scrollable 512x384 (64x48 tile) 3D River Fork Island views (1 view per 8 KB bank)
+//     +$0000: Tiles (3072B), +$0C00: ExRAM (3072B), +$1800: 64x24 Depth (1536B)
+//     $90:      64x64 terrain heightmap, trig/projection tables, entity data, scroll tables, music
+//     $9E..$9F: 6502 MMC5 3D scrolling engine + NMI + Scanline IRQ + vectors ($C000-$FFFF)
 //   - 256 KB CHR-ROM (64 x 4 KB banks):
-//       Banks 0..55:  Shared 3D scene tile codebook (up to 14,336 unique 8x8 tiles)
-//       Banks 56..63 (1KB banks $E0..$FF): 8-scale Billy Bear, 8-scale Sterling Fox,
-//                                         Honeycombs, Critters, Shadows, Pan, Outlined HUD & Banners
+//     Banks 0..55:  Shared 3D scene tile codebook (up to 14,336 unique 8x8 tiles)
+//     Banks 56..63 (1KB banks $E0..$FF): 8-scale Billy Bear, 8-scale Sterling Fox,
+//     Honeycombs, Critters, Shadows, Pan, Outlined HUD & Banners
 func BuildROM() ([]byte, error) {
 	romBytes, _, err := BuildROMWithStats()
 	return romBytes, err

@@ -8,25 +8,73 @@ import (
 
 // Standard 2C02 NTSC NES RGB palette (64 entries).
 var nesRGB = [64][3]uint8{
-	{84, 84, 84}, {0, 30, 116}, {8, 16, 144}, {48, 0, 136},
-	{68, 0, 100}, {92, 0, 48}, {84, 4, 0}, {60, 24, 0},
-	{32, 42, 0}, {8, 58, 0}, {0, 64, 0}, {0, 60, 0},
-	{0, 50, 60}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0},
+	{84, 84, 84},
+	{0, 30, 116},
+	{8, 16, 144},
+	{48, 0, 136},
+	{68, 0, 100},
+	{92, 0, 48},
+	{84, 4, 0},
+	{60, 24, 0},
+	{32, 42, 0},
+	{8, 58, 0},
+	{0, 64, 0},
+	{0, 60, 0},
+	{0, 50, 60},
+	{0, 0, 0},
+	{0, 0, 0},
+	{0, 0, 0},
 
-	{152, 150, 152}, {8, 76, 196}, {48, 50, 236}, {92, 30, 228},
-	{136, 20, 176}, {160, 20, 100}, {152, 34, 32}, {120, 60, 0},
-	{84, 90, 0}, {40, 114, 0}, {8, 124, 0}, {0, 118, 40},
-	{0, 102, 120}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0},
+	{152, 150, 152},
+	{8, 76, 196},
+	{48, 50, 236},
+	{92, 30, 228},
+	{136, 20, 176},
+	{160, 20, 100},
+	{152, 34, 32},
+	{120, 60, 0},
+	{84, 90, 0},
+	{40, 114, 0},
+	{8, 124, 0},
+	{0, 118, 40},
+	{0, 102, 120},
+	{0, 0, 0},
+	{0, 0, 0},
+	{0, 0, 0},
 
-	{236, 238, 236}, {76, 154, 236}, {120, 124, 236}, {176, 98, 236},
-	{228, 84, 236}, {236, 88, 180}, {236, 106, 100}, {212, 136, 32},
-	{160, 170, 0}, {116, 196, 0}, {76, 208, 32}, {56, 204, 108},
-	{56, 180, 204}, {60, 60, 60}, {0, 0, 0}, {0, 0, 0},
+	{236, 238, 236},
+	{76, 154, 236},
+	{120, 124, 236},
+	{176, 98, 236},
+	{228, 84, 236},
+	{236, 88, 180},
+	{236, 106, 100},
+	{212, 136, 32},
+	{160, 170, 0},
+	{116, 196, 0},
+	{76, 208, 32},
+	{56, 204, 108},
+	{56, 180, 204},
+	{60, 60, 60},
+	{0, 0, 0},
+	{0, 0, 0},
 
-	{236, 238, 236}, {168, 204, 236}, {188, 188, 236}, {212, 178, 236},
-	{236, 174, 236}, {236, 174, 212}, {236, 180, 176}, {228, 196, 144},
-	{204, 210, 120}, {180, 222, 120}, {168, 226, 144}, {152, 226, 180},
-	{160, 214, 228}, {160, 162, 160}, {0, 0, 0}, {0, 0, 0},
+	{236, 238, 236},
+	{168, 204, 236},
+	{188, 188, 236},
+	{212, 178, 236},
+	{236, 174, 236},
+	{236, 174, 212},
+	{236, 180, 176},
+	{228, 196, 144},
+	{204, 210, 120},
+	{180, 222, 120},
+	{168, 226, 144},
+	{152, 226, 180},
+	{160, 214, 228},
+	{160, 162, 160},
+	{0, 0, 0},
+	{0, 0, 0},
 }
 
 // Four MMC5 ExGraph background palettes for River Fork Island.
@@ -82,8 +130,8 @@ func colorDistSq(r1, g1, b1, r2, g2, b2 int) int {
 // EncodeScene quantizes all rendered 3D views to MMC5 ExGraph tiles + shared codebook.
 func EncodeScene(views []RenderedView) (*EncodedScene, error) {
 	var palRGB [4][4][3]int
-	for p := 0; p < 4; p++ {
-		for c := 0; c < 4; c++ {
+	for p := range 4 {
+		for c := range 4 {
 			rgb := nesRGB[BGPalettes[p][c]]
 			palRGB[p][c] = [3]int{int(rgb[0]), int(rgb[1]), int(rgb[2])}
 		}
@@ -104,19 +152,19 @@ func EncodeScene(views []RenderedView) (*EncodedScene, error) {
 		viewPal[vi] = make([]uint8, WorldTiles)
 		copy(encViews[vi].Depth[:], v.Depth)
 
-		for ty := 0; ty < WorldRows; ty++ {
-			for tx := 0; tx < WorldCols; tx++ {
+		for ty := range WorldRows {
+			for tx := range WorldCols {
 				bestPal := uint8(0)
 				bestErr := math.MaxInt32
 				var bestBits tile2bpp
 
-				for p := uint8(0); p < 4; p++ {
+				for p := range uint8(4) {
 					var bits tile2bpp
 					errSum := 0
-					for y := 0; y < 8; y++ {
+					for y := range 8 {
 						var p0, p1 byte
 						py := ty*8 + y
-						for x := 0; x < 8; x++ {
+						for x := range 8 {
 							px := tx*8 + x
 							off := (py*WorldW + px) * 3
 							dith := int(bayer4x4[y&3][x&3] * ditherAmp)
@@ -126,7 +174,7 @@ func EncodeScene(views []RenderedView) (*EncodedScene, error) {
 
 							bestC := 0
 							bestD := math.MaxInt32
-							for c := 0; c < 4; c++ {
+							for c := range 4 {
 								pr := palRGB[p][c]
 								d := colorDistSq(rr, gg, bb, pr[0], pr[1], pr[2])
 								if d < bestD {
@@ -212,10 +260,7 @@ func EncodeScene(views []RenderedView) (*EncodedScene, error) {
 					}
 				}
 			} else {
-				step := MaxSceneTiles / 256
-				if step < 1 {
-					step = 1
-				}
+				step := max(MaxSceneTiles/256, 1)
 				for nid := 0; nid < MaxSceneTiles; nid += step {
 					d := tileHamming(t, finalTiles[nid])
 					if d < bestD {
@@ -234,7 +279,7 @@ func EncodeScene(views []RenderedView) (*EncodedScene, error) {
 
 	// Codebook starts at 4KB CHR bank 0 (banks 0..55).
 	for vi := range encViews {
-		for pos := 0; pos < WorldTiles; pos++ {
+		for pos := range WorldTiles {
 			tid := remap[viewTileID[vi][pos]]
 			bank4k := tid >> 8 // 0..55
 			tileLo := byte(tid & 0xFF)
@@ -253,8 +298,8 @@ func EncodeScene(views []RenderedView) (*EncodedScene, error) {
 
 func tileSignature(t tile2bpp) uint16 {
 	var sig uint16
-	for qy := 0; qy < 2; qy++ {
-		for qx := 0; qx < 2; qx++ {
+	for qy := range 2 {
+		for qx := range 2 {
 			sum := 0
 			for y := qy * 4; y < qy*4+4; y++ {
 				p0, p1 := t[y], t[8+y]
@@ -270,10 +315,7 @@ func tileSignature(t tile2bpp) uint16 {
 					sum += c
 				}
 			}
-			avg := uint16((sum + 8) / 16)
-			if avg > 3 {
-				avg = 3
-			}
+			avg := min(uint16((sum+8)/16), 3)
 			sig = (sig << 2) | avg
 		}
 	}
@@ -282,7 +324,7 @@ func tileSignature(t tile2bpp) uint16 {
 
 func tileHamming(a, b tile2bpp) int {
 	d := 0
-	for y := 0; y < 8; y++ {
+	for y := range 8 {
 		x0 := a[y] ^ b[y]
 		x1 := a[8+y] ^ b[8+y]
 		diff := x0 | x1

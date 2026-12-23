@@ -22,9 +22,9 @@ const (
 
 // encodeTile writes an 8x8 grid of 2-bit palette indices (0..3) into a 16-byte NES CHR tile.
 func encodeTile(dst []byte, pix [8][8]uint8) {
-	for y := 0; y < 8; y++ {
+	for y := range 8 {
 		var p0, p1 byte
-		for x := 0; x < 8; x++ {
+		for x := range 8 {
 			c := pix[y][x]
 			if c&1 != 0 {
 				p0 |= 1 << (7 - x)
@@ -45,16 +45,16 @@ func buildHUDBank0(chr []byte) {
 	// Tile $00: all color 0 (sky blue)
 	// Tile $01: solid black (color 1)
 	var black [8][8]uint8
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 8; x++ {
+	for y := range 8 {
+		for x := range 8 {
 			black[y][x] = 1
 		}
 	}
 	encodeTile(chr[0x01*16:], black)
 
 	// Tile $02: top border line (white bottom edge on black)
-	var border = black
-	for x := 0; x < 8; x++ {
+	border := black
+	for x := range 8 {
 		border[7][x] = 3
 	}
 	encodeTile(chr[0x02*16:], border)
@@ -107,8 +107,8 @@ func buildHUDBank0(chr []byte) {
 
 	for ch, rows := range font {
 		var pix [8][8]uint8
-		for y := 0; y < 8; y++ {
-			for x := 0; x < 8; x++ {
+		for y := range 8 {
+			for x := range 8 {
 				if rows[y][x] == '#' {
 					pix[y][x] = 3 // crisp white
 				} else {
@@ -131,8 +131,8 @@ func buildHUDBank0(chr []byte) {
 		"........",
 	}
 	var heartPix, emptyHeartPix [8][8]uint8
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 8; x++ {
+	for y := range 8 {
+		for x := range 8 {
 			if heartArt[y][x] == '#' {
 				heartPix[y][x] = 2 // red
 				emptyHeartPix[y][x] = 1
@@ -153,8 +153,8 @@ func buildHUDBank0(chr []byte) {
 		"...##...",
 		"........",
 	}
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 8; x++ {
+	for y := range 8 {
+		for x := range 8 {
 			if emptyHeartArt[y][x] == '#' {
 				emptyHeartPix[y][x] = 3
 			}
@@ -175,8 +175,8 @@ func buildHUDBank0(chr []byte) {
 		"........",
 	}
 	var honeyPix [8][8]uint8
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 8; x++ {
+	for y := range 8 {
+		for x := range 8 {
 			switch honeyArt[y][x] {
 			case '#':
 				honeyPix[y][x] = 2 // gold/red accent
@@ -194,7 +194,7 @@ func buildHUDBank0(chr []byte) {
 // '.' = 0 (transparent), '#' = 1 (black outline), 'B' = 2 (primary color), 'C' = 3 (highlight/cream).
 func parseSprite16x32(art [32]string) [32][16]uint8 {
 	var out [32][16]uint8
-	for y := 0; y < 32; y++ {
+	for y := range 32 {
 		row := art[y]
 		for x := 0; x < 16 && x < len(row); x++ {
 			switch row[x] {
@@ -217,13 +217,13 @@ func scaleSprite16x32(src [32][16]uint8, s float64) [32][16]uint8 {
 		return src
 	}
 	var dst [32][16]uint8
-	for y := 0; y < 32; y++ {
+	for y := range 32 {
 		sy := 31.0 - (31.0-float64(y))/s
 		iy := int(math.Round(sy))
 		if iy < 0 || iy >= 32 {
 			continue
 		}
-		for x := 0; x < 16; x++ {
+		for x := range 16 {
 			sx := 7.5 + (float64(x)-7.5)/s
 			ix := int(math.Round(sx))
 			if ix < 0 || ix >= 16 {
@@ -237,20 +237,21 @@ func scaleSprite16x32(src [32][16]uint8, s float64) [32][16]uint8 {
 
 // write16x32To8x16Bank encodes a 16x32 sprite as 4 x 8x16 sprites (8 consecutive 8x8 tiles)
 // starting at tileIdx inside a 1KB sprite bank:
-//   tileIdx+0, tileIdx+1: top-left 8x16
-//   tileIdx+2, tileIdx+3: top-right 8x16
-//   tileIdx+4, tileIdx+5: bottom-left 8x16
-//   tileIdx+6, tileIdx+7: bottom-right 8x16
+//
+//	tileIdx+0, tileIdx+1: top-left 8x16
+//	tileIdx+2, tileIdx+3: top-right 8x16
+//	tileIdx+4, tileIdx+5: bottom-left 8x16
+//	tileIdx+6, tileIdx+7: bottom-right 8x16
 func write16x32To8x16Bank(bank []byte, tileIdx int, pix [32][16]uint8) {
 	writeBlock := func(tOff, ox, oy int) {
 		var top, bot [8][8]uint8
-		for y := 0; y < 8; y++ {
-			for x := 0; x < 8; x++ {
+		for y := range 8 {
+			for x := range 8 {
 				top[y][x] = pix[oy+y][ox+x]
 				bot[y][x] = pix[oy+8+y][ox+x]
 			}
 		}
-		encodeTile(bank[(tOff)*16:], top)
+		encodeTile(bank[tOff*16:], top)
 		encodeTile(bank[(tOff+1)*16:], bot)
 	}
 	writeBlock(tileIdx+0, 0, 0)
@@ -478,8 +479,8 @@ func buildSpriteBanks(chr []byte) {
 	// Shift Billy's poses down so feet rest at row 31!
 	shiftBottom := func(src [32][16]uint8) [32][16]uint8 {
 		maxY := 0
-		for y := 0; y < 32; y++ {
-			for x := 0; x < 16; x++ {
+		for y := range 32 {
+			for x := range 16 {
 				if src[y][x] != 0 {
 					maxY = y
 				}
@@ -638,7 +639,7 @@ func buildSpriteBanks(chr []byte) {
 
 	write8x16 := func(bank []byte, tIdx int, art [16]string) {
 		var top, bot [8][8]uint8
-		for y := 0; y < 16; y++ {
+		for y := range 16 {
 			for x := 0; x < 8 && x < len(art[y]); x++ {
 				var c uint8
 				switch art[y][x] {
@@ -792,8 +793,8 @@ func buildSpriteBanks(chr []byte) {
 		var art [16]string
 		// Top 4 rows empty, rows 4..11 = glyph with 1px black outline, bottom 4 rows empty
 		var grid [16][8]byte
-		for y := 0; y < 8; y++ {
-			for x := 0; x < 8; x++ {
+		for y := range 8 {
+			for x := range 8 {
 				if rows[y][x] == '#' {
 					grid[4+y][x] = 'C'
 				}
@@ -801,7 +802,7 @@ func buildSpriteBanks(chr []byte) {
 		}
 		// Add 1px black outline around every 'C' pixel
 		for y := 3; y <= 12; y++ {
-			for x := 0; x < 8; x++ {
+			for x := range 8 {
 				if grid[y][x] != 0 {
 					continue
 				}
@@ -819,9 +820,9 @@ func buildSpriteBanks(chr []byte) {
 				}
 			}
 		}
-		for y := 0; y < 16; y++ {
+		for y := range 16 {
 			row := make([]byte, 8)
-			for x := 0; x < 8; x++ {
+			for x := range 8 {
 				if grid[y][x] == 0 {
 					row[x] = '.'
 				} else {
@@ -880,15 +881,15 @@ func buildSpriteBanks(chr []byte) {
 	banGlyph := func(slot int, rows [8]string) {
 		var art [16]string
 		var grid [16][8]byte
-		for y := 0; y < 8; y++ {
-			for x := 0; x < 8; x++ {
+		for y := range 8 {
+			for x := range 8 {
 				if rows[y][x] == '#' {
 					grid[4+y][x] = 'C'
 				}
 			}
 		}
 		for y := 3; y <= 12; y++ {
-			for x := 0; x < 8; x++ {
+			for x := range 8 {
 				if grid[y][x] != 0 {
 					continue
 				}
@@ -906,9 +907,9 @@ func buildSpriteBanks(chr []byte) {
 				}
 			}
 		}
-		for y := 0; y < 16; y++ {
+		for y := range 16 {
 			row := make([]byte, 8)
-			for x := 0; x < 8; x++ {
+			for x := range 8 {
 				if grid[y][x] == 0 {
 					row[x] = '.'
 				} else {

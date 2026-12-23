@@ -171,7 +171,7 @@ func verifyAPK(blob []byte, checksum string) error {
 		return fmt.Errorf(".PKGINFO: %w", err)
 	}
 	var datahash string
-	for _, line := range strings.Split(string(info), "\n") {
+	for line := range strings.SplitSeq(string(info), "\n") {
 		if k, v, ok := strings.Cut(line, " = "); ok && k == "datahash" {
 			datahash = strings.TrimSpace(v)
 		}

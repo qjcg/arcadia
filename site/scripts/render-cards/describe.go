@@ -375,7 +375,7 @@ func packageComment(path string) string {
 		return ""
 	}
 	var lines []string
-	for _, line := range strings.Split(strings.TrimRight(m[1], "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(m[1], "\n"), "\n") {
 		lines = append(lines, commentMark.ReplaceAllString(line, ""))
 	}
 	return stripMarkdown(strings.TrimSpace(strings.Join(lines, " ")))

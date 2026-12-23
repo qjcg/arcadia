@@ -140,7 +140,6 @@ func tarEntries(t *testing.T, entries []tar.Header, bodies map[string]string, en
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for _, h := range entries {
-		h := h
 		h.Size = int64(len(bodies[h.Name]))
 		if h.Typeflag != tar.TypeReg {
 			h.Size = 0
