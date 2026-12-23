@@ -1,6 +1,6 @@
 module github.com/qjcg/arcadia/exp/diplomat
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/GiGurra/boa v1.0.31

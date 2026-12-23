@@ -1,3 +1,3 @@
 module github.com/qjcg/arcadia/exp/goast
 
-go 1.27.4
+go 1.27.5

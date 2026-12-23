@@ -1,6 +1,6 @@
 module github.com/qjcg/arcadia/exp/rps
 
-go 1.27.4
+go 1.27.5
 
 require github.com/mgutz/ansi v0.0.0-20200706080929-d51e80ef957d
 

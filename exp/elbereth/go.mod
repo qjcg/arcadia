@@ -1,6 +1,6 @@
 module github.com/qjcg/arcadia/exp/elbereth
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/chzyer/readline v1.5.1
@@ -9,5 +9,5 @@ require (
 
 require (
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
+	golang.org/x/tools v0.54.0 // indirect
 )

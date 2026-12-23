@@ -1,6 +1,6 @@
 module github.com/qjcg/arcadia/exp/under-the-bridge
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/dop251/goja v0.0.0-20261223123501-64379e7a99cb

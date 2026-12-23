@@ -1,6 +1,6 @@
 module github.com/qjcg/arcadia/exp/mtlcam
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/gosuri/uiprogress v0.0.1
