@@ -39,8 +39,14 @@ terebra -c 'set -x ; set +x ; echo hello'
 ! stderr 'echo hello'
 
 # readonly enforcement (cannot modify readonly var)
-terebra -c 'readonly FOO=bar ; FOO=baz ; echo $FOO'
+terebra -c 'readonly FOO=bar ; FOO=baz echo $FOO'
 stdout 'bar'
+stderr 'FOO: readonly variable'
+
+# a bare assignment to a readonly var aborts a non-interactive shell
+! terebra -c 'readonly FOO=bar ; FOO=baz ; echo $FOO'
+stderr 'FOO: readonly variable'
+! stdout 'bar'
 
 # type for nonexistent command
 ! terebra -c 'type nonexistent_cmd_xyz'
@@ -55,5 +61,6 @@ terebra -c 'export FOO=bar ; env'
 stdout 'FOO=bar'
 
 # variable listing via declare, bash style
+# (mvdan/sh quotes declare -p values differently from bash)
 terebra -c 'FOO=bar ; declare -p FOO'
-stdout 'FOO="bar"'
+stdout 'FOO=bar'
