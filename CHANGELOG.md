@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 2a2592c - add genuine 6502 NES ROM game and browser player
 
 ### Changed
+- 9768824 - Bump golangci-lint and betterleaks
+- a2e4b2a - Remove bun examples (unused)
 - db84303 - Remove module-specific details from exp/README.md
 - 92d6b46 - Update go deps
 - 02859de - trigger Pages build check on exp/billy-bear/** PR changes
