@@ -125,22 +125,6 @@ a { color: inherit; }
   padding: clamp(3rem, 12vw, 8rem) 1.25rem clamp(2.5rem, 8vw, 5rem);
 }
 
-.coin {
-  display: inline-block;
-  margin: 0 0 1rem;
-  padding: 0.25rem 0.6rem;
-  border: 2px solid #e6b35a;
-  color: #e6b35a;
-  background: rgb(12 14 8 / 0.5);
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  animation: blink 1.6s steps(2, jump-none) infinite;
-}
-
-@keyframes blink { 50% { opacity: 0.7; } }
-
 h1 {
   margin: 0;
   font-weight: 500;
@@ -400,7 +384,6 @@ code {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .coin { animation: none; }
   .card, .btn b { transition: none; }
   .card:hover, .card:focus-within { transform: none; }
 }
