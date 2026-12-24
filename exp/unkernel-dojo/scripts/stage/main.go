@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/qjcg/arcadia/exp/unkernel-dojo/internal/dojo"
 )
@@ -166,19 +167,33 @@ func run(ctx context.Context, names []string, force bool) error {
 			}
 		}
 	}
+	// Build the tools concurrently: their dependency downloads and
+	// compiles are independent, and go build serialises shared
+	// packages through the build cache itself.
+	var wg sync.WaitGroup
+	errs := make(chan error, len(tools))
 	for _, tool := range tools {
-		bin := filepath.Join(out, "bin", tool)
-		pkg := dojo.Tools[tool].Pkg
-		if err := command(paths.Repo, []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=arm64"},
-			"go", "build", "-trimpath", "-ldflags=-s -w", "-o", bin, pkg); err != nil {
-			return err
-		}
-		data, err := os.ReadFile(bin)
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(data)
-		fmt.Printf("built %s (%s) sha256 %s\n", tool, pkg, hex.EncodeToString(sum[:]))
+		wg.Go(func() {
+			bin := filepath.Join(out, "bin", tool)
+			pkg := dojo.Tools[tool].Pkg
+			if err := command(paths.Repo, []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=arm64"},
+				"go", "build", "-trimpath", "-ldflags=-s -w", "-o", bin, pkg); err != nil {
+				errs <- err
+				return
+			}
+			data, err := os.ReadFile(bin)
+			if err != nil {
+				errs <- err
+				return
+			}
+			sum := sha256.Sum256(data)
+			fmt.Printf("built %s (%s) sha256 %s\n", tool, pkg, hex.EncodeToString(sum[:]))
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		return err
 	}
 
 	// Kata images: the release's Alpine image plus the kata's packages.

@@ -50,8 +50,13 @@ func (t erofsTools) extractArgs(tree, image string) []string {
 }
 
 // pack builds an erofs image of tree, compressed with zstd.
+//
+// Level 7, not 15: on a 161MB tree at 4 CPUs, level 15 took 52s for a
+// 42.4MB image where level 7 took 11s for 44.8MB (+5.6%). The image is
+// served to browsers, so the size cost is real, but a 5x CI saving on
+// every stage is worth it; decode speed is unaffected by level.
 func (t erofsTools) pack(tree, image string) error {
-	return t.run(t.mkfs, "-L", "kwroot", "-z", "zstd,15", "-C131072", "-Efragments",
+	return t.run(t.mkfs, "-L", "kwroot", "-z", "zstd,7", "-C131072", "-Efragments",
 		"-T", buildTime, image, tree)
 }
 
