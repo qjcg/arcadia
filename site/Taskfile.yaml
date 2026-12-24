@@ -32,9 +32,9 @@ tasks:
       - task: assemble
 
   build:game:
-    desc: Type-check and build Under the Bridge into exp/under-the-bridge/dist
+    desc: Bundle Under the Bridge into exp/under-the-bridge/dist (type-checking runs in the under-the-bridge workflow)
     cmds:
-      - task: game:build
+      - task: game:bundle
 
   build:billy:
     desc: Build Billy Bear NES ROM and browser player into exp/billy-bear/dist

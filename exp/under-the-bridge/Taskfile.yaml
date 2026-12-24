@@ -19,6 +19,11 @@ tasks:
     desc: Type-check and build into dist/
     cmds:
       - task: check
+      - task: bundle
+
+  bundle:
+    desc: Bundle into dist/ without type-checking (the site build uses this; type-checking runs in the under-the-bridge workflow)
+    cmds:
       - go run ./scripts/bundle
 
   build:single:

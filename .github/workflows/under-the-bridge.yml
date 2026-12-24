@@ -1,0 +1,61 @@
+name: Under the Bridge
+
+# Type-checks Under the Bridge with tsgo. The Pages build bundles
+# the game without type-checking (esbuild only; see the bundle task
+# in exp/under-the-bridge/Taskfile.yaml), so the check lives here,
+# path-filtered to the game. tsgo is a tool of the root module;
+# building it from a cold cache takes minutes, which is why this
+# workflow has its own scoped Go cache (see pages.yml).
+
+on:
+  pull_request:
+    paths:
+      - exp/under-the-bridge/**
+      - go.mod
+      - go.sum
+      - go.work
+      - go.work.sum
+      - .github/workflows/under-the-bridge.yml
+  push:
+    branches: [main]
+    paths:
+      - exp/under-the-bridge/**
+      - go.mod
+      - go.sum
+      - go.work
+      - go.work.sum
+      - .github/workflows/under-the-bridge.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: under-the-bridge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-under-the-bridge-${{ hashFiles('go.work', 'go.work.sum', 'go.mod', 'go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-under-the-bridge-
+
+      - name: Type-check
+        working-directory: exp/under-the-bridge
+        run: go tool task check
