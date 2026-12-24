@@ -1,6 +1,6 @@
 github.com/Masterminds/semver/v3 v3.5.0 h1:kQceYJfbupGfZOKZQg0kou0DgAKhzDg2NZPAwZ/2OOE=
 github.com/Masterminds/semver/v3 v3.5.0/go.mod h1:4V+yj/TJE1HU9XfppCwVMZq3I84lprf4nC11bSS5beM=
-github.com/dlclark/regexp2/v2 v2.16.1 h1:jyhnfv1e//R3oKu5I35hx2k3BdCHfz/KpW6+B/a5WrY=
+github.com/dlclark/regexp2/v2 v2.16.2 h1:P1XnX0qIUaqkMW/qq+FQG38AYC6jrqsYmHmRrlZq36A=
 github.com/dop251/goja v0.0.0-20261223123501-64379e7a99cb h1:YfNwNaX3R6aoj4uPgnduVRNNihlqN7Mpz5HncOa38+Y=
 github.com/dop251/goja v0.0.0-20261223123501-64379e7a99cb/go.mod h1:L1yoLBco9M3b2Gdh1UZHg+BIePeAdV1bwknaLLxAgoc=
 github.com/evanw/esbuild v0.28.2 h1:A2uETn4jrQTcXaT/shwTDTYBxDjl7fV7nXmUrJxfA2w=
