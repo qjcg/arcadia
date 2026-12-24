@@ -5,31 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v1.0.0] - 2026-12-24
-
-### Added
-- 1fe8e1c - port terminal fractal viewer to Blood
-- 1b6a855 - replace 2D NROM game with BX3D-style 3D MMC5 NES ROM
-- 2a2592c - add genuine 6502 NES ROM game and browser player
+## [v0.57.1] - 2026-12-24
 
 ### Changed
-- 7418592 - remove Player 1 press start badge
-- 333c659 - Bump go deps
-- 9768824 - Bump golangci-lint and betterleaks
-- a2e4b2a - Remove bun examples (unused)
-- db84303 - Remove module-specific details from exp/README.md
-- 92d6b46 - Update go deps
-- 02859de - trigger Pages build check on exp/billy-bear/** PR changes
-- 15a8564 - point at the dojo README's Pages section
-- 99f2f21 - open a PR daily when unkernel has a new release
-- 2a50f0a - test, stage and boot every kata from the export
-- 5e93d0f - run unkernel's full desktop from a pinned release
-- 7efd12a - build the site without Node
-- 4fdd429 - build with esbuild in Go, test in goja
-- 915d9a1 - port the server and scripts from Node to Go
+- 8385e36 - per-workflow Go caches, split dojo job, overlap apt
+- eb05bc7 - type-check in its own workflow
 
 ### Fixed
-- 04759ec - make task lint pass
+- f582595 - never release the agents/ tree
+
+## [v0.57.0] - 2026-12-24
+
+### Added
+- 1fe8e1cd - port terminal fractal viewer to Blood
+- 1b6a8558 - replace 2D NROM game with BX3D-style 3D MMC5 NES ROM
+- 2a2592cd - add genuine 6502 NES ROM game and browser player
+
+### Changed
+- 74185920 - remove Player 1 press start badge
+- 333c6598 - Bump go deps
+- 97688247 - Bump golangci-lint and betterleaks
+- a2e4b2ae - Remove bun examples (unused)
+- db843035 - Remove module-specific details from exp/README.md
+- 92d6b46b - Update go deps
+- 02859de6 - trigger Pages build check on exp/billy-bear/** PR changes
+- 15a85649 - point at the dojo README's Pages section
+- 99f2f21c - open a PR daily when unkernel has a new release
+- 2a50f0aa - test, stage and boot every kata from the export
+- 5e93d0f3 - run unkernel's full desktop from a pinned release
+- 7efd12a2 - build the site without Node
+- 4fdd4294 - build with esbuild in Go, test in goja
+- 915d9a11 - port the server and scripts from Node to Go
+
+### Fixed
+- 04759ec0 - make task lint pass
 
 ## [v0.56.0] - 2026-12-08
 

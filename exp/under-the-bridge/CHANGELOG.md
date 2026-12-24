@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [unreleased]
 
 ### Changed
+- eb05bc79 - type-check in its own workflow
 - 333c6598 - Bump go deps
 
 ## [v0.1.0] - 2026-12-23

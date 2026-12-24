@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [unreleased]
 
 ### Changed
+- fbb8729e - parallel tool builds, zstd level 7
 - 333c6598 - Bump go deps
 
 ## [v0.1.0] - 2026-12-23
