@@ -1,0 +1,122 @@
+namespace fractalis
+
+test "bookmarks_yaml.Bookmarks.Round-trips the Go shape" {
+    let bms: Vec<Bookmark> = [
+        Bookmark { name: "test1", url: "fractal://mandelbrot/-0.5/0.0/1.0/50/" },
+        Bookmark { name: "test2", url: "fractal://julia/0.0/0.0/2.5/75/?julia_cr=-0.8&julia_ci=0.156&color_theme=blue" },
+    ]
+    let text = bookmarks_yaml(bms)
+    assert text.starts_with("bookmarks:\n")
+    assert text.contains("  - name: test1\n")
+    let back = parse_bookmarks_yaml(text)
+    assert back.len() == 2
+    assert back[0].name == "test1"
+    assert back[1].url == "fractal://julia/0.0/0.0/2.5/75/?julia_cr=-0.8&julia_ci=0.156&color_theme=blue"
+}
+
+test "bookmarks_yaml.Bookmarks.Empty renders the empty list" {
+    assert bookmarks_yaml([]) == "bookmarks: []\n"
+    assert parse_bookmarks_yaml("bookmarks: []\n").is_empty()
+    assert parse_bookmarks_yaml("").is_empty()
+}
+
+test "parse_bookmarks_yaml.Bookmarks.Go-authored file parses" {
+    let text = "bookmarks:\n  - name: ethereal_threshold\n    url: \"fractal://mandelbrot/-0.7436/0.1314/10.0/100/?color_theme=rainbow\"\n"
+    let back = parse_bookmarks_yaml(text)
+    assert back.len() == 1
+    assert back[0].name == "ethereal_threshold"
+    assert back[0].url.starts_with("fractal://mandelbrot/")
+}
+
+test "load_bookmarks.Bookmarks.Missing file loads empty and makes the dir" {
+    provide { std.sys.MemFs } {
+        let got = load_bookmarks("/h")?
+        assert got.is_empty()
+        assert std.sys.Fs.exists(config_dir("/h"))?
+    }
+}
+
+test "save_bookmarks.Bookmarks.Round-trip through MemFs" {
+    provide { std.sys.MemFs } {
+        let bms: Vec<Bookmark> = [
+            Bookmark { name: "a", url: "fractal://mandelbrot/-0.5/0/1/50/" },
+        ]
+        save_bookmarks("/h", bms)?
+        let back = load_bookmarks("/h")?
+        assert back.len() == 1 && back[0].name == "a"
+        // The temp-file dance leaves no stray files behind.
+        assert !path_exists("${bookmarks_path("/h")}.tmp")
+    }
+}
+
+test "generate_bookmark_name.Bookmarks.Adjective underscore noun" {
+    let rng = std.rand.seeded(99)
+    let name = generate_bookmark_name(mut rng)
+    assert name.contains("_")
+    assert !name.is_empty()
+}
+
+test "build_screenshot_content.Screenshots.Metadata fields" {
+    let c = build_screenshot_content(
+        "mandelbrot", -0.5, 0.0, 1.0, 50, "grayscale", "", "", 80, 40,
+        "output", "2026-01-17 14:30:22",
+    )
+    assert c.starts_with("===")
+    assert c.contains("Fractal Screenshot - 2026-01-17 14:30:22")
+    assert c.contains("Fractal Type: mandelbrot")
+    assert c.contains("Center: (-0.5000000000, 0.0000000000)")
+    assert c.contains("Zoom: 1.000000x")
+    assert c.contains("Max Iterations: 50")
+    assert c.contains("Color Scheme: grayscale")
+    assert c.contains("Resolution: 80x40")
+    assert !c.contains("Julia Parameters")
+    assert c.ends_with("output")
+}
+
+test "build_screenshot_content.Screenshots.Julia line rules" {
+    let j = build_screenshot_content(
+        "julia", 0.0, 0.0, 2.5, 100, "rainbow", "-0.800000", "0.156000",
+        120, 60, "out", "t",
+    )
+    assert j.contains("Julia Parameters: c = -0.800000 + 0.156000i")
+    let nj = build_screenshot_content(
+        "mandelbrot", 0.0, 0.0, 2.5, 100, "rainbow", "-0.800000", "0.156000",
+        120, 60, "out", "t",
+    )
+    assert !nj.contains("Julia Parameters")
+    let deep = build_screenshot_content(
+        "mandelbrot", 0.0, 0.0, 100000.0, 200, "blue", "", "", 100, 50,
+        "out", "t",
+    )
+    assert deep.contains("Zoom: 1.000000e+05x")
+}
+
+test "save_screenshot.Screenshots.Filename, content, and counter" {
+    provide { std.sys.MemFs } {
+        let f1 = save_screenshot(Screenshot {
+            home: "/h", kind_id: "mandelbrot",
+            content: "content1", stamp: "2026-01-17_143022",
+        })?
+        assert f1 == "mandelbrot_2026-01-17_143022.txt"
+        let f2 = save_screenshot(Screenshot {
+            home: "/h", kind_id: "mandelbrot",
+            content: "content2", stamp: "2026-01-17_143022",
+        })?
+        assert f2.contains("_1.txt")
+        let read_back = std.sys.Fs.read_text("${screenshots_dir("/h")}/$f1")?
+        assert read_back == "content1"
+    }
+}
+
+test "screenshot_stamp.Screenshots.Fixed clock formats UTC" {
+    provide { std.sys.Clock.Fixed } {
+        assert screenshot_stamp() == "1970-01-01_000000"
+        assert screenshot_datetime() == "1970-01-01 00:00:00"
+    }
+}
+
+test "bookmarks_path.Bookmarks.Under the config dir" {
+    assert bookmarks_path("/h") == "/h/.config/fractalis/bookmarks.yaml"
+    assert screenshots_dir("/h") == "/h/.config/fractalis/screenshots"
+    assert bookmarks_path("/h/") == "/h/.config/fractalis/bookmarks.yaml"
+}

@@ -1,0 +1,66 @@
+namespace fractalis
+
+fn rgb_of(s: Scheme, iter: u64, max_iter: u64) -> Rgb {
+    scheme_rgb(s, iter, max_iter, 0.0) ?? Rgb { r: 9, g: 9, b: 9 }
+}
+
+test "scheme_rgb.Color.Grayscale has no color" {
+    assert scheme_rgb(.Grayscale, 10, 100, 0.0) is .None
+    assert scheme_rgb(.Grayscale, 100, 100, 0.0) is .None
+}
+
+test "scheme_rgb.Color.In-set points are black in color schemes" {
+    assert rgb_of(.Blue, 100, 100) == Rgb { r: 0, g: 0, b: 0 }
+    assert rgb_of(.Fire, 250, 100) == Rgb { r: 0, g: 0, b: 0 }
+}
+
+test "scheme_rgb.Color.Blue gradient endpoints" {
+    assert rgb_of(.Blue, 0, 100) == Rgb { r: 0, g: 0, b: 100 }
+    assert rgb_of(.Blue, 50, 100) == Rgb { r: 50, g: 75, b: 177 }
+}
+
+test "scheme_rgb.Color.Rainbow starts red" {
+    assert rgb_of(.Rainbow, 0, 100) == Rgb { r: 255, g: 0, b: 0 }
+    assert rgb_of(.Rainbow, 50, 100).g == 255
+}
+
+test "scheme_rgb.Color.Fire starts black and ends toward white" {
+    assert rgb_of(.Fire, 0, 100) == Rgb { r: 0, g: 0, b: 0 }
+    assert rgb_of(.Fire, 99, 100).r == 255
+}
+
+test "scheme_rgb.Color.Purple Green Gold Cyan smoke" {
+    assert rgb_of(.Purple, 0, 100) == Rgb { r: 128, g: 0, b: 200 }
+    assert rgb_of(.Green, 0, 100) == Rgb { r: 0, g: 100, b: 0 }
+    assert rgb_of(.Gold, 0, 100) == Rgb { r: 139, g: 69, b: 19 }
+    assert rgb_of(.Cyan, 0, 100) == Rgb { r: 0, g: 139, b: 139 }
+}
+
+test "hue_shift_color.Color.Full turn is the identity" {
+    let c = Rgb { r: 200, g: 80, b: 40 }
+    let back = hue_shift_color(c, 360.0)
+    assert back.r >= 198 && back.r <= 202
+    assert back.g >= 78 && back.g <= 82
+    assert back.b >= 38 && back.b <= 42
+}
+
+test "hue_shift_color.Color.Zero shift is the identity" {
+    let c = Rgb { r: 12, g: 200, b: 90 }
+    let same = hue_shift_color(c, 0.0)
+    assert same.r >= 11 && same.r <= 13
+    assert same.g >= 199 && same.g <= 201
+    assert same.b >= 89 && same.b <= 91
+}
+
+test "ansi256_from_rgb.Color.Cube corners" {
+    assert ansi256_from_rgb(Rgb { r: 255, g: 0, b: 0 }) == 196
+    assert ansi256_from_rgb(Rgb { r: 0, g: 0, b: 0 }) == 16
+    assert ansi256_from_rgb(Rgb { r: 255, g: 255, b: 255 }) == 231
+}
+
+test "next_scheme.CycleSkips.Color.Grayscale when skipping" {
+    assert next_scheme(.Grayscale, true) == .Blue
+    assert next_scheme(.Cyan, true) == .Blue
+    assert next_scheme(.Blue, true) == .Rainbow
+    assert next_scheme(.Cyan, false) == .Grayscale
+}

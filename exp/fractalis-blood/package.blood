@@ -1,0 +1,13 @@
+/// `fractalis-blood`: a port of the `exp/fractalis` terminal fractal
+/// viewer to Blood. The interactive screen is drawn on `pkg/terminal`
+/// grids; fractal math, URL/bookmark persistence, pilots and
+/// transitions are pure Blood in this package.
+Package {
+    name: "fractalis"
+    version: "0.1.0"
+    src: "."
+    entry: "fractalis.main"
+    ffi: Ffi {}
+    deps: [Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }]
+    toolchain: "0.0.22"
+}

@@ -1,0 +1,567 @@
+// Shareable `fractal://` URLs: the Go viewer's URL grammar for
+// a complete view (kind, center, zoom, iterations, scheme,
+// pilot, transition schedule, Julia parameters), plus its
+// `transition=` schedule grammar. Query values are
+// percent-decoded on the way in and percent-escaped on the way
+// out, so URLs written by the Go viewer parse here verbatim.
+namespace fractalis
+
+/// A URL parse failure, carrying the Go viewer's message.
+pub struct UrlError {
+    pub message: str,
+}
+
+/// A parsed `fractal://` URL with Go-compatible defaults.
+pub struct UrlParams {
+    pub random: bool,
+    pub kind: Kind,
+    pub cx: f64,
+    pub cy: f64,
+    pub zoom: f64,
+    pub max_iter: u64,
+    pub scheme: Scheme,
+    pub schedule: Schedule,
+    pub schedule_set: bool,
+    pub engine_ebiten: bool,
+    pub pilot: Pilot,
+    pub pilot_speed: f64,
+    pub pilot_direction: Direction,
+    pub scene_duration: u64,
+    pub dynamic_color: bool,
+    pub julia_cr: f64,
+    pub julia_ci: f64,
+}
+
+/// The error `msg` as a failure.
+priv fn url_fail(msg: str) -> UrlError { UrlError { message: msg.clone() } }
+
+/// Parses an f64, or `None` when malformed.
+priv fn parse_f64_opt(s: str) -> Option<f64> {
+    let v: Option<f64> = try { .Some(std.num.parse_f64(s)?) } catch {
+        std.Malformed { .. } => .None,
+    }
+    v
+}
+
+/// Parses an i64, or `None` when malformed.
+priv fn parse_i64_opt(s: str) -> Option<i64> {
+    let v: Option<i64> = try { .Some(std.num.parse_i64(s)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    v
+}
+
+/// ASCII-lowercases `s`.
+priv fn ascii_lower(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        b.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    let out: str = try { b.to_str()? } catch {
+        std.Malformed { .. } => s.clone(),
+    }
+    out
+}
+
+/// The index of byte `needle` in `s`, if present.
+priv fn index_of(s: str, needle: u8) -> Option<u64> {
+    for i in 0..s.len() {
+        if s.byte(i) == needle { return .Some(i) }
+    }
+    .None
+}
+
+/// The value of a hex digit byte.
+priv fn hex_value(c: u8) -> Option<u64> {
+    if c >= '0' && c <= '9' {
+        .Some((c - '0').to_u64())
+    } else if c >= 'a' && c <= 'f' {
+        .Some((c - 'a').to_u64() + 10)
+    } else if c >= 'A' && c <= 'F' {
+        .Some((c - 'A').to_u64() + 10)
+    } else {
+        .None
+    }
+}
+
+/// Percent-decodes a query component (`+` is a space), or
+/// `None` when an escape is malformed.
+priv fn percent_decode(s: str) -> Option<str> {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c == '%' {
+            if i + 2 >= s.len() { return .None }
+            let hi: u64 = match hex_value(s.byte(i + 1)) { .Some(v) => v, .None => return .None }
+            let lo: u64 = match hex_value(s.byte(i + 2)) { .Some(v) => v, .None => return .None }
+            b.push_byte((hi * 16 + lo).to_u8())
+            i += 3
+        } else if c == '+' {
+            b.push_byte(' ')
+            i += 1
+        } else {
+            b.push_byte(c)
+            i += 1
+        }
+    }
+    let out: Option<str> = try { .Some(b.to_str()?) } catch {
+        std.Malformed { .. } => .None,
+    }
+    out
+}
+
+/// Percent-escapes a query value: unreserved bytes pass
+/// through, everything else becomes `%XX` (uppercase).
+priv fn query_escape(s: str) -> str {
+    let hex: [u8; 16] = b"0123456789ABCDEF"
+    let b = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        let plain: bool = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
+            || c == '~'
+        if plain {
+            b.push_byte(c)
+        } else {
+            b.push_byte('%')
+            b.push_byte(hex[(c >> 4).to_u64()])
+            b.push_byte(hex[(c & 15).to_u64()])
+        }
+    }
+    b.to_str() ?? ""
+}
+
+/// Shortest round-trip float text (the Go `%g` role).
+pub fn fmt_g(x: f64) -> str {
+    let s: str = ""
+    std.text.push_f64_shortest_compact(mut s, x)
+    s
+}
+
+/// One decoded query pair.
+priv struct QueryPair {
+    key: str,
+    value: str,
+}
+
+/// Decodes a query string into pairs, in order.
+priv fn parse_query(qs: str) -> Vec<QueryPair> fails { UrlError } {
+    let pairs: Vec<QueryPair> = Vec.with_capacity(4)
+    if qs.is_empty() { return pairs }
+    for part in qs.split("&") {
+        if part.is_empty() { continue }
+        let raw_key: str = ""
+        let raw_val: str = ""
+        match index_of(part, '=') {
+            .Some(i) => {
+                raw_key = part[0..i].clone()
+                raw_val = part[i + 1..].clone()
+            }
+            .None => {
+                raw_key = part.clone()
+                raw_val = ""
+            }
+        }
+        let key: str = match percent_decode(raw_key) {
+            .Some(v) => v,
+            .None => fail url_fail("invalid query string: bad percent escape"),
+        }
+        let value: str = match percent_decode(raw_val) {
+            .Some(v) => v,
+            .None => fail url_fail("invalid query string: bad percent escape"),
+        }
+        pairs.push(QueryPair { key, value })
+    }
+    pairs
+}
+
+/// The first value for `key`, if the key is present at all.
+priv fn query_get(pairs: Vec<QueryPair>, key: str) -> Option<str> {
+    for p in pairs {
+        if p.key == key { return .Some(p.value.clone()) }
+    }
+    .None
+}
+
+/// Parses an effect-list spelling (`fade`, `fade,rotate`, the
+/// legacy `zoom_out`), rejecting unknown IDs.
+priv fn parse_effect_list(list: str) -> Vec<Effect> fails { UrlError } {
+    let effects: Vec<Effect> = Vec.with_capacity(2)
+    for raw in list.split(",") {
+        let id: str = if raw == "zoom_out" {
+            "zoomout"
+        } else {
+            raw.clone()
+        }
+        match effect_from_id(id) {
+            .Some(e) => effects.push(e),
+            .None => fail url_fail("invalid transition: $id"),
+        }
+    }
+    if effects.is_empty() { fail url_fail("empty transition list") }
+    effects
+}
+
+/// Parses the `transition=` schedule grammar: `none`, a single
+/// effect, a comma list (sequential), `random` (every effect),
+/// or `random:` plus a list (random over a subset).
+pub fn parse_schedule(value: str) -> Schedule fails { UrlError } {
+    let v: str = value.trim().clone()
+    if v.is_empty() || v == "none" { return empty_schedule() }
+    if v.starts_with("random:") {
+        let rest: str = v[7..].clone()
+        return Schedule {
+            effects: parse_effect_list(rest)?, traversal: .Random,
+        }
+    }
+    if v == "random" {
+        return Schedule { effects: all_effects(), traversal: .Random }
+    }
+    let effects = parse_effect_list(v)?
+    let traversal: Traversal =
+        if effects.len() > 1 { .Sequential } else { .Single }
+    Schedule { effects, traversal }
+}
+
+/// Joins effect IDs with commas.
+priv fn join_effects(effects: Vec<Effect>) -> str {
+    let s: str = ""
+    for i in 0..effects.len() {
+        if i > 0 { s.push(",") }
+        s.push(effects[i].id())
+    }
+    s
+}
+
+/// Renders a schedule in the `transition=` grammar.
+pub fn schedule_string(schedule: Schedule) -> str {
+    if schedule.effects.is_empty() { return "none" }
+    match schedule.traversal {
+        .Random => {
+            if effects_equal(schedule.effects, all_effects()) {
+                "random"
+            } else {
+                "random:${join_effects(schedule.effects)}"
+            }
+        }
+        .Sequential => join_effects(schedule.effects),
+        .Single => schedule.effects[0].id().clone(),
+    }
+}
+
+/// Parses a boolean query value: present-but-empty (or `t`) is
+/// true, `f` is false, anything else fails.
+priv fn parse_bool_value(key: str, value: str) -> bool fails { UrlError } {
+    match ascii_lower(value) {
+        "" => true,
+        "t" => true,
+        "f" => false,
+        _ => fail url_fail(
+            "invalid $key value: $value (use 't' for true or 'f' for false, or specify without value for true)",
+        ),
+    }
+}
+
+/// Parses a `fractal://` URL into its parameters, with the Go
+/// viewer's defaults for everything the URL leaves out.
+pub fn parse_url(url: str) -> UrlParams fails { UrlError } {
+    if !url.starts_with("fractal://") {
+        let scheme: str = match index_of(url, ':') {
+            .Some(i) => {
+                let head: str = url[0..i].clone()
+                if url.len() > i + 2 && url.byte(i + 1) == '/' && url.byte(i + 2) == '/' {
+                    head
+                } else {
+                    url.clone()
+                }
+            }
+            .None => url.clone(),
+        }
+        fail url_fail("invalid scheme: expected 'fractal://', got '$scheme'")
+    }
+    let rest: str = url[10..].clone()
+    let path: str = ""
+    let query: str = ""
+    match index_of(rest, '?') {
+        .Some(i) => {
+            path = rest[0..i].clone()
+            query = rest[i + 1..].clone()
+        }
+        .None => {
+            path = rest.clone()
+        }
+    }
+    let p = UrlParams {
+        random: false, kind: .Mandelbrot, cx: 0.0, cy: 0.0, zoom: 0.0,
+        max_iter: 0, scheme: .Grayscale, schedule: empty_schedule(),
+        schedule_set: false, engine_ebiten: false, pilot: .Manual,
+        pilot_speed: DEFAULT_SPEED, pilot_direction: .In,
+        scene_duration: DEFAULT_SCENE_DURATION, dynamic_color: false,
+        julia_cr: -0.7, julia_ci: 0.27015,
+    }
+    let parts: Vec<str> = Vec.with_capacity(5)
+    for part in path.split("/") {
+        if !part.is_empty() { parts.push(part.clone()) }
+    }
+    if !parts.is_empty() && parts[0] == "random" {
+        p.random = true
+    } else if parts.len() >= 5 {
+        match kind_from_id(parts[0]) {
+            .Some(k) => p.kind = k,
+            .None => fail url_fail("invalid fractal type: ${parts[0]}"),
+        }
+        p.cx = match parse_f64_opt(parts[1]) {
+            .Some(v) => v,
+            .None => fail url_fail("invalid center_x: ${parts[1]}"),
+        }
+        p.cy = match parse_f64_opt(parts[2]) {
+            .Some(v) => v,
+            .None => fail url_fail("invalid center_y: ${parts[2]}"),
+        }
+        let zoom: f64 = match parse_f64_opt(parts[3]) {
+            .Some(v) => v,
+            .None => fail url_fail("invalid zoom: ${parts[3]}"),
+        }
+        if zoom <= 0.0 {
+            fail url_fail(
+                "zoom must be positive, got ${std.text.fmt_f64_fixed(zoom, 6)}",
+            )
+        }
+        p.zoom = zoom
+        let iter: i64 = match parse_i64_opt(parts[4]) {
+            .Some(v) => v,
+            .None => fail url_fail("invalid max_iter: ${parts[4]}"),
+        }
+        if iter <= 0 {
+            fail url_fail("max_iter must be positive, got $iter")
+        }
+        p.max_iter = iter.to_u64()
+    } else if !parts.is_empty() {
+        fail url_fail(
+            "invalid URL format: need fractal_name/x/y/z/iter/ or random/",
+        )
+    }
+    let pairs = parse_query(query)?
+    if query_get(pairs, "color_theme") is .Some(theme) {
+        if !theme.is_empty() {
+            p.scheme = match scheme_from_id(theme) {
+                .Some(v) => v,
+                .None => fail url_fail("invalid color_theme: $theme"),
+            }
+        }
+    }
+    if query_get(pairs, "transition") is .Some(transition) {
+        if !transition.is_empty() {
+            p.schedule = parse_schedule(transition)?
+            p.schedule_set = true
+        }
+    }
+    if query_get(pairs, "engine") is .Some(engine) {
+        if !engine.is_empty() {
+            match ascii_lower(engine) {
+                "bubbletea" => p.engine_ebiten = false,
+                "ebiten" => p.engine_ebiten = true,
+                _ => fail url_fail("invalid engine: $engine"),
+            }
+        }
+    }
+    // The deprecated autopilot alias applies first; pilot= wins.
+    if query_get(pairs, "autopilot") is .Some(raw) {
+        p.pilot = match ascii_lower(raw) {
+            "" => .Autozoom,
+            "on" => .Autozoom,
+            "t" => .Autozoom,
+            "off" => .Manual,
+            "f" => .Manual,
+            _ => fail url_fail(
+                "invalid autopilot value: $raw (use 'on' or 'off', the deprecated 't'/'f', or specify without value for on)",
+            ),
+        }
+    }
+    if query_get(pairs, "pilot") is .Some(raw) {
+        p.pilot = match pilot_from_id(raw) {
+            .Some(v) => v,
+            .None => fail url_fail("invalid pilot: $raw"),
+        }
+    }
+    if query_get(pairs, "pilot_speed") is .Some(raw) {
+        if !raw.is_empty() {
+            let speed: f64 = match parse_f64_opt(raw) {
+                .Some(v) => v,
+                .None => fail url_fail("invalid pilot_speed: $raw"),
+            }
+            if speed <= 0.0 { fail url_fail("invalid pilot_speed: $raw") }
+            p.pilot_speed = speed
+        }
+    }
+    if query_get(pairs, "pilot_direction") is .Some(raw) {
+        if !raw.is_empty() {
+            p.pilot_direction = match ascii_lower(raw) {
+                "in" => .In,
+                "out" => .Out,
+                _ => fail url_fail(
+                    "invalid pilot_direction: $raw (use 'in' or 'out')",
+                ),
+            }
+        }
+    }
+    if query_get(pairs, "dynamic_color") is .Some(raw) {
+        p.dynamic_color = parse_bool_value("dynamic_color", raw)?
+    }
+    if query_get(pairs, "pilot_scene_duration") is .Some(raw) {
+        if !raw.is_empty() {
+            let dur: i64 = match parse_i64_opt(raw) {
+                .Some(v) => v,
+                .None => fail url_fail("invalid pilot_scene_duration: $raw"),
+            }
+            if dur < 1 {
+                fail url_fail("invalid pilot_scene_duration: $raw")
+            }
+            p.scene_duration = dur.to_u64()
+        }
+    }
+    if query_get(pairs, "julia_cr") is .Some(raw) {
+        if !raw.is_empty() {
+            p.julia_cr = match parse_f64_opt(raw) {
+                .Some(v) => v,
+                .None => fail url_fail("invalid julia_cr: $raw"),
+            }
+        }
+    }
+    if query_get(pairs, "julia_ci") is .Some(raw) {
+        if !raw.is_empty() {
+            p.julia_ci = match parse_f64_opt(raw) {
+                .Some(v) => v,
+                .None => fail url_fail("invalid julia_ci: $raw"),
+            }
+        }
+    }
+    p
+}
+
+/// Appends one query pair (escaped) to the accumulator.
+priv fn push_pair(mut out: str, first: bool, key: str, value: str) {
+    if !first { out.push("&") }
+    out.push("$key=${query_escape(value)}")
+}
+
+/// Formats a view as a shareable `fractal://` URL, naming only
+/// non-default state (plus pilot and transition, always, as in
+/// the Go viewer's copy-URL).
+priv fn format_url(
+    cfg: Config, pilot: Pilot, speed: f64, direction: Direction,
+    scene_duration: u64, dynamic_color: bool, schedule: Schedule,
+    engine_ebiten: bool,
+) -> str {
+    let q: str = ""
+    let first: bool = true
+    if cfg.scheme != .Grayscale {
+        push_pair(mut q, first, "color_theme", cfg.scheme.id())
+        first = false
+    }
+    if dynamic_color {
+        push_pair(mut q, first, "dynamic_color", "t")
+        first = false
+    }
+    if engine_ebiten {
+        push_pair(mut q, first, "engine", "ebiten")
+        first = false
+    }
+    if cfg.kind is .Julia {
+        if cfg.julia_ci != 0.0 {
+            push_pair(mut q, first, "julia_ci", fmt_g(cfg.julia_ci))
+            first = false
+        }
+        if cfg.julia_cr != 0.0 {
+            push_pair(mut q, first, "julia_cr", fmt_g(cfg.julia_cr))
+            first = false
+        }
+    }
+    push_pair(mut q, first, "pilot", pilot.id())
+    first = false
+    if direction is .Out {
+        push_pair(mut q, first, "pilot_direction", "out")
+        first = false
+    }
+    if pilot is .Vantage && scene_duration > 0 {
+        push_pair(mut q, first, "pilot_scene_duration", "${scene_duration}")
+        first = false
+    }
+    if speed != DEFAULT_SPEED {
+        push_pair(mut q, first, "pilot_speed", fmt_g(speed))
+        first = false
+    }
+    push_pair(mut q, first, "transition", schedule_string(schedule))
+    let base: str =
+        "fractal://${cfg.kind.id()}/${fmt_g(cfg.cx)}/${fmt_g(cfg.cy)}/${fmt_g(cfg.zoom)}/${cfg.max_iter}/"
+    if q.is_empty() { base } else { "$base?$q" }
+}
+
+/// Formats a random-mode `fractal://` URL.
+priv fn format_random_url(
+    scheme: Scheme, pilot: Pilot, speed: f64, direction: Direction,
+    scene_duration: u64, dynamic_color: bool, schedule: Schedule,
+) -> str {
+    let q: str = ""
+    let first: bool = true
+    if scheme != .Grayscale {
+        push_pair(mut q, first, "color_theme", scheme.id())
+        first = false
+    }
+    if dynamic_color {
+        push_pair(mut q, first, "dynamic_color", "t")
+        first = false
+    }
+    push_pair(mut q, first, "pilot", pilot.id())
+    first = false
+    if direction is .Out {
+        push_pair(mut q, first, "pilot_direction", "out")
+        first = false
+    }
+    if pilot is .Vantage && scene_duration > 0 {
+        push_pair(mut q, first, "pilot_scene_duration", "${scene_duration}")
+        first = false
+    }
+    if speed != DEFAULT_SPEED {
+        push_pair(mut q, first, "pilot_speed", fmt_g(speed))
+        first = false
+    }
+    push_pair(mut q, first, "transition", schedule_string(schedule))
+    if q.is_empty() { "fractal://random/" } else { "fractal://random/?$q" }
+}
+
+/// Whether `s` reads as a URL without the scheme: `random…` or
+/// a registered fractal type name, optionally with a path.
+pub fn looks_like_url(s: str) -> bool {
+    if s == "random" || s.starts_with("random/") || s.starts_with("random?") {
+        return true
+    }
+    let end: u64 = s.len()
+    let cut = index_of(s, '/')
+    if cut is .Some(i) {
+        if i < end { end = i }
+    }
+    if index_of(s, '?') is .Some(i) {
+        if i < end { end = i }
+    }
+    kind_from_id(s[0..end].clone()) is .Some(_)
+}
+
+/// Expands a bare type name (or `random`) with default path
+/// components, as the Go viewer's command line accepts.
+pub fn expand_url_with_defaults(s: str) -> str {
+    if s == "random" { return "random/" }
+    let has_path: bool =
+        (index_of(s, '/') is .Some(_)) || (index_of(s, '?') is .Some(_))
+    if has_path { return s.clone() }
+    let (cx, cy): (str, str) = if s == "julia" {
+        ("0.0", "0.0")
+    } else if s == "burningship" {
+        ("-0.5", "-0.6")
+    } else {
+        ("-0.5", "0.0")
+    }
+    "$s/$cx/$cy/1.0/50/"
+}

@@ -1,0 +1,64 @@
+namespace fractalis
+
+test "map_to_complex.Render.Center maps to the config center" {
+    let cfg = Config {}
+    let (cr, ci) = map_to_complex(50, 25, 100, 50, cfg)
+    assert cr == -0.5 && ci == 0.0
+}
+
+test "map_to_complex.Render.Corners span the default view" {
+    let cfg = Config {}
+    let (x0, y0) = map_to_complex(0, 0, 100, 50, cfg)
+    assert x0 == -2.25 && y0 == -0.4375
+}
+
+test "char_for.Render.Ramp runs space to at-sign" {
+    assert char_for(0, 100) == ' '
+    assert char_for(100, 100) == '@'
+    assert char_for(50, 100) == '+'
+    assert char_for(85, 100) == '%'
+    assert char_for(99, 100) == '@'
+}
+
+test "render_text.Render.Grayscale has no escapes" {
+    let cfg = Config { scheme: .Grayscale }
+    let s = render_text(cfg, 20, 5, false, 0.0)
+    assert !s.contains("\u{1b}")
+    assert s.contains("@")
+}
+
+test "render_text.Render.Color emits ANSI 256 escapes and resets" {
+    let cfg = Config { scheme: .Blue }
+    let s = render_text(cfg, 20, 5, true, 0.0)
+    assert s.contains("\u{1b}[38;5;")
+    assert s.contains("\u{1b}[0m")
+}
+
+test "render_crossfade.Render.Endpoints are the source and destination" {
+    let src = Config { scheme: .Grayscale, cx: -0.5 }
+    let dst = Config { scheme: .Grayscale, cx: 0.5 }
+    let a = render_crossfade(src, dst, 16, 4, 0.0, false, 0.0)
+    let b = render_crossfade(src, dst, 16, 4, 1.0, false, 0.0)
+    assert a == render_text(src, 16, 4, false, 0.0)
+    assert b == render_text(dst, 16, 4, false, 0.0)
+    assert a != b
+}
+
+test "render_star_reveal.Render.Endpoints match plain renders" {
+    let src = Config { scheme: .Grayscale, cx: -0.5 }
+    let dst = Config { scheme: .Grayscale, cx: 0.5 }
+    assert render_star_reveal(src, dst, 16, 4, 0.0, false, 0.0) == render_text(src, 16, 4, false, 0.0)
+    assert render_star_reveal(src, dst, 16, 4, 1.0, false, 0.0) == render_text(dst, 16, 4, false, 0.0)
+}
+
+test "star_threshold.Render.Center reveals early, corners late" {
+    assert star_threshold(0.5, 0.5) < 0.5
+    assert star_threshold(0.0, 0.0) > 0.5
+    assert star_threshold(0.0, 0.0) <= 1.0
+}
+
+test "cell_dither.Render.Deterministic and in range" {
+    assert cell_dither(3, 7) == cell_dither(3, 7)
+    assert cell_dither(3, 7) >= 0.0 && cell_dither(3, 7) < 1.0
+    assert cell_dither(0, 0) != cell_dither(9, 9)
+}

@@ -1,0 +1,148 @@
+namespace fractalis
+
+test "pilot_from_id.Pilot.Registry round-trips" {
+    assert pilot_from_id("manual") == .Some(.Manual)
+    assert pilot_from_id("autozoom") == .Some(.Autozoom)
+    assert pilot_from_id("vantage") == .Some(.Vantage)
+    assert pilot_from_id("warp") is .None
+    assert Pilot.Manual.id() == "manual"
+    assert Pilot.Autozoom.name() == "Auto-zoom"
+}
+
+test "scheduler_next.Schedule.Sequential steps and wraps" {
+    let s = Schedule { effects: [.Fade, .Rotate], traversal: .Sequential }
+    let seq: u64 = 0
+    let rng = std.rand.seeded(1)
+    assert scheduler_next(s, mut seq, mut rng) == .Some(.Fade)
+    assert scheduler_next(s, mut seq, mut rng) == .Some(.Rotate)
+    assert scheduler_next(s, mut seq, mut rng) == .Some(.Fade)
+}
+
+test "scheduler_next.Schedule.Single and empty" {
+    let one = Schedule { effects: [.StarWipe], traversal: .Single }
+    let seq: u64 = 0
+    let rng = std.rand.seeded(1)
+    assert scheduler_next(one, mut seq, mut rng) == .Some(.StarWipe)
+    assert scheduler_next(one, mut seq, mut rng) == .Some(.StarWipe)
+    assert scheduler_next(empty_schedule(), mut seq, mut rng) is .None
+}
+
+test "scheduler_next.Schedule.Random picks listed effects" {
+    let s = Schedule { effects: [.Fade, .Rotate], traversal: .Random }
+    let seq: u64 = 0
+    let rng = std.rand.seeded(3)
+    for _i in 0..20 {
+        let e = scheduler_next(s, mut seq, mut rng) ?? .Fade
+        assert e == .Fade || e == .Rotate
+    }
+}
+
+test "next_preset.Schedule.Cycle visits every preset then wraps" {
+    let start = empty_schedule()
+    let one = next_preset(start)
+    assert schedules_equal(one, Schedule { effects: [.Fade], traversal: .Single })
+    let seq = next_preset(Schedule { effects: [.StarWipe], traversal: .Single })
+    assert seq.traversal == .Sequential && seq.effects.len() == 5
+    let rnd = next_preset(seq)
+    assert rnd.traversal == .Random && rnd.effects.len() == 5
+    let none = next_preset(rnd)
+    assert none.is_empty()
+    assert schedules_equal(next_preset(none), one)
+}
+
+test "pilot_default_schedule.Pilot.Per-pilot defaults" {
+    assert pilot_default_schedule(.Manual).is_empty()
+    let az = pilot_default_schedule(.Autozoom)
+    assert az.traversal == .Random && az.effects.len() == 5
+    let va = pilot_default_schedule(.Vantage)
+    assert va.traversal == .Single && va.effects == [.Fade]
+}
+
+test "effect_frame.Effect.Fade mixes linearly" {
+    let f = effect_frame(.Fade, default_view(.Mandelbrot), default_view(.Julia), 0.25)
+    assert f.mix == 0.25 && !f.star
+}
+
+test "effect_frame.Effect.ZoomOut pulls both views back" {
+    let a = default_view(.Mandelbrot)
+    let f = effect_frame(.ZoomOut, a, a, 0.5)
+    // scale = 1 - 0.9*sin(pi/2) = 0.1
+    assert f.source.zoom > 0.09 && f.source.zoom < 0.11
+    assert f.dest.zoom == f.source.zoom
+}
+
+test "effect_frame.Effect.Rotate returns at full turn" {
+    let a = default_view(.Mandelbrot)
+    let f = effect_frame(.Rotate, a, a, 1.0)
+    assert absf(f.source.cx - a.cx) < 0.000001
+    assert absf(f.source.cy - a.cy) < 0.000001
+}
+
+test "effect_frame.Effect.Breakthrough holds then reveals" {
+    let a = default_view(.Mandelbrot)
+    let early = effect_frame(.Breakthrough, a, a, 0.1)
+    assert early.mix == 0.0
+    let late = effect_frame(.Breakthrough, a, a, 0.9)
+    assert late.mix == 1.0
+}
+
+test "effect_frame.Effect.StarWipe flags the star reveal" {
+    let a = default_view(.Mandelbrot)
+    let f = effect_frame(.StarWipe, a, a, 0.4)
+    assert f.star && f.mix == 0.4
+}
+
+test "progress_advance.Schedule.Steps clamp at done" {
+    assert progress_advance(0.99) == 1.0
+    assert absf(progress_advance(0.01) - 0.06) < 0.000001
+}
+
+test "choose_destination.Pilot.Arrives elsewhere at its home view" {
+    let cur = default_view(.Mandelbrot)
+    let cur2 = cur
+    cur2.max_iter = 77
+    let dest = choose_destination(cur2, mut std.rand.seeded(5))
+    assert dest.kind != .Mandelbrot
+    assert dest.max_iter == 77
+    assert dest.zoom == 1.0
+}
+
+test "AutoZoom.Step.Zooms in at the steered speed" {
+    let az = autozoom_new()
+    let cfg = Config { max_iter: 50 }
+    az.step(mut cfg)
+    assert cfg.zoom == 1.05 || cfg.zoom > 1.04
+}
+
+test "AutoZoom.Reverse.Direction flips travel" {
+    let az = autozoom_new()
+    assert az.dir_in
+    az.reverse()
+    assert !az.dir_in
+    let cfg = Config { zoom: 2.0, max_iter: 50 }
+    az.step(mut cfg)
+    assert cfg.zoom < 2.0
+}
+
+test "Vantage.Step.Lands on the first curated scene" {
+    let v = vantage_new(0)
+    let cfg = Config { max_iter: 50 }
+    v.step(mut cfg)
+    assert cfg.kind == .Mandelbrot
+    assert cfg.cx == -0.7436 && cfg.cy == 0.1314
+    assert cfg.zoom == 400.0 && cfg.max_iter == 240
+}
+
+test "Vantage.NextScene.Skips ahead" {
+    let v = vantage_new(100)
+    let cfg = Config { max_iter: 50 }
+    v.step(mut cfg)
+    v.next_scene()
+    v.step(mut cfg)
+    // Second scene: Elephant Valley.
+    assert cfg.cx == -0.16 && cfg.cy == 1.0405
+}
+
+test "curated_viewpoints.Pilot.Ten scenes" {
+    assert curated_viewpoints().len() == 10
+}

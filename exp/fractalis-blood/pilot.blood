@@ -1,0 +1,347 @@
+// Pilots and transitions: the policies that evolve a view over
+// time (manual, auto-zoom, vantage), the schedule scheduler,
+// boundary-crossing effects, and the curated vantage tour.
+// Mirrors the Go `pilot` and `transition` packages for the 2D
+// (non-spatial) views; the 3D camera branches have no port.
+namespace fractalis
+
+/// Pi, for the effect geometry.
+pub const PI: f64 = 3.141592653589793
+
+/// The shared crossing progress model: a crossing starts just
+/// above 0 and lands at 1 after twenty 0.05 steps (one second
+/// at the 50ms tick).
+pub const PROGRESS_START: f64 = 0.01
+/// The shared crossing progress model (see `PROGRESS_START`).
+pub const PROGRESS_STEP: f64 = 0.05
+/// The shared crossing progress model (see `PROGRESS_START`).
+pub const PROGRESS_DONE: f64 = 1.0
+
+/// Advances crossing progress one tick, never past done.
+pub fn progress_advance(p: f64) -> f64 {
+    let n: f64 = p + PROGRESS_STEP
+    if n > PROGRESS_DONE { PROGRESS_DONE } else { n }
+}
+
+/// A boundary crossing in flight: the effect playing it, the
+/// views it crosses, and how far along it is.
+@derive(Eq)
+pub struct Crossing {
+    pub effect: Effect,
+    pub source: View,
+    pub dest: View,
+    pub progress: f64,
+}
+
+/// One rendered step of a crossing: the (possibly offset) views
+/// and how much of the destination shows, `star` when the
+/// reveal goes through the expanding star.
+pub struct Frame {
+    pub source: View,
+    pub dest: View,
+    pub mix: f64,
+    pub star: bool,
+}
+
+/// Clamps `x` to [0, 1].
+priv fn clamp01(x: f64) -> f64 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+/// The larger of `x` and the minimum zoom, as the effect
+/// offsets use it.
+priv fn zoom_floor(x: f64) -> f64 {
+    if x > MIN_ZOOM { x } else { MIN_ZOOM }
+}
+
+/// The rotate effect's per-view orbit offset at `angle`.
+priv fn orbit_view(v: View, angle: f64) -> View {
+    let radius: f64 = 0.5 / zoom_floor(v.zoom)
+    let o = v
+    o.cx += radius * (angle.cos() - 1.0)
+    o.cy += radius * angle.sin()
+    o
+}
+
+/// Renders one frame of crossing `e` from `src` to `dst` at
+/// progress `p`, offsetting the views per effect exactly as
+/// the Go effects do.
+pub fn effect_frame(e: Effect, src: View, dst: View, p: f64) -> Frame {
+    match e {
+        .Fade => Frame { source: src, dest: dst, mix: p, star: false },
+        .ZoomOut => {
+            let scale: f64 = 1.0 - 0.9 * (PI * p).sin()
+            let s = src
+            let d = dst
+            s.zoom *= scale
+            d.zoom *= scale
+            Frame { source: s, dest: d, mix: p, star: false }
+        }
+        .Rotate => {
+            let angle: f64 = 2.0 * PI * p
+            Frame {
+                source: orbit_view(src, angle), dest: orbit_view(dst, angle),
+                mix: p, star: false,
+            }
+        }
+        .Breakthrough => {
+            let shake: f64 = (12.0 * PI * p).sin() * (PI * p).sin()
+            let s = src
+            let off: f64 = shake * 0.1 / zoom_floor(s.zoom)
+            s.cx += off
+            s.cy -= off
+            s.zoom *= 1.0 - 0.5 * (PI * p).sin()
+            Frame {
+                source: s, dest: dst, mix: clamp01((p - 0.3) / 0.5),
+                star: false,
+            }
+        }
+        .StarWipe => Frame { source: src, dest: dst, mix: p, star: true },
+    }
+}
+
+/// Whether two effect lists are the same sequence.
+pub fn effects_equal(a: Vec<Effect>, b: Vec<Effect>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+/// Whether two schedules name the same effects in the same
+/// traversal mode.
+pub fn schedules_equal(a: Schedule, b: Schedule) -> bool {
+    a.traversal == b.traversal && effects_equal(a.effects, b.effects)
+}
+
+/// Picks the next effect of a boundary crossing under
+/// `schedule`: single always takes the first entry, sequential
+/// steps through the list and wraps, random re-rolls per
+/// crossing. `None` for an empty schedule.
+pub fn scheduler_next(
+    schedule: Schedule, mut seq: u64, mut rng: std.rand.Rng,
+) -> Option<Effect> {
+    if schedule.is_empty() { return .None }
+    match schedule.traversal {
+        .Single => .Some(schedule.effects[0]),
+        .Sequential => {
+            let e: Effect = schedule.effects[seq % schedule.effects.len()]
+            seq += 1
+            .Some(e)
+        }
+        .Random => .Some(schedule.effects[rng.below(schedule.effects.len())]),
+    }
+}
+
+/// The schedule a pilot declares for its boundary crossings:
+/// manual never transitions, auto-zoom plays every effect at
+/// random, vantage a single fade.
+pub fn pilot_default_schedule(p: Pilot) -> Schedule {
+    match p {
+        .Manual => empty_schedule(),
+        .Autozoom => Schedule { effects: all_effects(), traversal: .Random },
+        .Vantage => Schedule { effects: [.Fade], traversal: .Single },
+    }
+}
+
+/// Advances the `T`-key preset cycle: each single effect, then
+/// the full sequential run, the full random run, then none,
+/// wrapping. An unrecognized schedule restarts at fade.
+pub fn next_preset(current: Schedule) -> Schedule {
+    let presets: Vec<Schedule> = Vec.with_capacity(8)
+    for e in all_effects() {
+        presets.push(Schedule { effects: [e], traversal: .Single })
+    }
+    presets.push(Schedule { effects: all_effects(), traversal: .Sequential })
+    presets.push(Schedule { effects: all_effects(), traversal: .Random })
+    presets.push(empty_schedule())
+    for i in 0..presets.len() {
+        if schedules_equal(presets[i], current) {
+            return presets[(i + 1) % presets.len()].clone()
+        }
+    }
+    presets[0].clone()
+}
+
+/// Picks the destination of a crossing: a random fractal type
+/// different from the current one, at its home view, carrying
+/// the iteration count over.
+pub fn choose_destination(current: View, mut rng: std.rand.Rng) -> View {
+    let candidates: Vec<Kind> = Vec.with_capacity(10)
+    for k in all_kinds() {
+        if k != current.kind { candidates.push(k) }
+    }
+    if candidates.is_empty() { return current }
+    let arrival: View = default_view(candidates[rng.below(candidates.len())])
+    arrival.max_iter = current.max_iter
+    arrival
+}
+
+/// Auto-zoom pilot state: steerable speed and direction plus
+/// the interesting-region pan it is currently traveling toward.
+@derive(Copy)
+pub struct AutoZoom {
+    pub speed: f64,
+    pub dir_in: bool,
+    pub target_x: f64,
+    pub target_y: f64,
+    pub has_target: bool,
+    pub pan: f64,
+    pub seen_kind: Kind,
+    pub has_seen: bool,
+}
+
+/// A fresh auto-zoom at the default speed, traveling inward.
+pub fn autozoom_new() -> AutoZoom {
+    AutoZoom {
+        speed: DEFAULT_SPEED, dir_in: true, target_x: 0.0, target_y: 0.0,
+        has_target: false, pan: 0.0, seen_kind: .Mandelbrot,
+        has_seen: false,
+    }
+}
+
+/// Whether auto-zoom is currently panning toward a region.
+pub fn AutoZoom.is_panning(a: AutoZoom) -> bool {
+    a.has_target && a.pan < 1.0
+}
+
+/// Flips the auto-zoom travel direction.
+pub fn AutoZoom.reverse(mut a: AutoZoom) { a.dir_in = !a.dir_in }
+
+/// The search distance meaningful at `cfg`'s zoom (see the Go
+/// pilot's `searchDelta`).
+priv fn search_delta(cfg: Config) -> f64 {
+    let delta: f64 = (3.5 / cfg.zoom) / 20.0
+    let mag: f64 = absf(cfg.cx)
+    let mag: f64 = if mag == 0.0 { 1.0 } else { mag }
+    let rel: f64 = mag * 1e-12
+    if delta < rel { delta = rel }
+    if delta < 1e-14 { delta = 1e-14 }
+    delta
+}
+
+/// One auto-zoom tick on `cfg`: seek an interesting region when
+/// needed, pan 5% toward it, then zoom at the steered speed in
+/// the steered direction.
+pub fn AutoZoom.step(mut a: AutoZoom, mut cfg: Config) {
+    if !a.has_seen || cfg.kind != a.seen_kind {
+        a.seen_kind = cfg.kind
+        a.has_seen = true
+        a.has_target = false
+        a.pan = 0.0
+    }
+    if !a.has_target || a.pan >= 1.0
+        || (a.pan > 0.8 && is_view_uniform(cfg)) {
+        let (tx, ty) = find_interesting_point(cfg, descent_passes())
+        a.target_x = tx
+        a.target_y = ty
+        a.has_target = true
+        a.pan = 0.0
+    }
+    if a.has_target && a.pan < 1.0 {
+        let dx: f64 = a.target_x - cfg.cx
+        let dy: f64 = a.target_y - cfg.cy
+        cfg.cx += dx * 0.05
+        cfg.cy += dy * 0.05
+        let sd: f64 = search_delta(cfg)
+        if dx * dx + dy * dy < sd * sd * 0.01 {
+            a.pan = 1.0
+        } else {
+            a.pan += 0.02
+        }
+    }
+    if a.dir_in {
+        cfg.zoom *= a.speed
+    } else {
+        cfg.zoom /= a.speed
+    }
+}
+
+/// A named curated composition on the vantage tour.
+pub struct Viewpoint {
+    pub name: str,
+    pub view: View,
+}
+
+/// One curated viewpoint (see `curated_viewpoints`).
+priv fn viewpoint(
+    name: str, kind: Kind, cx: f64, cy: f64, zoom: f64, max_iter: u64,
+    jcr: f64, jci: f64,
+) -> Viewpoint {
+    Viewpoint {
+        name: name.clone(),
+        view: View {
+            kind, cx, cy, zoom, max_iter, julia_cr: jcr, julia_ci: jci,
+        },
+    }
+}
+
+/// The curated viewpoints the vantage pilot tours, in order.
+pub fn curated_viewpoints() -> Vec<Viewpoint> {
+    [
+        viewpoint("Spiral Region", .Mandelbrot, -0.7436, 0.1314, 400.0, 240, -0.7, 0.27015),
+        viewpoint("Elephant Valley", .Mandelbrot, -0.16, 1.0405, 150.0, 200, -0.7, 0.27015),
+        viewpoint("Seahorse Valley", .Mandelbrot, -0.7269, 0.1889, 300.0, 220, -0.7, 0.27015),
+        viewpoint("Double Spiral", .Mandelbrot, -0.7453, 0.1127, 1500.0, 300, -0.7, 0.27015),
+        viewpoint("East Mini-Mandelbrot", .Mandelbrot, 0.2805, 0.0089, 350.0, 220, -0.7, 0.27015),
+        viewpoint("Douady Rabbit", .Julia, 0.0, 0.0, 2.0, 150, 0.285, 0.01),
+        viewpoint("San Marco Dragon", .Julia, 0.0, 0.0, 2.0, 150, -0.8, 0.156),
+        viewpoint("Siegel Disk", .Julia, 0.0, 0.0, 3.0, 150, -0.835, -0.2321),
+        viewpoint("Burning Ship", .BurningShip, -0.5, -0.6, 25.0, 150, -0.7, 0.27015),
+        viewpoint("Tricorn", .Tricorn, -0.5, 0.0, 5.0, 120, -0.7, 0.27015),
+    ]
+}
+
+/// Vantage pilot state: the tour position, scene timer, and
+/// slow pan toward each scene's discovered point.
+@derive(Copy)
+pub struct Vantage {
+    pub duration: u64,
+    pub next: u64,
+    pub timer: u64,
+    pub target_x: f64,
+    pub target_y: f64,
+    pub pan: f64,
+}
+
+/// A fresh vantage pilot resting `duration` ticks per scene
+/// (0 selects the default scene duration).
+pub fn vantage_new(duration: u64) -> Vantage {
+    Vantage {
+        duration: scene_ticks(duration), next: 0, timer: 0,
+        target_x: 0.0, target_y: 0.0, pan: 0.0,
+    }
+}
+
+/// Normalizes a scene duration to ticks per scene.
+pub fn scene_ticks(d: u64) -> u64 {
+    if d < 1 { DEFAULT_SCENE_DURATION } else { d }
+}
+
+/// Makes the next vantage step skip ahead to the next scene.
+pub fn Vantage.next_scene(mut v: Vantage) { v.timer = 0 }
+
+/// One vantage tick on `cfg`: pan slowly within a scene, or
+/// land on the next curated viewpoint when the timer expires.
+pub fn Vantage.step(mut v: Vantage, mut cfg: Config) {
+    let scenes = curated_viewpoints()
+    if v.timer > 0 {
+        v.timer -= 1
+        if v.pan < 1.0 {
+            cfg.cx += (v.target_x - cfg.cx) * 0.02
+            cfg.cy += (v.target_y - cfg.cy) * 0.02
+            v.pan += 0.01
+            if v.pan > 1.0 { v.pan = 1.0 }
+        }
+        return
+    }
+    let scene = scenes[v.next % scenes.len()]
+    v.next = (v.next + 1) % scenes.len()
+    v.pan = 0.0
+    scene.view.apply_to(mut cfg)
+    let (tx, ty) = find_interesting_point(cfg, default_passes())
+    v.target_x = tx
+    v.target_y = ty
+    v.timer = scene_ticks(v.duration) - 1
+}

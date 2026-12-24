@@ -1,0 +1,233 @@
+// Iteration loops for the eleven 2D fractal types. Each loop
+// mirrors its Go counterpart in `exp/fractalis` step for step,
+// including two faithful quirks: Mandelbrot/Julia/Burning Ship
+// return the plain divergence index (the Go smooth-coloring
+// `log` stub collapses its correction term to exactly 1), and
+// Newton's z^3 expansion, Burning Ship's updated-zr absolute
+// value, and the pre-update divergence checks are preserved so
+// counts match the original bit for bit on the tested points.
+namespace fractalis
+
+/// Absolute value for the iteration loops.
+priv fn absf(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+/// Mandelbrot: z = z^2 + c from z = 0, checking after the update.
+pub fn mandelbrot(cr: f64, ci: f64, max_iter: u64) -> f64 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    let zr2: f64 = 0.0
+    let zi2: f64 = 0.0
+    for i in 0..max_iter {
+        zi = 2.0 * zr * zi + ci
+        zr = zr2 - zi2 + cr
+        zr2 = zr * zr
+        zi2 = zi * zi
+        if zr2 + zi2 > 4.0 { return i.to_f64() }
+    }
+    max_iter.to_f64()
+}
+
+/// Julia: z = z^2 + c from the pixel point, c fixed.
+pub fn julia(zr0: f64, zi0: f64, cr: f64, ci: f64, max_iter: u64) -> f64 {
+    let zr: f64 = zr0
+    let zi: f64 = zi0
+    let zr2: f64 = zr * zr
+    let zi2: f64 = zi * zi
+    for i in 0..max_iter {
+        zi = 2.0 * zr * zi + ci
+        zr = zr2 - zi2 + cr
+        zr2 = zr * zr
+        zi2 = zi * zi
+        if zr2 + zi2 > 4.0 { return i.to_f64() }
+    }
+    max_iter.to_f64()
+}
+
+/// Burning Ship: z = (|z^2| style) — the Go loop tests before the
+/// update and takes abs of the *updated* real part.
+pub fn burningship(cr: f64, ci: f64, max_iter: u64) -> f64 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    for i in 0..max_iter {
+        let zr2: f64 = zr * zr
+        let zi2: f64 = zi * zi
+        if zr2 + zi2 > 4.0 { return i.to_f64() }
+        zr = zr2 - zi2 + cr
+        zi = 2.0 * absf(zr) * absf(zi) + ci
+    }
+    max_iter.to_f64()
+}
+
+/// Tricorn (Mandelbar): z = conj(z)^2 + c.
+pub fn tricorn(cr: f64, ci: f64, max_iter: u64) -> u64 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    for i in 0..max_iter {
+        let zr2: f64 = zr * zr
+        let zi2: f64 = zi * zi
+        if zr2 + zi2 > 4.0 { return i }
+        zi = -2.0 * zr * zi + ci
+        zr = zr2 - zi2 + cr
+    }
+    max_iter
+}
+
+/// Multibrot with power 3: z = z^3 + c.
+pub fn multibrot3(cr: f64, ci: f64, max_iter: u64) -> u64 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    for i in 0..max_iter {
+        let zr2: f64 = zr * zr
+        let zi2: f64 = zi * zi
+        if zr2 + zi2 > 4.0 { return i }
+        let nr: f64 = zr * zr2 - 3.0 * zr * zi2 + cr
+        let ni: f64 = 3.0 * zr2 * zi - zi * zi2 + ci
+        zr = nr
+        zi = ni
+    }
+    max_iter
+}
+
+/// Multibrot with power 4: z = (z^2)^2 + c.
+pub fn multibrot4(cr: f64, ci: f64, max_iter: u64) -> u64 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    for i in 0..max_iter {
+        let zr2: f64 = zr * zr
+        let zi2: f64 = zi * zi
+        if zr2 + zi2 > 4.0 { return i }
+        let tr: f64 = zr2 - zi2
+        let ti: f64 = 2.0 * zr * zi
+        zr = tr * tr - ti * ti + cr
+        zi = 2.0 * tr * ti + ci
+    }
+    max_iter
+}
+
+/// Multibrot with power 5: z = z^4 * z + c.
+pub fn multibrot5(cr: f64, ci: f64, max_iter: u64) -> u64 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    for i in 0..max_iter {
+        let zr2: f64 = zr * zr
+        let zi2: f64 = zi * zi
+        if zr2 + zi2 > 4.0 { return i }
+        let z2r: f64 = zr2 - zi2
+        let z2i: f64 = 2.0 * zr * zi
+        let z4r: f64 = z2r * z2r - z2i * z2i
+        let z4i: f64 = 2.0 * z2r * z2i
+        let nr: f64 = z4r * zr - z4i * zi + cr
+        let ni: f64 = z4r * zi + z4i * zr + ci
+        zr = nr
+        zi = ni
+    }
+    max_iter
+}
+
+/// Celtic Mandelbrot: z = |Re(z^2)| + i*Im(z^2) + c.
+pub fn celtic(cr: f64, ci: f64, max_iter: u64) -> u64 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    for i in 0..max_iter {
+        let zr2: f64 = zr * zr
+        let zi2: f64 = zi * zi
+        if zr2 + zi2 > 4.0 { return i }
+        let nr: f64 = absf(zr2 - zi2) + cr
+        let ni: f64 = 2.0 * zr * zi + ci
+        zr = nr
+        zi = ni
+    }
+    max_iter
+}
+
+/// Perpendicular Mandelbrot: z = Re(z^2) - i*|Im(z^2)| + c.
+pub fn perpendicular(cr: f64, ci: f64, max_iter: u64) -> u64 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    for i in 0..max_iter {
+        let zr2: f64 = zr * zr
+        let zi2: f64 = zi * zi
+        if zr2 + zi2 > 4.0 { return i }
+        let nr: f64 = zr2 - zi2 + cr
+        let ni: f64 = -absf(2.0 * zr * zi) + ci
+        zr = nr
+        zi = ni
+    }
+    max_iter
+}
+
+/// Manhattan variant: bailout on |Re| + |Im| > 4.
+pub fn manhattan(cr: f64, ci: f64, max_iter: u64) -> u64 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    for i in 0..max_iter {
+        let zr2: f64 = zr * zr
+        let zi2: f64 = zi * zi
+        if absf(zr) + absf(zi) > 4.0 { return i }
+        zi = 2.0 * zr * zi + ci
+        zr = zr2 - zi2 + cr
+    }
+    max_iter
+}
+
+/// Newton fractal for z^3 - 1: basins of the three cube roots of
+/// unity, encoded as fractions of max_iter. The z^3 expansion is
+/// the Go loop's, preserved verbatim (see the file comment).
+pub fn newton(zr0: f64, zi0: f64, max_iter: u64) -> u64 {
+    let zr: f64 = zr0
+    let zi: f64 = zi0
+    for i in 0..max_iter {
+        let zr2: f64 = zr * zr
+        let zi2: f64 = zi * zi
+        let z3r: f64 = zr * zr2 - zr * zi2 - zr * zi2
+        let z3i: f64 = zi * zr2 + zi * zr2 + zr * zi2
+        let fr: f64 = z3r - 1.0
+        let fi: f64 = z3i
+        let fpr: f64 = 3.0 * (zr2 - zi2)
+        let fpi: f64 = 6.0 * zr * zi
+        let denom: f64 = fpr * fpr + fpi * fpi
+        if denom < 1e-10 { return i }
+        let divr: f64 = (fr * fpr + fi * fpi) / denom
+        let divi: f64 = (fi * fpr - fr * fpi) / denom
+        let nr: f64 = zr - divr
+        let ni: f64 = zi - divi
+        let dr: f64 = nr - zr
+        let di: f64 = ni - zi
+        if dr * dr + di * di < 0.000000000001 {
+            let d1: f64 = (nr - 1.0) * (nr - 1.0) + ni * ni
+            let d2: f64 = (nr + 0.5) * (nr + 0.5) + (ni - 0.866025) * (ni - 0.866025)
+            let d3: f64 = (nr + 0.5) * (nr + 0.5) + (ni + 0.866025) * (ni + 0.866025)
+            if d1 < d2 && d1 < d3 { return max_iter - i }
+            if d2 < d3 { return max_iter - i * 2 / 3 }
+            return max_iter - i / 3
+        }
+        zr = nr
+        zi = ni
+    }
+    0
+}
+
+/// The iteration count at complex point (cr, ci) under `cfg`'s
+/// fractal type, as the Go dispatcher returns it (float).
+pub fn calculate(cr: f64, ci: f64, cfg: Config) -> f64 {
+    match cfg.kind {
+        Kind.Mandelbrot => mandelbrot(cr, ci, cfg.max_iter),
+        Kind.Julia => julia(cr, ci, cfg.julia_cr, cfg.julia_ci, cfg.max_iter),
+        Kind.BurningShip => burningship(cr, ci, cfg.max_iter),
+        Kind.Tricorn => tricorn(cr, ci, cfg.max_iter).to_f64(),
+        Kind.Multibrot3 => multibrot3(cr, ci, cfg.max_iter).to_f64(),
+        Kind.Multibrot4 => multibrot4(cr, ci, cfg.max_iter).to_f64(),
+        Kind.Multibrot5 => multibrot5(cr, ci, cfg.max_iter).to_f64(),
+        Kind.Celtic => celtic(cr, ci, cfg.max_iter).to_f64(),
+        Kind.Perpendicular => perpendicular(cr, ci, cfg.max_iter).to_f64(),
+        Kind.Manhattan => manhattan(cr, ci, cfg.max_iter).to_f64(),
+        Kind.Newton => newton(cr, ci, cfg.max_iter).to_f64(),
+    }
+}
+
+/// `calculate` truncated to a count, as the renderer consumes it.
+pub fn calculate_count(cr: f64, ci: f64, cfg: Config) -> u64 {
+    calculate(cr, ci, cfg).to_u64()
+}

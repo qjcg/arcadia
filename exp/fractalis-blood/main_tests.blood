@@ -1,0 +1,94 @@
+namespace fractalis
+
+fn ok_cli(move r: Result<Cli, str>) -> Cli {
+    match move r {
+        .Ok(c) => c,
+        .Err(_) => default_cli(),
+    }
+}
+
+test "parse_args.Main.Defaults mirror the Go flags" {
+    let cli = ok_cli(move parse_args([]))
+    assert cli.cfg.kind == .Mandelbrot
+    assert cli.cfg.cx == -0.5 && cli.cfg.cy == 0.0 && cli.cfg.zoom == 1.0
+    assert cli.cfg.max_iter == 50 && cli.cfg.scheme == .Blue
+    assert cli.cfg.julia_cr == -0.7 && cli.cfg.julia_ci == 0.27015
+    assert cli.width == 0 && cli.height == 0 && !cli.random
+    assert cli.vantage_seconds == 5 && cli.serve_port == 8080
+    assert cli.url is .None && !cli.serve && !cli.print_frame
+}
+
+test "parse_args.Main.Long and short forms" {
+    let cli = ok_cli(move parse_args(["-t", "julia", "-c", "rainbow", "-i", "80", "-x", "-0.7", "-y", "0.1", "-z", "3"]))
+    assert cli.cfg.kind == .Julia && cli.cfg.scheme == .Rainbow
+    assert cli.cfg.max_iter == 80 && cli.cfg.cx == -0.7 && cli.cfg.cy == 0.1
+    assert cli.cfg.zoom == 3.0
+    let cli2 = ok_cli(move parse_args(["--type=tricorn", "--color=fire", "--iterations=9", "--zoom=2.5", "--julia-re=-0.4", "--julia-im=0.6", "-w", "120", "-h", "40"]))
+    assert cli2.cfg.kind == .Tricorn && cli2.cfg.scheme == .Fire
+    assert cli2.cfg.max_iter == 9 && cli2.cfg.zoom == 2.5
+    assert cli2.cfg.julia_cr == -0.4 && cli2.cfg.julia_ci == 0.6
+    assert cli2.width == 120 && cli2.height == 40
+    let cli3 = ok_cli(move parse_args(["-jr", "0.1", "-ji", "-0.2"]))
+    assert cli3.cfg.julia_cr == 0.1 && cli3.cfg.julia_ci == -0.2
+}
+
+test "parse_args.Main.Display mode flags" {
+    let cli = ok_cli(move parse_args(["-r", "-a", "-V", "--vantage-duration", "9", "--print"]))
+    assert cli.random && cli.autopilot && cli.vantage
+    assert cli.vantage_seconds == 9 && cli.print_frame
+    let cli2 = ok_cli(move parse_args(["--random", "--autopilot", "--vantage", "--once"]))
+    assert cli2.random && cli2.autopilot && cli2.vantage && cli2.print_frame
+    let cli3 = ok_cli(move parse_args(["--random=false", "-a=false"]))
+    assert !cli3.random && !cli3.autopilot
+}
+
+test "parse_args.Main.Engine flag" {
+    let e = ok_cli(move parse_args(["--engine", "ebiten"]))
+    assert e.engine_ebiten
+    let b = ok_cli(move parse_args(["-e", "bubbletea"]))
+    assert !b.engine_ebiten
+    let bad = parse_args(["--engine", "webgl"])
+    assert bad is .Err(_)
+}
+
+test "parse_args.Main.URL forms" {
+    let a = ok_cli(move parse_args(["fractal://julia/0/0/1/50/?color_theme=blue"]))
+    assert a.url == .Some("fractal://julia/0/0/1/50/?color_theme=blue")
+    let b = ok_cli(move parse_args(["mandelbrot"]))
+    assert b.url == .Some("fractal://mandelbrot/-0.5/0.0/1.0/50/")
+    let c = ok_cli(move parse_args(["--url", "fractal://random/"]))
+    assert c.url == .Some("fractal://random/")
+    let d = ok_cli(move parse_args(["random"]))
+    assert d.url == .Some("fractal://random/")
+}
+
+test "parse_args.Main.Serve positional" {
+    let cli = ok_cli(move parse_args(["serve", "9090"]))
+    assert cli.serve && cli.serve_port == 9090
+    let cli2 = ok_cli(move parse_args(["serve"]))
+    assert cli2.serve && cli2.serve_port == 8080
+}
+
+test "parse_args.Main.Errors are usage messages" {
+    assert parse_args(["--warp"]) is .Err(_)
+    assert parse_args(["-x"]) is .Err(_)
+    assert parse_args(["-x", "abc"]) is .Err(_)
+    assert parse_args(["--random=maybe"]) is .Err(_)
+    assert parse_args(["-i", "-3"]) is .Err(_)
+}
+
+test "parse_args.Main.Invalid kind and color fall back with a record" {
+    let cli = ok_cli(move parse_args(["-t", "mandelbulb", "-c", "neon"]))
+    assert cli.cfg.kind == .Mandelbrot && cli.cfg.scheme == .Grayscale
+    assert cli.invalid_kind == .Some("mandelbulb")
+    assert cli.invalid_color == .Some("neon")
+}
+
+test "parse_args.Main.Version and help flags" {
+    let cli = ok_cli(move parse_args(["-v"]))
+    assert cli.version
+    let cli2 = ok_cli(move parse_args(["--help"]))
+    assert cli2.help
+    assert USAGE.contains("--print")
+    assert BANNER == "fractalis-blood 0.1.0"
+}

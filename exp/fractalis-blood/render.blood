@@ -1,0 +1,161 @@
+// Rendering: complex-plane mapping, the ASCII ramp, iteration
+// grids, and text frames (used by `--print` and screenshots).
+// The interactive screen paints the same grids into terminal
+// cells from `app.blood`.
+namespace fractalis
+
+/// The density ramp, sparse to dense.
+pub const ASCII_RAMP: [u8; 10] = b" .:-=+*#%@"
+
+/// Maps cell (col, row) of a width x height grid to the complex
+/// plane under `cfg`: the view is 3.5/zoom units wide, and half
+/// as tall per row to compensate for terminal cell aspect.
+pub fn map_to_complex(
+    col: u64, row: u64, width: u64, height: u64, cfg: Config,
+) -> (f64, f64) {
+    let nx: f64 = col.to_f64() / width.to_f64()
+    let ny: f64 = row.to_f64() / height.to_f64()
+    let view_w: f64 = 3.5 / cfg.zoom
+    let view_h: f64 =
+        view_w * height.to_f64() / width.to_f64() / 2.0
+    (
+        cfg.cx + (nx - 0.5) * view_w, cfg.cy + (ny - 0.5) * view_h,
+    )
+}
+
+/// The ramp character for an iteration count: quick escapes are
+/// sparse, in-set points are `@`.
+pub fn char_for(iter: u64, max_iter: u64) -> u8 {
+    if iter >= max_iter { return ASCII_RAMP[9] }
+    ASCII_RAMP[(iter * 10) / max_iter]
+}
+
+/// Iteration counts for a whole grid, row-major.
+pub fn iteration_grid(
+    cfg: Config, width: u64, height: u64,
+) -> Vec<u64> {
+    let grid: Vec<u64> = Vec.with_capacity(width * height)
+    for row in 0..height {
+        for col in 0..width {
+            let (cr, ci) = map_to_complex(col, row, width, height, cfg)
+            grid.push(calculate_count(cr, ci, cfg))
+        }
+    }
+    grid
+}
+
+/// Whether two configs produce identical grids at a given size
+/// (the single-entry render cache key).
+pub fn same_grid(a: Config, b: Config, w: u64, h: u64, w2: u64, h2: u64) -> bool {
+    a.kind == b.kind && a.cx == b.cx && a.cy == b.cy && a.zoom == b.zoom
+        && a.max_iter == b.max_iter && a.julia_cr == b.julia_cr
+        && a.julia_ci == b.julia_ci && w == w2 && h == h2
+}
+
+/// Stable per-cell dither threshold in [0, 1) for crossfades.
+pub fn cell_dither(row: u64, col: u64) -> f64 {
+    let h: u32 = row.to_u32().wrapping_mul(2654435769u32) ^ col.to_u32().wrapping_mul(2246822507u32)
+    h ^= h >> 16
+    h = h.wrapping_mul(2135587861u32)
+    h ^= h >> 15
+    h.to_f64() / 4294967295.0
+}
+
+/// Serializes an iteration grid to text: one ramp character per
+/// cell, ANSI 256-color escapes when `color` and the scheme is
+/// not grayscale. A color reset closes every row when the
+/// configured scheme is not grayscale, mirroring the Go
+/// renderer (which keys the reset off the config, not the
+/// emitted escapes).
+pub fn grid_text(
+    cfg: Config, grid: Vec<u64>, width: u64, height: u64, color: bool,
+    hue_shift: f64,
+) -> str {
+    let out: str = ""
+    let scheme: Scheme = if color { cfg.scheme } else { .Grayscale }
+    for row in 0..height {
+        for col in 0..width {
+            let iter: u64 = grid[row * width + col]
+            let ch: u8 = char_for(iter, cfg.max_iter)
+            match scheme_rgb(scheme, iter, cfg.max_iter,
+                if color && hue_shift != 0.0 { hue_shift } else { 0.0 }) {
+                .Some(c) => {
+                    out.push("\u{1b}[38;5;${ansi256_from_rgb(c)}m")
+                    out.push_byte(ch & 127)
+                }
+                .None => out.push_byte(ch & 127),
+            }
+        }
+        if cfg.scheme != .Grayscale { out.push("\u{1b}[0m") }
+        if row + 1 < height { out.push("\n") }
+    }
+    out
+}
+
+/// Renders `cfg` at width x height as text (see `grid_text`).
+pub fn render_text(
+    cfg: Config, width: u64, height: u64, color: bool, hue_shift: f64,
+) -> str {
+    let grid = iteration_grid(cfg, width, height)
+    grid_text(cfg, grid, width, height, color, hue_shift)
+}
+
+/// Crossfades `src` into `dst` at `mix` in [0, 1], picking per
+/// cell against the stable dither (see `cell_dither`).
+priv fn render_crossfade(
+    src: Config, dst: Config, width: u64, height: u64, mix: f64,
+    color: bool, hue_shift: f64,
+) -> str {
+    if mix <= 0.0 { return render_text(src, width, height, color, hue_shift) }
+    if mix >= 1.0 { return render_text(dst, width, height, color, hue_shift) }
+    let sg = iteration_grid(src, width, height)
+    let dg = iteration_grid(dst, width, height)
+    let grid: Vec<u64> = Vec.with_capacity(width * height)
+    for row in 0..height {
+        for col in 0..width {
+            let i: u64 = row * width + col
+            grid.push(if cell_dither(row, col) < mix { dg[i] } else { sg[i] })
+        }
+    }
+    grid_text(src, grid, width, height, color, hue_shift)
+}
+
+/// The reveal progress of normalized (x, y) through an expanding
+/// five-point star (the Go viewer's starwipe geometry).
+pub fn star_threshold(x0: f64, y0: f64) -> f64 {
+    let x: f64 = x0 - 0.5
+    let y: f64 = y0 - 0.5
+    let sector: f64 = 0.6283185307179586
+    let tau: f64 = 6.283185307179586
+    let angle: f64 = y.atan2(x) + 1.5707963267948966 + tau
+    angle = angle - tau * (angle / tau).trunc()
+    let a: f64 = angle - 2.0 * sector * (angle / (2.0 * sector)).trunc()
+    if a > sector { a = 2.0 * sector - a }
+    let inner: f64 = 0.45
+    let edge: f64 =
+        inner * sector.sin() / (inner * (sector - a).sin() + a.sin())
+    let r: f64 =
+        x.hypot(y) * inner / (edge * 0.7071067811865476)
+    if r > 1.0 { 1.0 } else { r }
+}
+
+/// Reveals `dst` over `src` through the star at `mix`.
+priv fn render_star_reveal(
+    src: Config, dst: Config, width: u64, height: u64, mix: f64,
+    color: bool, hue_shift: f64,
+) -> str {
+    if mix <= 0.0 { return render_text(src, width, height, color, hue_shift) }
+    if mix >= 1.0 { return render_text(dst, width, height, color, hue_shift) }
+    let sg = iteration_grid(src, width, height)
+    let dg = iteration_grid(dst, width, height)
+    let grid: Vec<u64> = Vec.with_capacity(width * height)
+    for row in 0..height {
+        for col in 0..width {
+            let i: u64 = row * width + col
+            let nx: f64 = (col.to_f64() + 0.5) / width.to_f64()
+            let ny: f64 = (row.to_f64() + 0.5) / height.to_f64()
+            grid.push(if star_threshold(nx, ny) < mix { dg[i] } else { sg[i] })
+        }
+    }
+    grid_text(src, grid, width, height, color, hue_shift)
+}

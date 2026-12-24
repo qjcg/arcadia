@@ -1,0 +1,94 @@
+namespace fractalis
+
+test "Mandelbrot.Fractal.Mandelbrot origin and axes are in the set" {
+    assert mandelbrot(0.0, 0.0, 100) == 100.0
+    assert mandelbrot(-1.0, 0.0, 100) == 100.0
+    assert mandelbrot(0.25, 0.0, 100) == 100.0
+}
+
+test "Mandelbrot.Fractal.Mandelbrot distant points diverge fast" {
+    assert mandelbrot(2.0, 0.0, 100) >= 1.0 && mandelbrot(2.0, 0.0, 100) <= 3.0
+    assert mandelbrot(0.0, 2.0, 100) >= 1.0 && mandelbrot(0.0, 2.0, 100) <= 3.0
+    assert mandelbrot(-2.0, -2.0, 100) <= 2.0
+    assert mandelbrot(10.0, 0.0, 100) <= 5.0
+    assert mandelbrot(-10.0, 0.0, 100) <= 5.0
+    assert mandelbrot(0.0, 10.0, 100) <= 5.0
+    assert mandelbrot(0.0, -10.0, 100) <= 5.0
+}
+
+test "Julia.Fractal.Julia classic parameter keeps the origin inside" {
+    let v = julia(0.0, 0.0, -0.7, 0.27015, 100)
+    assert v >= 91.0 && v <= 101.0
+    assert julia(10.0, 10.0, -0.7, 0.27015, 100) <= 1.0
+}
+
+test "BurningShip.Fractal.BurningShip origin in set, far point out" {
+    assert burningship(0.0, 0.0, 100) == 100.0
+    assert burningship(10.0, 10.0, 100) >= 0.0 && burningship(10.0, 10.0, 100) <= 2.0
+}
+
+test "Tricorn.Fractal.Tricorn origin in set, far point out" {
+    assert tricorn(0.0, 0.0, 100) == 100
+    assert tricorn(10.0, 10.0, 100) == 1
+}
+
+test "Celtic.Fractal.Celtic origin in set, far point out" {
+    assert celtic(0.0, 0.0, 100) == 100
+    assert celtic(10.0, 10.0, 100) == 1
+}
+
+test "Perpendicular.Fractal.Perpendicular origin in set, far point out" {
+    assert perpendicular(0.0, 0.0, 100) == 100
+    assert perpendicular(10.0, 10.0, 100) == 1
+}
+
+test "Manhattan.Fractal.Manhattan origin in set, far point out" {
+    assert manhattan(0.0, 0.0, 100) == 100
+    assert manhattan(10.0, 10.0, 100) == 1
+}
+
+test "Multibrot3.Fractal.Multibrot3 origin in set, far point out" {
+    assert multibrot3(0.0, 0.0, 100) == 100
+    assert multibrot3(10.0, 10.0, 100) == 1
+}
+
+test "Multibrot4.Fractal.Multibrot4 origin in set, far point out" {
+    assert multibrot4(0.0, 0.0, 100) == 100
+    assert multibrot4(10.0, 10.0, 100) == 1
+}
+
+test "Multibrot5.Fractal.Multibrot5 origin in set, far point out" {
+    assert multibrot5(0.0, 0.0, 100) == 100
+    assert multibrot5(10.0, 10.0, 100) == 1
+}
+
+test "Newton.Fractal.Newton roots converge as in the Go viewer" {
+    assert newton(1.0, 0.0, 100) == 100
+    assert newton(-0.5, 0.866025, 100) == 82
+    assert newton(1.1, 0.1, 100) == 89
+}
+
+test "Newton.Fractal.Newton non-converging points return zero" {
+    assert newton(-0.5, -0.866025, 100) == 0
+    assert newton(0.001, 0.001, 100) == 0
+    assert newton(0.0, 0.0, 100) == 0
+}
+
+test "Newton.Fractal.Newton extreme inputs stay finite" {
+    let a = newton(1000.0, 1000.0, 100)
+    let b = newton(-1000.0, -1000.0, 100)
+    let c = newton(1.0, 0.0, 0)
+    let d = newton(0.0000000001, 0.0000000001, 100)
+    assert c == 0 && (a == 0 || a > 0) && (b == 0 || b > 0) && (d == 0 || d > 0)
+}
+
+test "calculate.Fractal.Calculate dispatches every kind" {
+    let base = Config { max_iter: 100 }
+    assert calculate(0.0, 0.0, base) == 100.0
+    let j = Config { kind: .Julia, ..base }
+    assert calculate(0.0, 0.0, j) >= 91.0
+    let n = Config { kind: .Newton, ..base }
+    assert calculate(1.0, 0.0, n) == 100.0
+    let t = Config { kind: .Tricorn, ..base }
+    assert calculate(0.0, 0.0, t) == 100.0
+}

@@ -1,0 +1,169 @@
+// Color schemes: the Go viewer's eight RGB gradients keyed by
+// normalized iteration depth, its HSV hue rotation for dynamic
+// color, and the ANSI 256-color cube reduction used by `--print`
+// output. The interactive screen consumes the RGB triple
+// directly (truecolor cells); grayscale and in-set cells use the
+// terminal default color instead.
+namespace fractalis
+
+/// An RGB triple, plus the in-set sentinel: `rgb` returns
+/// `Some((r, g, b))` outside the set and `None` for grayscale.
+@derive(Copy, Eq, Show)
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// `x` truncated toward zero and clamped to a byte, as the Go
+/// gradient code's int conversions behave.
+priv fn byte_of(x: f64) -> u8 {
+    if x <= 0.0 { return 0u8 }
+    if x >= 255.0 { return 255u8 }
+    x.to_u64().to_u8()
+}
+
+/// Rotates an RGB color by `hue_shift` degrees in HSV space
+/// (the Go viewer's dynamic-color step), returning the shifted
+/// triple.
+pub fn hue_shift_color(c: Rgb, hue_shift: f64) -> Rgb {
+    let rf: f64 = c.r.to_f64() / 255.0
+    let gf: f64 = c.g.to_f64() / 255.0
+    let bf: f64 = c.b.to_f64() / 255.0
+    let mx: f64 = if rf >= gf && rf >= bf { rf } else if gf >= bf { gf } else { bf }
+    let mn: f64 = if rf <= gf && rf <= bf { rf } else if gf <= bf { gf } else { bf }
+    let delta: f64 = mx - mn
+    let v: f64 = mx
+    let h: f64 = 0.0
+    let s: f64 = 0.0
+    if delta >= 0.00001 {
+        s = delta / mx
+        if rf == mx {
+            h = 60.0 * fmod360((gf - bf) / delta, 6.0)
+        } else if gf == mx {
+            h = 60.0 * ((bf - rf) / delta + 2.0)
+        } else {
+            h = 60.0 * ((rf - gf) / delta + 4.0)
+        }
+        if h < 0.0 { h += 360.0 }
+    }
+    h = fmod360(h + hue_shift, 360.0)
+    let chroma: f64 = v * s
+    let x: f64 = chroma * (1.0 - absf(fmod360(h / 60.0, 2.0) - 1.0))
+    let m: f64 = v - chroma
+    let (rp, gp, bp): (f64, f64, f64) = if h < 60.0 {
+        (chroma, x, 0.0)
+    } else if h < 120.0 {
+        (x, chroma, 0.0)
+    } else if h < 180.0 {
+        (0.0, chroma, x)
+    } else if h < 240.0 {
+        (0.0, x, chroma)
+    } else if h < 300.0 {
+        (x, 0.0, chroma)
+    } else {
+        (chroma, 0.0, x)
+    }
+    Rgb {
+        r: byte_of((rp + m) * 255.0), g: byte_of((gp + m) * 255.0),
+        b: byte_of((bp + m) * 255.0),
+    }
+}
+
+/// Go's `math.Mod` for the ranges the hue code feeds it: the
+/// result takes the sign of the dividend.
+priv fn fmod360(x: f64, y: f64) -> f64 {
+    x - y * (x / y).trunc()
+}
+
+
+/// The RGB color of a cell at iteration `iter` of `max_iter`
+/// under `scheme`, hue-rotated by `hue_shift` degrees when
+/// nonzero. Grayscale has no color: `None`. Points in the set
+/// (`iter >= max_iter`) are black in every color scheme, as in
+/// the Go viewer.
+pub fn scheme_rgb(
+    scheme: Scheme, iter: u64, max_iter: u64, hue_shift: f64,
+) -> Option<Rgb> {
+    if scheme is .Grayscale { return .None }
+    if iter >= max_iter { return .Some(Rgb { r: 0, g: 0, b: 0 }) }
+    let t: f64 = iter.to_f64() / max_iter.to_f64()
+    let c: Rgb = match scheme {
+        .Blue => Rgb {
+            r: byte_of(t * 100.0), g: byte_of(t * 150.0),
+            b: byte_of(100.0 + t * 155.0),
+        },
+        .Rainbow => if t < 0.2 {
+            Rgb { r: 255, g: byte_of(t / 0.2 * 255.0), b: 0 }
+        } else if t < 0.4 {
+            Rgb {
+                r: byte_of((1.0 - (t - 0.2) / 0.2) * 255.0), g: 255, b: 0,
+            }
+        } else if t < 0.6 {
+            Rgb { r: 0, g: 255, b: byte_of((t - 0.4) / 0.2 * 255.0) }
+        } else if t < 0.8 {
+            Rgb { r: 0, g: byte_of((1.0 - (t - 0.6) / 0.2) * 255.0), b: 255 }
+        } else {
+            Rgb { r: byte_of((t - 0.8) / 0.2 * 128.0), g: 0, b: 255 }
+        },
+        .Fire => if t < 0.25 {
+            Rgb { r: byte_of(t / 0.25 * 255.0), g: 0, b: 0 }
+        } else if t < 0.5 {
+            Rgb { r: 255, g: byte_of((t - 0.25) / 0.25 * 165.0), b: 0 }
+        } else if t < 0.75 {
+            Rgb {
+                r: 255, g: byte_of(165.0 + (t - 0.5) / 0.25 * 90.0),
+                b: byte_of((t - 0.5) / 0.25 * 50.0),
+            }
+        } else {
+            Rgb { r: 255, g: 255, b: byte_of((t - 0.75) / 0.25 * 255.0) }
+        },
+        .Purple => Rgb {
+            r: byte_of(128.0 + t * 127.0), g: byte_of(t * 100.0),
+            b: byte_of(200.0 + t * 55.0),
+        },
+        .Green => Rgb {
+            r: byte_of(t * 100.0), g: byte_of(100.0 + t * 155.0),
+            b: byte_of(t * 100.0),
+        },
+        .Gold => if t < 0.5 {
+            Rgb {
+                r: byte_of(139.0 + t * 116.0), g: byte_of(69.0 + t * 146.0),
+                b: byte_of(19.0 + t * 30.0),
+            }
+        } else {
+            Rgb {
+                r: 255, g: byte_of(215.0 + (t - 0.5) * 80.0),
+                b: byte_of((t - 0.5) * 200.0),
+            }
+        },
+        .Cyan => Rgb {
+            r: byte_of(t * 100.0), g: byte_of(139.0 + t * 116.0),
+            b: byte_of(139.0 + t * 116.0),
+        },
+        .Grayscale => Rgb { r: 0, g: 0, b: 0 },
+    }
+    if hue_shift != 0.0 { .Some(hue_shift_color(c, hue_shift)) } else { .Some(c) }
+}
+
+/// The ANSI 256-color cube index nearest an RGB triple, by the
+/// Go viewer's per-component scaling.
+pub fn ansi256_from_rgb(c: Rgb) -> u64 {
+    let ri: u64 = (c.r.to_f64() / 255.0 * 5.0).trunc().to_u64()
+    let gi: u64 = (c.g.to_f64() / 255.0 * 5.0).trunc().to_u64()
+    let bi: u64 = (c.b.to_f64() / 255.0 * 5.0).trunc().to_u64()
+    16 + 36 * ri + 6 * gi + bi
+}
+
+/// The next scheme in the `c` key's cycle. With color mode on
+/// the cycle skips grayscale, as in the Go viewer.
+pub fn next_scheme(s: Scheme, skip_grayscale: bool) -> Scheme {
+    let all = all_schemes()
+    let idx: u64 = 0
+    for i in 0..all.len() {
+        if all[i] == s { idx = i }
+    }
+    let next: u64 = (idx + 1) % all.len()
+    if skip_grayscale && next == 0 { next = 1 }
+    all[next]
+}

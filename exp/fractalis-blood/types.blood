@@ -1,0 +1,305 @@
+// Shared vocabulary: fractal kinds, color schemes, pilots,
+// transition schedules, and the view/config values they act on.
+// Names and defaults mirror `exp/fractalis` (the Go original).
+namespace fractalis
+
+/// Zoom bounds every pilot and manual zoom respect.
+pub const MIN_ZOOM: f64 = 0.1
+/// Zoom bounds every pilot and manual zoom respect.
+pub const MAX_ZOOM: f64 = 1e15
+/// Default auto-zoom multiplier per tick.
+pub const DEFAULT_SPEED: f64 = 1.05
+/// Default vantage ticks per scene.
+pub const DEFAULT_SCENE_DURATION: u64 = 100
+
+/// The eleven 2D fractal types of the Go viewer. The GPU-only 3D
+/// types (`mandelbulb`, `mandelbox`) have no Blood port.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Mandelbrot,
+    Julia,
+    BurningShip,
+    Tricorn,
+    Multibrot3,
+    Multibrot4,
+    Multibrot5,
+    Celtic,
+    Perpendicular,
+    Manhattan,
+    Newton,
+}
+
+/// The `fractal://` name of a fractal type.
+pub fn Kind.id(k: Kind) -> str {
+    match k {
+        Kind.Mandelbrot => "mandelbrot",
+        Kind.Julia => "julia",
+        Kind.BurningShip => "burningship",
+        Kind.Tricorn => "tricorn",
+        Kind.Multibrot3 => "multibrot3",
+        Kind.Multibrot4 => "multibrot4",
+        Kind.Multibrot5 => "multibrot5",
+        Kind.Celtic => "celtic",
+        Kind.Perpendicular => "perpendicular",
+        Kind.Manhattan => "manhattan",
+        Kind.Newton => "newton",
+    }
+}
+
+/// The fractal type named `s`, if `s` is a registered type name.
+pub fn kind_from_id(s: str) -> Option<Kind> {
+    match s {
+        "mandelbrot" => .Some(.Mandelbrot),
+        "julia" => .Some(.Julia),
+        "burningship" => .Some(.BurningShip),
+        "tricorn" => .Some(.Tricorn),
+        "multibrot3" => .Some(.Multibrot3),
+        "multibrot4" => .Some(.Multibrot4),
+        "multibrot5" => .Some(.Multibrot5),
+        "celtic" => .Some(.Celtic),
+        "perpendicular" => .Some(.Perpendicular),
+        "manhattan" => .Some(.Manhattan),
+        "newton" => .Some(.Newton),
+        _ => .None,
+    }
+}
+
+/// Every fractal type, in the Go viewer's random-pick order.
+pub fn all_kinds() -> Vec<Kind> {
+    [
+        .Mandelbrot, .Julia, .BurningShip, .Tricorn, .Multibrot3,
+        .Multibrot4, .Multibrot5, .Celtic, .Perpendicular, .Manhattan,
+        .Newton,
+    ]
+}
+
+/// The home center a fractal type opens on (also the transition
+/// destination view): Julia and Newton at the origin, Burning Ship
+/// lifted, everything else at (-0.5, 0).
+pub fn default_center(k: Kind) -> (f64, f64) {
+    match k {
+        Kind.Julia | Kind.Newton => (0.0, 0.0),
+        Kind.BurningShip => (-0.5, -0.6),
+        _ => (-0.5, 0.0),
+    }
+}
+
+/// The center the `0` reset key restores: Julia at the origin,
+/// everything else (Burning Ship included) at (-0.5, 0).
+pub fn reset_center(k: Kind) -> (f64, f64) {
+    match k {
+        Kind.Julia => (0.0, 0.0),
+        _ => (-0.5, 0.0),
+    }
+}
+
+/// Color schemes, in the Go viewer's cycle order.
+@derive(Copy, Eq, Show)
+pub enum Scheme {
+    Grayscale,
+    Blue,
+    Rainbow,
+    Fire,
+    Purple,
+    Green,
+    Gold,
+    Cyan,
+}
+
+/// The `fractal://` and `--color` name of a scheme.
+pub fn Scheme.id(s: Scheme) -> str {
+    match s {
+        Scheme.Grayscale => "grayscale",
+        Scheme.Blue => "blue",
+        Scheme.Rainbow => "rainbow",
+        Scheme.Fire => "fire",
+        Scheme.Purple => "purple",
+        Scheme.Green => "green",
+        Scheme.Gold => "gold",
+        Scheme.Cyan => "cyan",
+    }
+}
+
+/// The scheme named `s`, if `s` is a registered scheme name.
+pub fn scheme_from_id(s: str) -> Option<Scheme> {
+    match s {
+        "grayscale" => .Some(.Grayscale),
+        "blue" => .Some(.Blue),
+        "rainbow" => .Some(.Rainbow),
+        "fire" => .Some(.Fire),
+        "purple" => .Some(.Purple),
+        "green" => .Some(.Green),
+        "gold" => .Some(.Gold),
+        "cyan" => .Some(.Cyan),
+        _ => .None,
+    }
+}
+
+/// Every scheme, in cycle order (grayscale first).
+pub fn all_schemes() -> Vec<Scheme> {
+    [
+        .Grayscale, .Blue, .Rainbow, .Fire, .Purple, .Green, .Gold,
+        .Cyan,
+    ]
+}
+
+/// The pilot driving the view; exactly one is active at a time.
+@derive(Copy, Eq, Show)
+pub enum Pilot {
+    Manual,
+    Autozoom,
+    Vantage,
+}
+
+/// The `fractal://` and `--pilot` name of a pilot.
+pub fn Pilot.id(p: Pilot) -> str {
+    match p {
+        Pilot.Manual => "manual",
+        Pilot.Autozoom => "autozoom",
+        Pilot.Vantage => "vantage",
+    }
+}
+
+/// The display name of a pilot, as shown in the status bar.
+pub fn Pilot.name(p: Pilot) -> str {
+    match p {
+        Pilot.Manual => "Manual",
+        Pilot.Autozoom => "Auto-zoom",
+        Pilot.Vantage => "Vantage",
+    }
+}
+
+/// The pilot named `s`, if `s` is a registered pilot name.
+pub fn pilot_from_id(s: str) -> Option<Pilot> {
+    match s {
+        "manual" => .Some(.Manual),
+        "autozoom" => .Some(.Autozoom),
+        "vantage" => .Some(.Vantage),
+        _ => .None,
+    }
+}
+
+/// The direction the auto-zoom pilot travels.
+@derive(Copy, Eq, Show)
+pub enum Direction {
+    In,
+    Out,
+}
+
+/// How a transition schedule picks its next effect.
+@derive(Copy, Eq, Show)
+pub enum Traversal {
+    Single,
+    Sequential,
+    Random,
+}
+
+/// The five transition effects, in vocabulary order.
+@derive(Copy, Eq, Show)
+pub enum Effect {
+    Fade,
+    ZoomOut,
+    Rotate,
+    Breakthrough,
+    StarWipe,
+}
+
+/// The schedule/`T`-key name of an effect.
+pub fn Effect.id(e: Effect) -> str {
+    match e {
+        Effect.Fade => "fade",
+        Effect.ZoomOut => "zoomout",
+        Effect.Rotate => "rotate",
+        Effect.Breakthrough => "breakthrough",
+        Effect.StarWipe => "starwipe",
+    }
+}
+
+/// The effect named `s`, if `s` is a registered effect name. The
+/// legacy `zoom_out` spelling is folded by the schedule parser,
+/// not here.
+pub fn effect_from_id(s: str) -> Option<Effect> {
+    match s {
+        "fade" => .Some(.Fade),
+        "zoomout" => .Some(.ZoomOut),
+        "rotate" => .Some(.Rotate),
+        "breakthrough" => .Some(.Breakthrough),
+        "starwipe" => .Some(.StarWipe),
+        _ => .None,
+    }
+}
+
+/// Every effect, in vocabulary order.
+pub fn all_effects() -> Vec<Effect> {
+    [.Fade, .ZoomOut, .Rotate, .Breakthrough, .StarWipe]
+}
+
+/// An ordered transition schedule: the effects a boundary crossing
+/// may play, and how the next one is picked. An empty schedule
+/// means no transition: boundary arrival clamps instead.
+pub struct Schedule {
+    pub effects: Vec<Effect>,
+    pub traversal: Traversal,
+}
+
+/// The empty (clamp-only) schedule.
+pub fn empty_schedule() -> Schedule {
+    Schedule { effects: [], traversal: .Single }
+}
+
+/// Whether the schedule lists no transitions.
+pub fn Schedule.is_empty(s: Schedule) -> bool { s.effects.is_empty() }
+
+/// The view a fractal configuration shows.
+@derive(Copy)
+pub struct Config {
+    pub kind: Kind = .Mandelbrot,
+    pub cx: f64 = -0.5,
+    pub cy: f64 = 0.0,
+    pub zoom: f64 = 1.0,
+    pub max_iter: u64 = 50,
+    pub scheme: Scheme = .Blue,
+    pub julia_cr: f64 = -0.7,
+    pub julia_ci: f64 = 0.27015,
+}
+
+/// The pilot-evolvable projection of a configuration.
+@derive(Copy, Eq)
+pub struct View {
+    pub kind: Kind,
+    pub cx: f64,
+    pub cy: f64,
+    pub zoom: f64,
+    pub max_iter: u64,
+    pub julia_cr: f64,
+    pub julia_ci: f64,
+}
+
+/// The view `c` shows.
+pub fn Config.view(c: Config) -> View {
+    View {
+        kind: c.kind, cx: c.cx, cy: c.cy, zoom: c.zoom,
+        max_iter: c.max_iter, julia_cr: c.julia_cr, julia_ci: c.julia_ci,
+    }
+}
+
+/// Writes view `v` back into configuration `c`.
+pub fn View.apply_to(v: View, mut c: Config) {
+    c.kind = v.kind
+    c.cx = v.cx
+    c.cy = v.cy
+    c.zoom = v.zoom
+    c.max_iter = v.max_iter
+    c.julia_cr = v.julia_cr
+    c.julia_ci = v.julia_ci
+}
+
+/// The home view a fractal type opens on, at zoom 1 with the
+/// default iteration depth and Julia parameters.
+pub fn default_view(k: Kind) -> View {
+    let (cx, cy) = default_center(k)
+    View {
+        kind: k, cx, cy, zoom: 1.0, max_iter: 50,
+        julia_cr: -0.7, julia_ci: 0.27015,
+    }
+}

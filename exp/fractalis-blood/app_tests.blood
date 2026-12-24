@@ -1,0 +1,358 @@
+namespace fractalis
+
+priv fn press(mut s: State, code: u32, mods: u8) -> bool
+needs { std.sys.Fs, std.sys.Clock } {
+    handle_key(mut s, code, mods)
+}
+
+fn fresh() -> State {
+    new_state(Config { max_iter: 100 }, "/h", 42)
+}
+
+test "handle_key.App.Pan keys move the center" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'w', 0)
+        assert s.cfg.cy < 0.0
+        let _ = press(mut s, 's', 0)
+        assert s.cfg.cy == 0.0
+        let _ = press(mut s, terminal.KEY_LEFT, 0)
+        assert s.cfg.cx < -0.5
+        let _ = press(mut s, terminal.KEY_RIGHT, 0)
+        assert s.cfg.cx == -0.5
+        let _ = press(mut s, terminal.KEY_DOWN, 0)
+        assert s.cfg.cy > 0.0
+    }
+}
+
+test "handle_key.App.Zoom keys multiply and divide" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'i', 0)
+        assert s.cfg.zoom == 1.2
+        let _ = press(mut s, 'o', 0)
+        assert absf(s.cfg.zoom - 1.0) < 0.000000001
+        let _ = press(mut s, '+', 0)
+        assert s.cfg.zoom == 1.2
+    }
+}
+
+test "handle_key.App.Fractal switch keys land home" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, '2', 0)
+        assert s.cfg.kind == .Julia && s.cfg.cx == 0.0 && s.cfg.cy == 0.0
+        let _ = press(mut s, '3', 0)
+        assert s.cfg.kind == .BurningShip && s.cfg.cy == -0.6
+        let _ = press(mut s, 'n', 0)
+        assert s.cfg.kind == .Newton && s.cfg.cx == 0.0
+        let _ = press(mut s, '1', 0)
+        assert s.cfg.kind == .Mandelbrot && s.cfg.cx == -0.5
+        let _ = press(mut s, 'm', 0)
+        assert s.cfg.kind == .Manhattan
+    }
+}
+
+test "handle_key.App.Reset restores the home view" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'i', 0)
+        let _ = press(mut s, 'w', 0)
+        let _ = press(mut s, ']', 0)
+        let _ = press(mut s, '0', 0)
+        assert s.cfg.zoom == 1.0 && s.cfg.cx == -0.5 && s.cfg.cy == 0.0
+        assert s.cfg.max_iter == 100
+    }
+}
+
+test "handle_key.App.Iteration depth bounds" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        s.cfg.max_iter = 15
+        let _ = press(mut s, '[', 0)
+        assert s.cfg.max_iter == 5
+        let _ = press(mut s, '[', 0)
+        assert s.cfg.max_iter == 5
+        let _ = press(mut s, ']', 0)
+        assert s.cfg.max_iter == 15
+    }
+}
+
+test "handle_key.App.Julia parameter keys" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'J', 0)
+        assert absf(s.cfg.julia_cr - -0.65) < 0.000001
+        let _ = press(mut s, 'j', 0)
+        assert absf(s.cfg.julia_cr - -0.7) < 0.000001
+        let _ = press(mut s, 'K', 0)
+        assert absf(s.cfg.julia_ci - 0.32015) < 0.000001
+        let _ = press(mut s, 'k', 0)
+        assert absf(s.cfg.julia_ci - 0.27015) < 0.000001
+    }
+}
+
+test "handle_key.App.Quit keys" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        assert press(mut s, 'q', 0)
+        assert press(mut s, terminal.KEY_ESCAPE, 0)
+        assert press(mut s, 'c', terminal.MOD_CTRL)
+        assert !press(mut s, 'x', 0)
+    }
+}
+
+test "handle_key.App.Help toggles" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, '?', 0)
+        assert s.show_help
+        let _ = press(mut s, '?', 0)
+        assert !s.show_help
+    }
+}
+
+test "handle_key.App.Color cycle and modes" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        assert s.cfg.scheme == .Blue && s.color_mode
+        let _ = press(mut s, 'c', 0)
+        assert s.cfg.scheme == .Rainbow
+        let _ = press(mut s, 'X', 0)
+        assert !s.color_mode
+        let _ = press(mut s, 'c', 0)
+        assert s.cfg.scheme == .Rainbow
+        assert s.message.contains("Color Mode is OFF")
+        let _ = press(mut s, 'X', 0)
+        assert s.color_mode
+    }
+}
+
+test "handle_key.App.Dynamic color toggle resets hue" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'C', 0)
+        assert s.dynamic_color
+        s.hue_shift = 40.0
+        let _ = press(mut s, 'C', 0)
+        assert !s.dynamic_color && s.hue_shift == 0.0
+    }
+}
+
+test "handle_key.App.Autozoom steering" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'z', 0)
+        assert s.pilot == .Autozoom
+        let _ = press(mut s, 'r', 0)
+        assert !s.autozoom.dir_in
+        let _ = press(mut s, '+', 0)
+        assert s.autozoom.dir_in && s.cfg.zoom == 1.0
+        let _ = press(mut s, '-', 0)
+        assert !s.autozoom.dir_in
+        let before: f64 = s.autozoom.speed
+        let _ = press(mut s, '}', 0)
+        assert s.autozoom.speed > before
+        s.autozoom.speed = 1.49
+        let _ = press(mut s, '}', 0)
+        assert s.autozoom.speed == 1.5
+        s.autozoom.speed = 0.91
+        let _ = press(mut s, '{', 0)
+        assert s.autozoom.speed == 0.90
+        let _ = press(mut s, 'z', 0)
+        assert s.pilot == .Manual
+    }
+}
+
+test "handle_key.App.Vantage toggles and forces dynamic color" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'v', 0)
+        assert s.pilot == .Vantage && s.dynamic_color
+        assert s.message.contains("Vantage Mode: ON")
+        let _ = press(mut s, 'V', 0)
+        assert s.message.contains("Next Scene")
+        let _ = press(mut s, 'v', 0)
+        assert s.pilot == .Manual
+        assert s.message.contains("Vantage Mode: OFF")
+        let _ = press(mut s, '>', 0)
+        assert s.vantage.duration == 120
+        let _ = press(mut s, '<', 0)
+        assert s.vantage.duration == 100
+    }
+}
+
+test "handle_key.App.Transition and URL keys" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'T', 0)
+        assert s.session_schedule is .Some(_)
+        assert s.message == "Transition: fade"
+        let _ = press(mut s, 'U', 0)
+        assert s.message.starts_with("fractal://mandelbrot/")
+        assert s.message_timer == 120
+    }
+}
+
+test "handle_key.App.Random key rolls a view" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'R', 0)
+        assert s.message.starts_with("Random: ")
+        assert s.cfg.zoom >= 1.0 && s.cfg.zoom <= 1000.0
+    }
+}
+
+test "tick.App.Autozoom zooms and adapts iterations" {
+    let s = fresh()
+    select_pilot(mut s, .Autozoom)
+    s.cfg.zoom = 100.0
+    tick(mut s)
+    assert absf(s.cfg.zoom - 105.0) < 0.000001
+    assert s.cfg.max_iter == 140
+}
+
+test "tick.App.Boundary clamps with an empty schedule" {
+    let s = fresh()
+    s.cfg.zoom = 9.0e14
+    zoom_manually(mut s, 1.2)
+    tick(mut s)
+    assert s.cfg.zoom == MAX_ZOOM
+    assert s.crossing is .None
+}
+
+test "tick.App.Boundary crossing lands on a new fractal" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'T', 0)
+        s.cfg.zoom = 9.0e14
+        zoom_manually(mut s, 1.2)
+        tick(mut s)
+        assert s.crossing is .Some(_)
+        for _i in 0..25 { tick(mut s) }
+        assert s.crossing is .None
+        assert s.cfg.kind != .Mandelbrot
+        assert s.cfg.zoom == 1.0
+    }
+}
+
+test "tick.App.Vantage lands on scenes" {
+    let s = fresh()
+    select_pilot(mut s, .Vantage)
+    tick(mut s)
+    assert s.cfg.cx == -0.7436 && s.cfg.zoom == 400.0
+}
+
+test "handle_key.App.Bookmark save with suggested and custom names" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let _ = press(mut s, 'b', 0)
+        assert s.saving_bookmark && !s.suggested_bookmark.is_empty()
+        let suggested: str = s.suggested_bookmark.clone()
+        let _ = press(mut s, terminal.KEY_ENTER, 0)
+        assert !s.saving_bookmark
+        let saved = load_bookmarks("/h")?
+        assert saved.len() == 1 && saved[0].name == suggested
+        let _ = press(mut s, 'b', 0)
+        let _ = press(mut s, 'x', 0)
+        let _ = press(mut s, 'y', 0)
+        let _ = press(mut s, terminal.KEY_BACKSPACE, 0)
+        let _ = press(mut s, terminal.KEY_ENTER, 0)
+        let saved2 = load_bookmarks("/h")?
+        assert saved2.len() == 2 && saved2[1].name == "x"
+    }
+}
+
+test "handle_key.App.Bookmark list load and delete" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let seed: Vec<Bookmark> = [
+            Bookmark { name: "one", url: "fractal://mandelbrot/-0.5/0/1/50/" },
+            Bookmark { name: "two", url: "fractal://julia/0/0/1/50/" },
+        ]
+        save_bookmarks("/h", seed)?
+        let s = fresh()
+        let _ = press(mut s, 'l', 0)
+        assert s.show_bookmarks && s.bookmarks.len() == 2
+        let _ = press(mut s, 'j', 0)
+        assert s.bookmark_cursor == 1
+        let _ = press(mut s, terminal.KEY_ENTER, 0)
+        assert !s.show_bookmarks && s.cfg.kind == .Julia
+        let _ = press(mut s, 'l', 0)
+        let _ = press(mut s, 'd', 0)
+        let left = load_bookmarks("/h")?
+        assert left.len() == 1
+        let _ = press(mut s, terminal.KEY_ESCAPE, 0)
+        assert !s.show_bookmarks
+    }
+}
+
+test "handle_key.App.Screenshot saves a text file" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        s.term_w = 20
+        s.term_h = 7
+        let _ = press(mut s, 'p', 0)
+        assert s.message.starts_with("Screenshot saved: ")
+        let path: str = "${screenshots_dir("/h")}/mandelbrot_1970-01-01_000000.txt"
+        assert path_exists(path)
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("Fractal Type: mandelbrot")
+        assert text.contains("Resolution: 20x5")
+    }
+}
+
+test "handle_event.App.Key releases are ignored, presses act" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = fresh()
+        let rel = terminal.Event.Key {
+            code: 'q', mods: 0u8, kind: terminal.KEY_RELEASE,
+        }
+        let prs = terminal.Event.Key {
+            code: 'q', mods: 0u8, kind: terminal.KEY_PRESS,
+        }
+        assert !handle_event(mut s, rel)
+        assert handle_event(mut s, prs)
+    }
+}
+
+test "status_text.App.Summarizes the view" {
+    let s = fresh()
+    let t = status_text(s)
+    assert t.contains("mandelbrot")
+    assert t.contains("Manual pilot")
+    assert t.contains("[? for help]")
+    let j = fresh()
+    j.cfg.kind = .Julia
+    assert status_text(j).contains("Julia:")
+}
+
+test "paint.App.Fractal paints and presents" {
+    let s = fresh()
+    let u = terminal.Screen.new(
+        terminal.Look {
+            theme: ui.tokens.Theme.Dark,
+            depth: terminal.ColorDepth.Truecolor,
+        },
+        24u16, 8u16,
+    )
+    paint(mut s, mut u.grid)
+    assert u.present(1) > 0
+    assert u.present(1) == 0
+}
+
+test "paint.App.Help and bookmark screens paint" {
+    let s = fresh()
+    s.show_help = true
+    let g = terminal.new_grid(40, 10)
+    paint(mut s, mut g)
+    assert g.rows == 10 && g.cols == 40
+    let t = fresh()
+    t.show_bookmarks = true
+    paint(mut t, mut g)
+    assert g.rows == 10
+    let u2 = fresh()
+    u2.saving_bookmark = true
+    u2.suggested_bookmark = "ancient_path"
+    paint(mut u2, mut g)
+    assert g.cols == 40
+}

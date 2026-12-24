@@ -1,0 +1,43 @@
+namespace fractalis
+
+test "interesting_score.Search.Deep inside the set scores zero" {
+    let cfg = Config { max_iter: 50 }
+    assert interesting_score(cfg, 0.0, 0.0) == 0.0
+}
+
+test "interesting_score.Search.Boundary region scores positive" {
+    let cfg = Config { max_iter: 50 }
+    assert interesting_score(cfg, -0.7436, 0.1314) > 0.0
+}
+
+test "is_view_uniform.Search.Uniform far view is boring" {
+    let cfg = Config { cx: 10.0, cy: 10.0, max_iter: 50 }
+    assert is_view_uniform(cfg)
+}
+
+test "find_interesting_point.Search.Stays near the center" {
+    let cfg = Config { max_iter: 50 }
+    let (x, y) = find_interesting_point(cfg, descent_passes())
+    let dx: f64 = x - cfg.cx
+    let dy: f64 = y - cfg.cy
+    // Descent passes reach at most 0.8 view radii (y halved).
+    assert dx >= -3.0 && dx <= 3.0
+    assert dy >= -1.5 && dy <= 1.5
+}
+
+test "randomize_config.Search.Seeded roll is interesting and sane" {
+    let cfg = Config { max_iter: 50 }
+    let msg = randomize_config(mut cfg, mut std.rand.seeded(42))
+    assert msg.starts_with("Random: ")
+    assert cfg.zoom >= 1.0 && cfg.zoom <= 1000.0
+    assert cfg.max_iter >= 50 && cfg.max_iter <= 300
+}
+
+test "randomize_config.Search.Same seed rolls the same view" {
+    let a = Config { max_iter: 50 }
+    let b = Config { max_iter: 50 }
+    let _ = randomize_config(mut a, mut std.rand.seeded(7))
+    let _ = randomize_config(mut b, mut std.rand.seeded(7))
+    assert a.kind == b.kind && a.cx == b.cx && a.cy == b.cy
+    assert a.zoom == b.zoom && a.max_iter == b.max_iter
+}

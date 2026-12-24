@@ -1,0 +1,179 @@
+namespace fractalis
+
+priv fn err_of(r: Result<UrlParams, UrlError>) -> str {
+    match r {
+        .Ok(_) => "ok",
+        .Err(e) => e.message.clone(),
+    }
+}
+
+fn parse_or_err(s: str) -> str {
+    let r: Result<UrlParams, UrlError> = try { .Ok(parse_url(s)?) } catch {
+        UrlError { message } => .Err(UrlError { message: message.clone() }),
+    }
+    err_of(r)
+}
+
+test "parse_schedule.Url.Schedule grammar cases" {
+    assert parse_schedule("none")?.is_empty()
+    assert parse_schedule("")?.is_empty()
+    assert schedules_equal(
+        parse_schedule("fade")?,
+        Schedule { effects: [.Fade], traversal: .Single },
+    )
+    assert schedules_equal(
+        parse_schedule("zoom_out")?,
+        Schedule { effects: [.ZoomOut], traversal: .Single },
+    )
+    assert schedules_equal(
+        parse_schedule("fade,rotate")?,
+        Schedule { effects: [.Fade, .Rotate], traversal: .Sequential },
+    )
+    let all = parse_schedule("random")?
+    assert all.traversal == .Random && all.effects.len() == 5
+    assert schedules_equal(
+        parse_schedule("random:fade,zoomout")?,
+        Schedule { effects: [.Fade, .ZoomOut], traversal: .Random },
+    )
+}
+
+test "parse_schedule.Url.Bad spellings fail" {
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1.0/50/?transition=warp").starts_with("invalid transition: warp")
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1.0/50/?transition=fade,warp").starts_with("invalid transition: warp")
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1.0/50/?transition=none,fade").starts_with("invalid transition: none")
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1.0/50/?transition=random:").starts_with("invalid transition:")
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1.0/50/?transition=fade,").starts_with("invalid transition:")
+}
+
+test "schedule_string.Url.Renders the grammar" {
+    assert schedule_string(empty_schedule()) == "none"
+    assert schedule_string(Schedule { effects: [.Fade], traversal: .Single }) == "fade"
+    assert schedule_string(Schedule { effects: [.Fade, .Rotate], traversal: .Sequential }) == "fade,rotate"
+    assert schedule_string(Schedule { effects: all_effects(), traversal: .Random }) == "random"
+    assert schedule_string(Schedule { effects: [.Fade, .ZoomOut], traversal: .Random }) == "random:fade,zoomout"
+}
+
+test "schedule_string.Url.Round-trips every spelling" {
+    for spelling in ["none", "fade", "zoomout", "rotate", "breakthrough", "starwipe", "fade,rotate,zoomout", "random", "random:fade,zoomout"] {
+        assert schedule_string(parse_schedule(spelling)?) == spelling
+    }
+}
+
+test "parse_url.Url.Basic standard URL" {
+    let p = parse_url("fractal://mandelbrot/-0.5/0.0/1.0/50/")?
+    assert !p.random && p.kind == .Mandelbrot
+    assert p.cx == -0.5 && p.cy == 0.0 && p.zoom == 1.0 && p.max_iter == 50
+    assert p.scheme == .Grayscale && p.pilot == .Manual
+    assert p.pilot_speed == 1.05 && p.pilot_direction == .In
+    assert p.scene_duration == 100 && !p.schedule_set && !p.engine_ebiten
+    assert p.julia_cr == -0.7 && p.julia_ci == 0.27015
+}
+
+test "parse_url.Url.Julia params and scheme" {
+    let p = parse_url("fractal://julia/0.0/0.0/1.0/50/?julia_cr=-0.7&julia_ci=0.27015&color_theme=blue")?
+    assert p.kind == .Julia && p.scheme == .Blue
+    assert p.julia_cr == -0.7 && p.julia_ci == 0.27015
+}
+
+test "parse_url.Url.Random mode" {
+    let p = parse_url("fractal://random/?color_theme=rainbow&autopilot=on")?
+    assert p.random && p.scheme == .Rainbow && p.pilot == .Autozoom
+}
+
+test "parse_url.Url.Autopilot alias forms" {
+    assert parse_url("fractal://mandelbrot/-0.5/0.0/1/50/?autopilot")?.pilot == .Autozoom
+    assert parse_url("fractal://mandelbrot/-0.5/0.0/1/50/?autopilot=t")?.pilot == .Autozoom
+    assert parse_url("fractal://mandelbrot/-0.5/0.0/1/50/?autopilot=off")?.pilot == .Manual
+    assert parse_url("fractal://mandelbrot/-0.5/0.0/1/50/?autopilot=f")?.pilot == .Manual
+    assert parse_url("fractal://mandelbrot/-0.5/0.0/1/50/?autopilot=off&pilot=vantage")?.pilot == .Vantage
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1/50/?autopilot=yes").starts_with("invalid autopilot value: yes")
+}
+
+test "parse_url.Url.Pilot parameters" {
+    let p = parse_url("fractal://mandelbrot/-0.5/0.0/1/50/?pilot=autozoom&pilot_speed=1.2&pilot_direction=out&pilot_scene_duration=40&dynamic_color=t")?
+    assert p.pilot == .Autozoom
+    assert p.pilot_speed == 1.2 && p.pilot_direction is .Out
+    assert p.scene_duration == 40 && p.dynamic_color
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1/50/?pilot_speed=-1").starts_with("invalid pilot_speed: -1")
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1/50/?pilot_direction=up").starts_with("invalid pilot_direction: up")
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1/50/?pilot_scene_duration=0").starts_with("invalid pilot_scene_duration: 0")
+    assert parse_or_err("fractal://mandelbrot/-0.5/0.0/1/50/?pilot=warp").starts_with("invalid pilot: warp")
+}
+
+test "parse_url.Url.Rejections mirror the Go messages" {
+    assert parse_or_err("http://mandelbrot/").starts_with("invalid scheme: expected 'fractal://', got 'http'")
+    assert parse_or_err("fractal://warp/0/0/1/50/").starts_with("invalid fractal type: warp")
+    assert parse_or_err("fractal://mandelbrot/x/0/1/50/").starts_with("invalid center_x: x")
+    assert parse_or_err("fractal://mandelbrot/0/0/0/50/").starts_with("zoom must be positive")
+    assert parse_or_err("fractal://mandelbrot/0/0/1/nope/").starts_with("invalid max_iter: nope")
+    assert parse_or_err("fractal://mandelbrot/0/0/1/-3/").starts_with("max_iter must be positive, got -3")
+    assert parse_or_err("fractal://mandelbrot/0/0/1/50/?color_theme=neon").starts_with("invalid color_theme: neon")
+    assert parse_or_err("fractal://mandelbrot/0/0/1/50/?engine=webgl").starts_with("invalid engine: webgl")
+    assert parse_or_err("fractal://mandelbrot").starts_with("invalid URL format: need fractal_name/x/y/z/iter/ or random/")
+}
+
+test "parse_url.Url.Engine ebiten is recognized" {
+    // mandelbulb has no Blood kind.
+    assert parse_or_err("fractal://mandelbulb/5/2/5/32/?engine=ebiten").starts_with("invalid fractal type: mandelbulb")
+    let p = parse_url("fractal://mandelbrot/0/0/1/50/?engine=ebiten")?
+    assert p.engine_ebiten
+    let q = parse_url("fractal://mandelbrot/0/0/1/50/?engine=EBiten")?
+    assert q.engine_ebiten
+}
+
+test "parse_url.Url.Percent-encoded transitions parse" {
+    let p = parse_url("fractal://mandelbrot/-0.5/0/1/50/?transition=fade%2Crotate")?
+    assert schedules_equal(p.schedule, Schedule { effects: [.Fade, .Rotate], traversal: .Sequential })
+    assert p.schedule_set
+    let q = parse_url("fractal://mandelbrot/-0.5/0/1/50/?transition=none")?
+    assert q.schedule_set && q.schedule.is_empty()
+}
+
+test "format_url.Url.Round-trips a full view" {
+    let cfg = Config {
+        kind: .Julia, cx: -0.25, cy: 0.125, zoom: 2.5, max_iter: 75,
+        scheme: .Rainbow, julia_cr: -0.4, julia_ci: 0.6,
+    }
+    let s = format_url(
+        cfg, .Vantage, 1.05, .In, 120, true,
+        Schedule { effects: [.Fade, .ZoomOut], traversal: .Sequential },
+        false,
+    )
+    let p = parse_url(s)?
+    assert p.kind == .Julia && p.cx == -0.25 && p.cy == 0.125
+    assert p.zoom == 2.5 && p.max_iter == 75 && p.scheme == .Rainbow
+    assert p.julia_cr == -0.4 && p.julia_ci == 0.6
+    assert p.pilot == .Vantage && p.scene_duration == 120 && p.dynamic_color
+    assert schedules_equal(p.schedule, Schedule { effects: [.Fade, .ZoomOut], traversal: .Sequential })
+}
+
+test "format_url.Url.Omits defaults and always names pilot and transition" {
+    let cfg = Config { scheme: .Grayscale }
+    let s = format_url(cfg, .Manual, 1.05, .In, 100, false, empty_schedule(), false)
+    assert s.starts_with("fractal://mandelbrot/-0.5/0/1/50/?")
+    assert s.contains("pilot=manual")
+    assert s.contains("transition=none")
+    assert !s.contains("color_theme")
+    assert !s.contains("pilot_speed")
+}
+
+test "format_random_url.Url.Round-trips" {
+    let s = format_random_url(.Fire, .Autozoom, 1.2, .Out, 100, false, parse_schedule("random:fade")?)
+    let p = parse_url(s)?
+    assert p.random && p.scheme == .Fire && p.pilot == .Autozoom
+    assert p.pilot_speed == 1.2 && p.pilot_direction is .Out
+    assert schedules_equal(p.schedule, Schedule { effects: [.Fade], traversal: .Random })
+}
+
+test "looks_like_url.Url.Bare names and random" {
+    assert looks_like_url("mandelbrot")
+    assert looks_like_url("julia/-0.5/0/1/50/")
+    assert looks_like_url("random")
+    assert looks_like_url("random/?color_theme=blue")
+    assert !looks_like_url("serve")
+    assert !looks_like_url("warp")
+    assert expand_url_with_defaults("random") == "random/"
+    assert expand_url_with_defaults("julia") == "julia/0.0/0.0/1.0/50/"
+    assert expand_url_with_defaults("burningship") == "burningship/-0.5/-0.6/1.0/50/"
+    assert expand_url_with_defaults("mandelbrot/-0.5/0/1/50/") == "mandelbrot/-0.5/0/1/50/"
+}

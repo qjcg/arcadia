@@ -1,0 +1,204 @@
+// Interesting-region search and random views, ported from the
+// Go viewer's `search` package: score a point by the iteration
+// variation around it, spiral-search for the most detailed
+// neighborhood, and roll wholly random interesting views.
+namespace fractalis
+
+/// One spiral-search pass: candidate count and radius as a
+/// fraction of the current view width (3.5/zoom).
+@derive(Copy)
+pub struct SearchPass {
+    pub candidates: u64,
+    pub radius_scale: f64,
+}
+
+/// The standard three-pass search.
+pub fn default_passes() -> Vec<SearchPass> {
+    [
+        SearchPass { candidates: 40, radius_scale: 0.5 },
+        SearchPass { candidates: 40, radius_scale: 1.5 },
+        SearchPass { candidates: 50, radius_scale: 4.0 },
+    ]
+}
+
+/// The focused search the auto-zoom pilot descends with.
+pub fn descent_passes() -> Vec<SearchPass> {
+    [
+        SearchPass { candidates: 30, radius_scale: 0.15 },
+        SearchPass { candidates: 25, radius_scale: 0.4 },
+        SearchPass { candidates: 20, radius_scale: 0.8 },
+    ]
+}
+
+/// Distribution summary of iteration samples: range, mean, and
+/// standard deviation.
+priv fn distribution(samples: Vec<u64>) -> (f64, f64, f64) {
+    if samples.is_empty() { return (0.0, 0.0, 0.0) }
+    let lo: u64 = samples[0]
+    let hi: u64 = samples[0]
+    let sum: f64 = 0.0
+    for v in samples {
+        if v < lo { lo = v }
+        if v > hi { hi = v }
+        sum += v.to_f64()
+    }
+    let mean: f64 = sum / samples.len().to_f64()
+    let variance: f64 = 0.0
+    for v in samples {
+        let d: f64 = v.to_f64() - mean
+        variance += d * d
+    }
+    let range: f64 = (hi - lo).to_f64()
+    (range, mean, (variance / samples.len().to_f64()).sqrt())
+}
+
+/// How interesting the neighborhood of (cx, cy) is under `cfg`:
+/// iteration range and spread, with a bonus near the boundary.
+/// Uniform neighborhoods score 0.
+pub fn interesting_score(cfg: Config, cx: f64, cy: f64) -> f64 {
+    let samples: Vec<u64> = Vec.with_capacity(9)
+    let delta: f64 = (3.5 / cfg.zoom) / 20.0
+    for dy in -1i64..2i64 {
+        for dx in -1i64..2i64 {
+            let cr: f64 = cx + dx.to_f64() * delta
+            let ci: f64 = cy + dy.to_f64() * delta / 2.0
+            samples.push(calculate_count(cr, ci, cfg))
+        }
+    }
+    let (range, mean, stddev) = distribution(samples)
+    if range == 0.0 { return 0.0 }
+    let score: f64 = range * 100.0 + stddev * 20.0
+    if mean > 0.0 && mean < cfg.max_iter.to_f64() {
+        let norm: f64 = mean / cfg.max_iter.to_f64()
+        if norm > 0.1 && norm < 0.9 {
+            score += 500.0
+        } else if norm > 0.05 && norm < 0.95 {
+            score += 200.0
+        }
+    }
+    score
+}
+
+/// Whether the view under `cfg` is visually uniform (boring):
+/// 25 samples spanning a tenth of the view show little range
+/// or spread.
+pub fn is_view_uniform(cfg: Config) -> bool {
+    let delta: f64 = (3.5 / cfg.zoom) / 10.0
+    let samples: Vec<u64> = Vec.with_capacity(25)
+    for i in 0..25u64 {
+        let ox: f64 = delta * (i % 5).to_f64() - 2.0 * delta
+        let oy: f64 = delta * (i / 5).to_f64() - 2.0 * delta
+        samples.push(calculate_count(cfg.cx + ox, cfg.cy + oy / 2.0, cfg))
+    }
+    let (range, _, stddev) = distribution(samples)
+    let maxf: f64 = cfg.max_iter.to_f64()
+    range < maxf * 0.05 || stddev < maxf * 0.10
+}
+
+/// Spiral-searches near `cfg`'s center for the most interesting
+/// point over `passes`, returning its coordinates (or the
+/// center when nothing scores).
+pub fn find_interesting_point(cfg: Config, passes: Vec<SearchPass>) -> (f64, f64) {
+    let best_x: f64 = cfg.cx
+    let best_y: f64 = cfg.cy
+    let best: f64 = 0.0
+    let base: f64 = 3.5 / cfg.zoom
+    for pass in passes {
+        let radius: f64 = base * pass.radius_scale
+        for i in 0..pass.candidates {
+            let angle: f64 = i.to_f64() * 2.399
+            let r: f64 =
+                radius * (i.to_f64() / pass.candidates.to_f64()).sqrt()
+            let x: f64 = cfg.cx + r * angle.cos()
+            let y: f64 = cfg.cy + r * angle.sin() / 2.0
+            let score: f64 = interesting_score(cfg, x, y)
+            if score > best {
+                best = score
+                best_x = x
+                best_y = y
+            }
+        }
+    }
+    (best_x, best_y)
+}
+
+/// Known interesting Mandelbrot-family seed points.
+pub fn interesting_mandelbrot() -> Vec<(f64, f64)> {
+    [
+        (-0.7436, 0.1314), (-0.16, 1.0405), (-0.7269, 0.1889),
+        (-0.7453, 0.1127), (-0.1592, 1.0317), (-0.7746, 0.1152),
+        (0.2805, 0.0089), (-0.1011, 0.9563), (-0.75, 0.0),
+        (-0.16, 1.04),
+    ]
+}
+
+/// Known interesting Julia constants.
+pub fn interesting_julia() -> Vec<(f64, f64)> {
+    [
+        (-0.4, 0.6), (0.285, 0.01), (-0.8, 0.156), (-0.7, 0.27),
+        (-0.835, -0.2321), (-0.123, 0.745), (0.3, 0.5),
+        (-0.79, 0.15), (-0.162, 1.04), (0.355, 0.355),
+    ]
+}
+
+/// Whether `k` opens near a Mandelbrot seed point when random.
+priv fn is_mandelbrot_like(k: Kind) -> bool {
+    match k {
+        Kind.Mandelbrot | Kind.Multibrot3 | Kind.Multibrot4
+        | Kind.Multibrot5 | Kind.Celtic | Kind.Perpendicular => true,
+        _ => false,
+    }
+}
+
+/// Rolls a wholly random interesting view into `cfg` (keeping
+/// its scheme), returning the status message. Up to five rolls
+/// are tried against the uniformity test, then a known-good
+/// fallback view is used.
+pub fn randomize_config(mut cfg: Config, mut rng: std.rand.Rng) -> str {
+    let kinds = all_kinds()
+    let seeds = interesting_mandelbrot()
+    let julias = interesting_julia()
+    for _attempt in 0..5 {
+        let kind: Kind = kinds[rng.below(kinds.len())]
+        cfg.kind = kind
+        let log_zoom: f64 = rng.unit() * 3.0
+        let zoom: f64 = (10.0f64).pow(log_zoom)
+        cfg.zoom = zoom
+        let base_iter: u64 = 50 + rng.below(100)
+        let bonus: u64 = (zoom.log10() * 20.0).to_u64()
+        let iter: u64 = base_iter + bonus
+        if iter > 300 { iter = 300 }
+        cfg.max_iter = iter
+        if kind is .Julia {
+            let (jcr, jci) = julias[rng.below(julias.len())]
+            cfg.julia_cr = jcr
+            cfg.julia_ci = jci
+            let off: f64 = 0.5 / zoom
+            cfg.cx = (rng.unit() * 2.0 - 1.0) * off
+            cfg.cy = (rng.unit() * 2.0 - 1.0) * off
+        } else if is_mandelbrot_like(kind) {
+            let (sx, sy) = seeds[rng.below(seeds.len())]
+            let off: f64 = 0.3 / zoom
+            cfg.cx = sx + (rng.unit() * 2.0 - 1.0) * off
+            cfg.cy = sy + (rng.unit() * 2.0 - 1.0) * off
+        } else if kind is .BurningShip {
+            let off: f64 = 0.3 / zoom
+            cfg.cx = -0.5 + (rng.unit() * 2.0 - 1.0) * off
+            cfg.cy = -0.6 + (rng.unit() * 2.0 - 1.0) * off
+        } else if kind is .Tricorn {
+            let off: f64 = 0.3 / zoom
+            cfg.cx = -0.5 + (rng.unit() * 2.0 - 1.0) * off
+            cfg.cy = (rng.unit() * 2.0 - 1.0) * off
+        }
+        if !is_view_uniform(cfg) {
+            return "Random: ${kind.id()} @ ${std.text.fmt_f64_fixed(zoom, 1)}x"
+        }
+    }
+    let (sx, sy) = seeds[0]
+    cfg.kind = .Mandelbrot
+    cfg.cx = sx
+    cfg.cy = sy
+    cfg.zoom = 10.0 + rng.unit() * 90.0
+    cfg.max_iter = 100 + rng.below(100)
+    "Random: ${cfg.kind.id()} @ ${std.text.fmt_f64_fixed(cfg.zoom, 1)}x (fallback)"
+}

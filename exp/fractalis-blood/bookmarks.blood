@@ -1,0 +1,211 @@
+// Bookmarks and screenshots under `~/.config/fractalis`,
+// mirroring the Go viewer's files: bookmarks are a YAML list
+// of name/URL pairs (here read and written with a small
+// line-based subset matching Go's `yaml.Marshal` output), and
+// screenshots are text files with a metadata header. Saves go
+// through `Fs.write_atomic`, as in the Go original.
+namespace fractalis
+
+/// A saved fractal location; all state rides in the URL.
+pub struct Bookmark {
+    pub name: str,
+    pub url: str,
+}
+
+/// Joins one path segment onto `home` with a single slash.
+priv fn join_under(home: str, rest: str) -> str {
+    if home.is_empty() { return rest.clone() }
+    if home.ends_with("/") { "$home$rest" } else { "$home/$rest" }
+}
+
+/// The fractalis config directory under `home`.
+pub fn config_dir(home: str) -> str {
+    join_under(home, ".config/fractalis")
+}
+
+/// The bookmarks file path under `home`.
+pub fn bookmarks_path(home: str) -> str {
+    join_under(config_dir(home), "bookmarks.yaml")
+}
+
+/// The screenshots directory under `home`.
+pub fn screenshots_dir(home: str) -> str {
+    join_under(config_dir(home), "screenshots")
+}
+
+/// Whether `path` exists, false on any io error.
+priv fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    let ex: bool = try { std.sys.Fs.exists(path)? } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ex
+}
+
+/// Renders bookmarks in the Go viewer's YAML shape.
+pub fn bookmarks_yaml(bookmarks: Vec<Bookmark>) -> str {
+    if bookmarks.is_empty() { return "bookmarks: []\n" }
+    let out: str = "bookmarks:\n"
+    for b in bookmarks {
+        out.push("  - name: ${b.name}\n")
+        out.push("    url: \"${b.url}\"\n")
+    }
+    out
+}
+
+/// Strips one pair of surrounding double quotes, if present.
+priv fn unquote(v: str) -> str {
+    if v.len() >= 2 && v.starts_with("\"") && v.ends_with("\"") {
+        v[1..v.len() - 1].clone()
+    } else {
+        v.clone()
+    }
+}
+
+/// Parses the line-based YAML subset `bookmarks_yaml` writes
+/// (and Go's `yaml.Marshal` emits for these records).
+pub fn parse_bookmarks_yaml(text: str) -> Vec<Bookmark> {
+    let out: Vec<Bookmark> = Vec.with_capacity(4)
+    let name: str = ""
+    let url: str = ""
+    let have: bool = false
+    for raw in text.split("\n") {
+        let line: str = raw.trim().clone()
+        if line.starts_with("- name:") {
+            if have {
+                out.push(Bookmark { name: name.clone(), url: url.clone() })
+            }
+            name = line[7..].trim().clone()
+            url = ""
+            have = true
+        } else if line.starts_with("url:") {
+            url = unquote(line[4..].trim().clone())
+            have = true
+        }
+    }
+    if have {
+        out.push(Bookmark { name: name.clone(), url: url.clone() })
+    }
+    out
+}
+
+/// Loads bookmarks from `home`'s config dir, creating the dir
+/// when missing. A missing file loads as an empty list.
+pub fn load_bookmarks(home: str) -> Vec<Bookmark>
+needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all(config_dir(home))?
+    let path: str = bookmarks_path(home)
+    if !path_exists(path) { return [] }
+    let text: str = std.sys.Fs.read_text(path)?
+    parse_bookmarks_yaml(text)
+}
+
+/// Saves bookmarks to `home`'s config dir atomically.
+pub fn save_bookmarks(home: str, bookmarks: Vec<Bookmark>)
+needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(config_dir(home))?
+    std.sys.Fs.write_atomic(
+        bookmarks_path(home), bookmarks_yaml(bookmarks),
+    )?
+}
+
+const ADJECTIVES: [str; 40] = [
+    "uncharted", "distant", "forgotten", "ancient", "sacred",
+    "secret", "mystic", "endless", "infinite", "twilight",
+    "crystal", "phantom", "hidden", "silent", "veiled",
+    "ethereal", "serene", "tranquil", "arcane", "celestial",
+    "luminous", "radiant", "shadowed", "misty", "frosted",
+    "gilded", "bronze", "silver", "crimson", "azure", "jade",
+    "amber", "obsidian", "prismatic", "shimmering", "glowing",
+    "gleaming", "whispering", "echoing", "wandering",
+]
+const NOUNS: [str; 40] = [
+    "path", "journey", "expedition", "quest", "voyage", "passage",
+    "gateway", "portal", "crossing", "frontier", "realm",
+    "domain", "territory", "landscape", "horizon", "threshold",
+    "border", "edge", "brink", "verge", "summit", "peak",
+    "valley", "canyon", "cavern", "hollow", "chamber", "sanctum",
+    "haven", "refuge", "shelter", "oasis", "crossroads",
+    "junction", "nexus", "confluence", "convergence",
+    "labyrinth", "maze", "corridor",
+]
+/// Random evocative bookmark names: adjective_noun.
+pub fn generate_bookmark_name(mut rng: std.rand.Rng) -> str {
+    let a: str = ADJECTIVES[rng.below(40)]
+    let n: str = NOUNS[rng.below(40)]
+    "${a}_$n"
+}
+
+/// The wall-clock stamp for screenshot filenames and headers
+/// (`YYYY-MM-DD_HHMMSS`), in UTC.
+pub fn screenshot_stamp() -> str needs { std.sys.Clock } {
+    let dt = std.time.utc(std.sys.Clock.wall())
+    std.time.format_civil(dt, "%Y-%m-%d_%H%M%S")
+}
+
+/// The header timestamp (`YYYY-MM-DD HH:MM:SS`), in UTC.
+pub fn screenshot_datetime() -> str needs { std.sys.Clock } {
+    let dt = std.time.utc(std.sys.Clock.wall())
+    std.time.format_civil(dt, "%Y-%m-%d %H:%M:%S")
+}
+
+/// Builds screenshot file content: metadata header, then the
+/// rendered view. Julia parameters appear only for Julia views
+/// when both strings are given, as in the Go original.
+pub fn build_screenshot_content(
+    kind_id: str, cx: f64, cy: f64, zoom: f64, max_iter: u64,
+    scheme_id: str, julia_cr: str, julia_ci: str, width: u64,
+    height: u64, output: str, stamp: str,
+) -> str {
+    let sep: str = ""
+    for _i in 0..79 { sep.push("=") }
+    let zoom_str: str = if zoom >= 10000.0 {
+        std.text.fmt_f64_sci(zoom, 6)
+    } else {
+        std.text.fmt_f64_fixed(zoom, 6)
+    }
+    let out: str = "$sep\n"
+    out.push("Fractal Screenshot - $stamp\n")
+    out.push("$sep\n")
+    out.push("Fractal Type: $kind_id\n")
+    out.push(
+        "Center: (${std.text.fmt_f64_fixed(cx, 10)}, ${std.text.fmt_f64_fixed(cy, 10)})\n",
+    )
+    out.push("Zoom: ${zoom_str}x\n")
+    out.push("Max Iterations: $max_iter\n")
+    out.push("Color Scheme: $scheme_id\n")
+    if !julia_cr.is_empty() && !julia_ci.is_empty() && kind_id == "julia" {
+        out.push("Julia Parameters: c = $julia_cr + ${julia_ci}i\n")
+    }
+    out.push("Resolution: ${width}x${height}\n")
+    out.push("$sep\n\n")
+    out.push(output)
+    out
+}
+
+/// One screenshot to save: the destination `home`, the
+/// fractal `kind_id`, the rendered `content`, and the
+/// `stamp` naming the file.
+pub struct Screenshot {
+    pub home: str,
+    pub kind_id: str,
+    pub content: str,
+    pub stamp: str,
+}
+
+/// Saves `shot.content` under `shot.home` as
+/// `{kind}_{stamp}.txt`, suffixing `_1`, `_2`, … on collision.
+/// Returns the filename written.
+pub fn save_screenshot(
+    shot: Screenshot,
+) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = screenshots_dir(shot.home)
+    std.sys.Fs.make_dir_all(dir)?
+    let filename: str = "${shot.kind_id}_${shot.stamp}.txt"
+    let n: u64 = 1
+    while path_exists("$dir/$filename") {
+        filename = "${shot.kind_id}_${shot.stamp}_$n.txt"
+        n += 1
+    }
+    std.sys.write_text("$dir/$filename", shot.content)?
+    filename
+}

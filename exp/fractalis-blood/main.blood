@@ -1,0 +1,475 @@
+// Command line and program entry: Go-compatible flags
+// (shorthands included), one positional `fractal://` URL (or
+// bare fractal name), `--print` for one frozen frame, and the
+// interactive terminal loop. The Go viewer's `serve` web mode
+// and `ebiten` engine have no Blood port and say so.
+namespace fractalis
+
+/// The release version, as `--version` prints it.
+pub const VERSION: str = "0.1.0"
+
+/// The one-line version banner.
+pub const BANNER: str = "fractalis-blood ${VERSION}"
+
+/// Usage text for `--help` and flag errors.
+pub const USAGE: str = """
+fractalis-blood — interactive fractal viewer (Blood port)
+
+Usage:
+  fractalis-blood [options] [url]
+  fractalis-blood --print [options] [url]
+
+Display modes:
+  -r, --random            Start with a random interesting view
+  -a, --autopilot         Enable auto-zoom and intelligent exploration
+  -V, --vantage           Enable vantage mode (scenic tour)
+  --vantage-duration <sec> Seconds per scene in vantage mode (default 5)
+  -e, --engine <name>     bubbletea (ebiten is not in this build)
+  --print                 Render one frame to stdout and exit
+
+Navigation & URL:
+  -u, --url <url>         Load a fractal:// URL (also positional)
+  -x <float>              Center X coordinate (real axis)
+  -y <float>              Center Y coordinate (imaginary axis)
+  -z, --zoom <float>      Initial zoom level (default 1.0)
+
+Rendering & quality:
+  -t, --type <type>       Fractal type (mandelbrot, julia, burningship,
+                          tricorn, multibrot3/4/5, celtic,
+                          perpendicular, manhattan, newton)
+  -i, --iterations <n>    Maximum iterations (detail level, default 50)
+  -c, --color <theme>     Color theme (grayscale, blue, rainbow, fire,
+                          purple, green, gold, cyan; default blue)
+  -w, --width <cols>      Width override (0 = auto-detect)
+  -h, --height <rows>     Height override (0 = auto-detect)
+
+Fractal parameters:
+  --julia-re, -jr <float> Julia set real component (default -0.7)
+  --julia-im, -ji <float> Julia set imaginary component (default 0.27015)
+
+Info:
+  -v, --version           Show version information
+  --help                  Show this help menu
+"""
+
+/// A parsed command line.
+pub struct Cli {
+    pub cfg: Config,
+    pub width: u64,
+    pub height: u64,
+    pub random: bool,
+    pub autopilot: bool,
+    pub vantage: bool,
+    pub vantage_seconds: u64,
+    pub print_frame: bool,
+    pub engine_ebiten: bool,
+    pub fullscreen: bool,
+    pub url: Option<str>,
+    pub serve: bool,
+    pub serve_port: u64,
+    pub version: bool,
+    pub help: bool,
+    pub invalid_kind: Option<str>,
+    pub invalid_color: Option<str>,
+}
+
+/// The default parsed command line (the Go flag defaults).
+pub fn default_cli() -> Cli {
+    Cli {
+        cfg: Config {}, width: 0, height: 0, random: false,
+        autopilot: false, vantage: false, vantage_seconds: 5,
+        print_frame: false, engine_ebiten: false, fullscreen: false,
+        url: .None, serve: false, serve_port: 8080, version: false,
+        help: false, invalid_kind: .None, invalid_color: .None,
+    }
+}
+
+/// Splits a `--name=value` argument at the first `=`.
+priv fn split_eq(arg: str) -> (str, Option<str>) {
+    match index_of(arg, '=') {
+        .Some(i) => (arg[0..i].clone(), .Some(arg[i + 1..].clone())),
+        .None => (arg.clone(), .None),
+    }
+}
+
+/// Parses a boolean flag value (`true`, `false`, `1`, `0`, …).
+priv fn parse_bool_flag(v: str) -> Option<bool> {
+    match v {
+        "true" | "t" | "T" | "TRUE" | "True" | "1" => .Some(true),
+        "false" | "f" | "F" | "FALSE" | "False" | "0" => .Some(false),
+        _ => .None,
+    }
+}
+
+/// Parses a float flag value or reports a Go-style flag error.
+priv fn want_f64(value: str, flag: str) -> Result<f64, str> {
+    match parse_f64_opt(value) {
+        .Some(v) => .Ok(v),
+        .None => .Err("invalid value \"$value\" for flag $flag: parse error".clone()),
+    }
+}
+
+/// Parses a non-negative integer flag value.
+priv fn want_u64(value: str, flag: str) -> Result<u64, str> {
+    let bad = "invalid value \"$value\" for flag $flag: parse error".clone()
+    match parse_i64_opt(value) {
+        .Some(n) => if n < 0 { .Err(bad) } else { .Ok(n.to_u64()) },
+        .None => .Err(bad),
+    }
+}
+
+/// Whether `name` is a boolean flag.
+priv fn is_bool_flag(name: str) -> bool {
+    match name {
+        "--random" | "-random" | "-r" | "--autopilot" | "-autopilot"
+        | "-a" | "--vantage" | "-vantage" | "-V" | "--print" | "-print"
+        | "--once" | "-once" | "--fullscreen" | "-fullscreen" | "-f"
+        | "--version" | "-version" | "-v" | "--help" | "-help" => true,
+        _ => false,
+    }
+}
+
+/// Whether `name` is a flag taking a value.
+priv fn is_value_flag(name: str) -> bool {
+    match name {
+        "--vantage-duration" | "-vantage-duration" | "--engine"
+        | "-engine" | "-e" | "--url" | "-url" | "-u" | "-x" | "-y"
+        | "--zoom" | "-zoom" | "-z" | "--type" | "-type" | "-t"
+        | "--iterations" | "-iterations" | "-i" | "--color" | "-color"
+        | "-c" | "--width" | "-width" | "-w" | "--height" | "-height"
+        | "-h" | "--julia-re" | "-julia-re" | "-jr" | "--julia-im"
+        | "-julia-im" | "-ji" => true,
+        _ => false,
+    }
+}
+
+/// Parses command-line arguments (without the program name, as
+/// `std.os.args()` returns them). Errors are usage messages.
+pub fn parse_args(args: Vec<str>) -> Result<Cli, str> {
+    let cli = default_cli()
+    let url_raw: str = ""
+    let seen_positional: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg: str = args[i].clone()
+        let (name, eqval) = split_eq(arg)
+        if is_bool_flag(name) {
+            let on: bool = match eqval.clone() {
+                .Some(v) => match parse_bool_flag(v) {
+                    .Some(b) => b,
+                    .None => return .Err(
+                        "invalid boolean value \"$v\" for flag $name: parse error".clone(),
+                    ),
+                },
+                .None => true,
+            }
+            if name.ends_with("random") || name == "-r" {
+                cli.random = on
+            } else if name.contains("autopilot") || name == "-a" {
+                cli.autopilot = on
+            } else if name.contains("vantage") || name == "-V" {
+                cli.vantage = on
+            } else if name.contains("print") || name.contains("once") {
+                cli.print_frame = on
+            } else if name.contains("fullscreen") || name == "-f" {
+                cli.fullscreen = on
+            } else if name.contains("version") || name == "-v" {
+                cli.version = on
+            } else if name.contains("help") {
+                cli.help = on
+            }
+        } else if is_value_flag(name) {
+            let value: str = match eqval.clone() {
+                .Some(v) => v,
+                .None => {
+                    if i + 1 >= args.len() {
+                        return .Err("flag needs an argument: $name".clone())
+                    }
+                    i += 1
+                    args[i].clone()
+                }
+            }
+            if name.ends_with("vantage-duration") {
+                match want_u64(value, name) {
+                    .Ok(n) => cli.vantage_seconds = n,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name.ends_with("engine") || name == "-e" {
+                match value.clone() {
+                    "bubbletea" => cli.engine_ebiten = false,
+                    "ebiten" => cli.engine_ebiten = true,
+                    _ => return .Err(
+                        "invalid engine: $value (use bubbletea or ebiten)".clone(),
+                    ),
+                }
+            } else if name.ends_with("url") || name == "-u" {
+                url_raw = value.clone()
+            } else if name == "-x" {
+                match want_f64(value, name) {
+                    .Ok(v) => cli.cfg.cx = v,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name == "-y" {
+                match want_f64(value, name) {
+                    .Ok(v) => cli.cfg.cy = v,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name.ends_with("zoom") || name == "-z" {
+                match want_f64(value, name) {
+                    .Ok(v) => cli.cfg.zoom = v,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name.ends_with("type") || name == "-t" {
+                match kind_from_id(value) {
+                    .Some(k) => cli.cfg.kind = k,
+                    .None => {
+                        cli.invalid_kind = .Some(value.clone())
+                        cli.cfg.kind = .Mandelbrot
+                    }
+                }
+            } else if name.ends_with("iterations") || name == "-i" {
+                match want_u64(value, name) {
+                    .Ok(n) => cli.cfg.max_iter = n,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name.ends_with("color") || name == "-c" {
+                match scheme_from_id(value) {
+                    .Some(sch) => cli.cfg.scheme = sch,
+                    .None => {
+                        cli.invalid_color = .Some(value.clone())
+                        cli.cfg.scheme = .Grayscale
+                    }
+                }
+            } else if name.ends_with("width") || name == "-w" {
+                match want_u64(value, name) {
+                    .Ok(n) => cli.width = n,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name.ends_with("height") || name == "-h" {
+                match want_u64(value, name) {
+                    .Ok(n) => cli.height = n,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name.ends_with("julia-re") || name == "-jr" {
+                match want_f64(value, name) {
+                    .Ok(v) => cli.cfg.julia_cr = v,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name.ends_with("julia-im") || name == "-ji" {
+                match want_f64(value, name) {
+                    .Ok(v) => cli.cfg.julia_ci = v,
+                    .Err(e) => return .Err(e),
+                }
+            }
+        } else if name.starts_with("-") && name.len() > 1 {
+            return .Err("flag provided but not defined: $name".clone())
+        } else if !seen_positional {
+            let _ = arg
+            seen_positional = true
+            if arg == "serve" {
+                cli.serve = true
+            } else if arg.starts_with("fractal://") {
+                url_raw = arg.clone()
+            } else if looks_like_url(arg) {
+                url_raw = "fractal://${expand_url_with_defaults(arg)}"
+            }
+            // Other positionals are ignored, as in the Go viewer.
+        } else if cli.serve {
+            let port: Option<i64> = parse_i64_opt(arg)
+            if port is .Some(p) && p >= 0 { cli.serve_port = p.to_u64() }
+        }
+        i += 1
+    }
+    if !url_raw.is_empty() { cli.url = .Some(url_raw.clone()) }
+    .Ok(cli)
+}
+
+/// Rolls a random interesting view into the state (the `R`
+/// key and `--random`), returning nothing: the description
+/// lands in the status message.
+priv fn roll_random(mut s: State) {
+    if s.color_mode {
+        let schemes = all_schemes()
+        s.cfg.scheme = schemes[1 + s.rng.below(7)]
+    } else {
+        s.cfg.scheme = .Grayscale
+    }
+    let msg: str = randomize_config(mut s.cfg, mut s.rng)
+    set_message(mut s, msg, 60)
+}
+
+/// Writes `text` to stdout, reporting failure as exit code 1.
+priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
+    let r: Option<u8> = try {
+        std.sys.Stdio.write_out(text)?
+        .Some(0u8)
+    } catch {
+        std.sys.IoError { .. } => .Some(1u8),
+    }
+    r ?? 1
+}
+
+/// The program body inside the host layers: parse, apply,
+/// then print one frame or run the interactive loop.
+priv fn run_main() -> u8
+needs {
+    std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+} {
+    let args: Vec<str> = std.os.args()
+    let cli: Cli = match parse_args(args) {
+        .Ok(c) => c,
+        .Err(msg) => {
+            std.sys.Stdio.eprintln(msg)
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        }
+    }
+    if cli.help {
+        return write_stdout("${USAGE}\n")
+    }
+    if cli.version {
+        return write_stdout("$BANNER\n")
+    }
+    if cli.serve {
+        std.sys.Stdio.eprintln(
+            "fractalis-blood: the web server is not available in the Blood build (the Go viewer's ebiten/WASM mode has no port)",
+        )
+        return 1
+    }
+    let home: str = std.sys.Env.var("HOME") ?? "."
+    let s: State = new_state(cli.cfg, home, std.perf.now_ns())
+    // The URL overrides flag values, then flags like --autopilot
+    // override the URL pilot, mirroring the Go viewer.
+    let ebiten: bool = cli.engine_ebiten
+    let random: bool = cli.random
+    match cli.url.clone() {
+        .Some(u) => {
+            let params: Option<UrlParams> = try { .Some(parse_url(u)?) } catch {
+                UrlError { message } => {
+                    std.sys.Stdio.eprintln("Error parsing URL: $message")
+                    .None
+                }
+            }
+            match params {
+                .Some(p) => {
+                    if p.engine_ebiten { ebiten = true }
+                    if p.random { random = true }
+                    apply_url_params(mut s, p)
+                }
+                .None => return 1,
+            }
+        }
+        .None => (),
+    }
+    if cli.url is .None {
+        if cli.invalid_kind is .Some(name) {
+            std.sys.Stdio.eprintln(
+                "Invalid fractal type: $name. Using mandelbrot.",
+            )
+        }
+        if cli.invalid_color is .Some(name) {
+            std.sys.Stdio.eprintln(
+                "Invalid color scheme: $name. Using grayscale.",
+            )
+        }
+    }
+    if s.cfg.kind is .Julia && s.cfg.cx == -0.5 && s.cfg.cy == 0.0 {
+        s.cfg.cx = 0.0
+    }
+    if ebiten {
+        std.sys.Stdio.eprintln(
+            "Error running ebiten engine: not available in the Blood build; run without --engine ebiten, or build the Go fractalis with -tags ebiten",
+        )
+        return 1
+    }
+    if cli.autopilot { select_pilot(mut s, .Autozoom) }
+    if cli.vantage {
+        select_pilot(mut s, .Vantage)
+        s.vantage.duration = scene_ticks(cli.vantage_seconds * 20)
+    }
+    if random { roll_random(mut s) }
+    reload_bookmarks(mut s)
+    let out_w: u64 = if cli.width > 0 { cli.width } else { 80 }
+    let out_h: u64 = if cli.height > 0 { cli.height } else { 24 }
+    if cli.print_frame {
+        let hue: f64 = if s.dynamic_color { s.hue_shift } else { 0.0 }
+        let view_cfg = s.cfg
+        if !s.color_mode { view_cfg.scheme = .Grayscale }
+        let text: str =
+            render_text(view_cfg, out_w, out_h, s.color_mode, hue)
+        return write_stdout("$text\n")
+    }
+    let host = terminal.Host.open()
+    if !host.is_tty() {
+        let _ = terminal.Host.close(move host)
+        let hue: f64 = if s.dynamic_color { s.hue_shift } else { 0.0 }
+        let view_cfg = s.cfg
+        if !s.color_mode { view_cfg.scheme = .Grayscale }
+        let text: str =
+            render_text(view_cfg, out_w, out_h, s.color_mode, hue)
+        return write_stdout("$text\n")
+    }
+    let ws = host.size()
+    let cols: u16 = if ws.ws_col > 0 {
+        ws.ws_col
+    } else {
+        out_w.to_u16()
+    }
+    let rows: u16 = if ws.ws_row > 0 {
+        ws.ws_row
+    } else {
+        out_h.to_u16()
+    }
+    let screen = terminal.Screen.from_caps(
+        terminal.caps_from_env(), ui.tokens.Theme.Dark, cols, rows,
+    )
+    let scratch: [u8; 4096] = [0; 4096]
+    let rev: u64 = 0
+    let quit: bool = false
+    while !quit {
+        s.term_w = screen.cols.to_u64()
+        s.term_h = screen.rows.to_u64()
+        paint(mut s, mut screen.grid)
+        rev += 1
+        let bytes: u64 = screen.present(rev)
+        if !host.show(mut screen, bytes) { break }
+        let wait: u64 = if tick_needed(s) {
+            std.perf.now_ns() + 50_000_000
+        } else {
+            0
+        }
+        let deadline: u64 = screen.wait_deadline(wait)
+        host.sync_input_deadline(deadline)
+        let n: i64 = host.read(deadline, mut scratch)
+        if n < 0 { break }
+        if n > 0 {
+            screen.keys_from_host(host)
+            let count: u64 = n.to_u64()
+            loop {
+                let ev = screen.read_event(scratch[0..count])
+                if ev is terminal.Event.None { break }
+                if handle_event(mut s, ev) {
+                    quit = true
+                    break
+                }
+            }
+        }
+        if tick_needed(s) && wait > 0 && std.perf.now_ns() >= wait {
+            tick(mut s)
+        }
+        if quit { break }
+    }
+    let code: i32 = terminal.Host.close(move host)
+    if code == 0 { 0 } else { 1 }
+}
+
+/// The program entry: wire the host layers the terminal and
+/// file services need, then run.
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.os.Libc, std.os.ExitCleanup,
+        terminal.HostSys,
+    } {
+        run_main()
+    }
+}

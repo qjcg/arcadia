@@ -1,0 +1,1023 @@
+// Application state and behavior: the view configuration,
+// pilot/crossing machinery, keyboard handling, and painting
+// into `terminal.Grid` cells. This is the Bubble Tea `model`
+// of the Go viewer, restructured around Blood's terminal
+// package: pure key/tick transitions over `State`, and a pure
+// paint function over a grid that tests drive headlessly.
+namespace fractalis
+
+/// Whole-application state for the interactive viewer.
+pub struct State {
+    pub cfg: Config,
+    pub home: str,
+    pub rng: std.rand.Rng,
+    pub pilot: Pilot,
+    pub autozoom: AutoZoom,
+    pub vantage: Vantage,
+    pub base_max_iter: u64,
+    pub color_mode: bool,
+    pub dynamic_color: bool,
+    pub hue_shift: f64,
+    pub crossing: Option<Crossing>,
+    pub seq: u64,
+    pub schedule: Schedule,
+    pub session_schedule: Option<Schedule>,
+    pub url_schedule: Option<Schedule>,
+    pub url_pilot: Pilot,
+    pub seen_zoom: f64,
+    pub has_seen_zoom: bool,
+    pub message: str,
+    pub message_timer: u64,
+    pub show_help: bool,
+    pub saving_bookmark: bool,
+    pub bookmark_input: str,
+    pub suggested_bookmark: str,
+    pub bookmarks: Vec<Bookmark>,
+    pub show_bookmarks: bool,
+    pub bookmark_cursor: u64,
+    pub term_w: u64,
+    pub term_h: u64,
+    pub cache_cfg: Config,
+    pub cache_w: u64,
+    pub cache_h: u64,
+    pub cache: Vec<u64>,
+    pub cache_valid: bool,
+}
+
+/// A fresh state on `cfg` for user home `home`, with the random
+/// stream seeded by `seed` (tests seed fixed values).
+pub fn new_state(cfg: Config, home: str, seed: u64) -> State {
+    State {
+        cfg, home: home.clone(), rng: std.rand.seeded(seed),
+        pilot: .Manual, autozoom: autozoom_new(),
+        vantage: vantage_new(DEFAULT_SCENE_DURATION),
+        base_max_iter: cfg.max_iter, color_mode: true,
+        dynamic_color: false, hue_shift: 0.0, crossing: .None, seq: 0,
+        schedule: empty_schedule(), session_schedule: .None,
+        url_schedule: .None, url_pilot: .Manual, seen_zoom: cfg.zoom,
+        has_seen_zoom: false, message: "", message_timer: 0,
+        show_help: false, saving_bookmark: false,
+        bookmark_input: "", suggested_bookmark: "",
+        bookmarks: [], show_bookmarks: false, bookmark_cursor: 0,
+        term_w: 80, term_h: 24, cache_cfg: cfg, cache_w: 0, cache_h: 0,
+        cache: [], cache_valid: false,
+    }
+}
+
+/// Shows a status message for `ticks` ticks (50ms each).
+pub fn set_message(mut s: State, msg: str, ticks: u64) {
+    s.message = msg.clone()
+    s.message_timer = ticks
+}
+
+/// Recomputes the effective transition schedule: the active
+/// pilot's default, overridden by a URL schedule naming this
+/// pilot, overridden by the `T`-key session schedule. Changing
+/// schedule restarts sequential traversal.
+pub fn refresh_schedule(mut s: State) {
+    let eff: Schedule = pilot_default_schedule(s.pilot)
+    if s.url_schedule is .Some(u) && s.url_pilot == s.pilot {
+        eff = u.clone()
+    }
+    if s.session_schedule is .Some(sess) { eff = sess.clone() }
+    if !schedules_equal(eff, s.schedule) {
+        s.seq = 0
+        s.schedule = eff
+    }
+}
+
+/// Makes `p` the one active pilot, replacing whatever was
+/// active. Activating vantage turns dynamic color on, as in
+/// the Go viewer.
+pub fn select_pilot(mut s: State, p: Pilot) {
+    s.pilot = p
+    if p is .Vantage { s.dynamic_color = true }
+    if (p is .Autozoom || p is .Vantage) && s.base_max_iter == 0 {
+        s.base_max_iter = s.cfg.max_iter
+    }
+    refresh_schedule(mut s)
+}
+
+/// Records the current zoom before manual zoom input moves it
+/// (the engine seam's boundary detection reads this).
+pub fn observe_zoom(mut s: State) {
+    s.has_seen_zoom = true
+    s.seen_zoom = s.cfg.zoom
+}
+
+/// Manual zoom by `multiplier`, unless a crossing is playing.
+pub fn zoom_manually(mut s: State, multiplier: f64) {
+    if s.crossing is .Some(_) { return }
+    observe_zoom(mut s)
+    s.cfg.zoom *= multiplier
+}
+
+/// The iteration depth for auto-zoom at the current zoom:
+/// the base depth plus 20 per decade of zoom, capped.
+pub fn adaptive_max_iter(s: State) -> u64 {
+    let base: u64 = if s.base_max_iter == 0 { 50 } else { s.base_max_iter }
+    if s.cfg.zoom > 1.0 {
+        let bonus: u64 = (s.cfg.zoom.log10() * 20.0).to_u64()
+        let v: u64 = base + bonus
+        if v > 2000 { return 2000 }
+        return v
+    }
+    base
+}
+
+/// The shareable URL of the current view — what the `U` key
+/// shows (Blood's std has no clipboard service; the Go viewer
+/// copies this string instead).
+pub fn current_url(s: State) -> str {
+    let dir: Direction = if s.autozoom.dir_in { .In } else { .Out }
+    format_url(
+        s.cfg, s.pilot, s.autozoom.speed, dir, s.vantage.duration,
+        s.dynamic_color, s.schedule, false,
+    )
+}
+
+/// Applies parsed URL parameters to the state, as Go's
+/// `applyParamsToModel` does.
+pub fn apply_url_params(mut s: State, p: UrlParams) {
+    s.cfg.kind = p.kind
+    s.cfg.cx = p.cx
+    s.cfg.cy = p.cy
+    s.cfg.zoom = p.zoom
+    s.cfg.max_iter = p.max_iter
+    s.cfg.scheme = p.scheme
+    s.cfg.julia_cr = p.julia_cr
+    s.cfg.julia_ci = p.julia_ci
+    select_pilot(mut s, p.pilot)
+    s.autozoom.speed = p.pilot_speed
+    s.autozoom.dir_in = p.pilot_direction is .In
+    if p.pilot is .Vantage {
+        s.vantage.duration = scene_ticks(p.scene_duration)
+    }
+    s.dynamic_color = p.dynamic_color
+    s.url_schedule = if p.schedule_set {
+        .Some(p.schedule.clone())
+    } else {
+        .None
+    }
+    s.url_pilot = p.pilot
+    refresh_schedule(mut s)
+    s.base_max_iter = p.max_iter
+}
+
+/// Whether the 50ms tick loop has anything to advance: a
+/// driving pilot, a playing crossing, dynamic color, or a
+/// live status message.
+pub fn tick_needed(s: State) -> bool {
+    s.crossing is .Some(_) || s.pilot != .Manual || s.dynamic_color
+        || s.message_timer > 0
+}
+
+/// Advances dynamic-color hue and the message timer one tick.
+priv fn tick_ambient(mut s: State) {
+    if s.dynamic_color {
+        s.hue_shift += 0.5
+        if s.hue_shift >= 360.0 { s.hue_shift -= 360.0 }
+    }
+    if s.message_timer > 0 {
+        s.message_timer -= 1
+        if s.message_timer == 0 { s.message = "" }
+    }
+}
+
+/// One 50ms tick: advance a playing crossing to its landing,
+/// else step the active pilot, enforce zoom boundaries (firing
+/// a scheduled crossing or clamping), adapt iterations while
+/// auto-zooming, and run ambient animation.
+pub fn tick(mut s: State) {
+    if s.pilot is .Autozoom {
+        s.cfg.max_iter = adaptive_max_iter(s)
+    }
+    if s.crossing is .Some(c) {
+        let newp: f64 = progress_advance(c.progress)
+        if newp >= PROGRESS_DONE {
+            let dest: View = c.dest
+            dest.apply_to(mut s.cfg)
+            if dest.kind is .Julia {
+                s.cfg.julia_cr = -0.7
+                s.cfg.julia_ci = 0.27015
+            }
+            s.crossing = .None
+            observe_zoom(mut s)
+        } else {
+            let c2 = c
+            c2.progress = newp
+            s.crossing = .Some(c2)
+        }
+        return
+    }
+    let prev_zoom: f64 = s.cfg.zoom
+    let prev_kind: Kind = s.cfg.kind
+    match s.pilot {
+        .Manual => (),
+        .Autozoom => {
+            let az = s.autozoom
+            az.step(mut s.cfg)
+            s.autozoom = az
+        }
+        .Vantage => {
+            let v = s.vantage
+            v.step(mut s.cfg)
+            s.vantage = v
+        }
+    }
+    let moving: bool = s.cfg.zoom != prev_zoom
+        || (s.has_seen_zoom && prev_zoom != s.seen_zoom)
+    if moving && s.cfg.kind == prev_kind {
+        if s.cfg.zoom >= MAX_ZOOM || s.cfg.zoom <= MIN_ZOOM {
+            if s.cfg.zoom >= MAX_ZOOM { s.cfg.zoom = MAX_ZOOM }
+            if s.cfg.zoom <= MIN_ZOOM { s.cfg.zoom = MIN_ZOOM }
+            if !s.schedule.is_empty() {
+                let effect: Effect =
+                    scheduler_next(s.schedule.clone(), mut s.seq, mut s.rng)
+                        ?? .Fade
+                let source: View = s.cfg.view()
+                let dest: View = choose_destination(source, mut s.rng)
+                s.crossing = .Some(Crossing {
+                    effect, source, dest, progress: PROGRESS_START,
+                })
+            }
+        }
+    }
+    observe_zoom(mut s)
+    tick_ambient(mut s)
+}
+
+/// Reloads bookmarks from disk into the state, keeping the
+/// in-memory list when the file cannot be read.
+priv fn reload_bookmarks(mut s: State) needs { std.sys.Fs } {
+    let loaded: Option<Vec<Bookmark>> = try {
+        .Some(load_bookmarks(s.home)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    if loaded is .Some(bms) { s.bookmarks = bms }
+}
+
+/// Appends a bookmark at the current view and saves, reloading
+/// from disk first so concurrent edits survive. Returns whether
+/// the save succeeded; failures also surface in the status
+/// message (the Go viewer drops them silently).
+priv fn add_bookmark(mut s: State, name: str) -> bool needs { std.sys.Fs } {
+    reload_bookmarks(mut s)
+    let url: str = current_url(s)
+    s.bookmarks.push(Bookmark { name: name.clone(), url })
+    let ok: bool = try {
+        save_bookmarks(s.home, s.bookmarks)?
+        true
+    } catch {
+        std.sys.IoError { path, .. } => {
+            set_message(mut s, "Error saving bookmark: $path", 60)
+            false
+        }
+    }
+    ok
+}
+
+/// Removes the bookmark at `idx` and saves, reloading first;
+/// clamps the list cursor onto the shortened list.
+priv fn delete_bookmark(mut s: State, idx: u64) -> bool needs { std.sys.Fs } {
+    reload_bookmarks(mut s)
+    if idx >= s.bookmarks.len() { return false }
+    let _removed: Option<Bookmark> = try { .Some(s.bookmarks.remove(idx)?) } catch {
+        std.NotFound { .. } => .None,
+    }
+    if s.bookmark_cursor >= s.bookmarks.len() && s.bookmark_cursor > 0 {
+        s.bookmark_cursor = s.bookmarks.len() - 1
+    }
+    let ok: bool = try {
+        save_bookmarks(s.home, s.bookmarks)?
+        true
+    } catch {
+        std.sys.IoError { path, .. } => {
+            set_message(mut s, "Error deleting bookmark: $path", 60)
+            false
+        }
+    }
+    ok
+}
+
+/// Loads the bookmark at `idx` into the configuration.
+priv fn load_bookmark_at(mut s: State, idx: u64) {
+    if idx >= s.bookmarks.len() { return }
+    let url: str = s.bookmarks[idx].url.clone()
+    if url.is_empty() { return }
+    let params: Option<UrlParams> = try { .Some(parse_url(url)?) } catch {
+        UrlError { .. } => .None,
+    }
+    if params is .Some(p) { apply_url_params(mut s, p) }
+}
+
+/// Writes the current view as a screenshot text file and sets
+/// the confirmation (or error) status message.
+priv fn save_screenshot_action(mut s: State)
+needs { std.sys.Fs, std.sys.Clock } {
+    let w: u64 = s.term_w
+    let h: u64 = if s.term_h > 2 { s.term_h - 2 } else { 1 }
+    let hue: f64 = if s.dynamic_color { s.hue_shift } else { 0.0 }
+    let view_cfg = s.cfg
+    if !s.color_mode { view_cfg.scheme = .Grayscale }
+    let output: str =
+        render_text(view_cfg, w, h, s.color_mode, hue)
+    let content: str = build_screenshot_content(
+        s.cfg.kind.id(), s.cfg.cx, s.cfg.cy, s.cfg.zoom,
+        s.cfg.max_iter, s.cfg.scheme.id(),
+        std.text.fmt_f64_fixed(s.cfg.julia_cr, 6),
+        std.text.fmt_f64_fixed(s.cfg.julia_ci, 6), w, h, output,
+        screenshot_datetime(),
+    )
+    let saved: Option<str> = try {
+        .Some(save_screenshot(Screenshot {
+            home: s.home.clone(), kind_id: s.cfg.kind.id(),
+            content, stamp: screenshot_stamp(),
+        })?)
+    } catch {
+        std.sys.IoError { path, .. } => {
+            set_message(mut s, "Error saving screenshot: $path", 60)
+            Option<str>.None
+        }
+    }
+    if saved is .Some(name) {
+        set_message(mut s, "Screenshot saved: $name", 60)
+    }
+}
+
+/// Switches to fractal kind `k` at its home center.
+priv fn switch_kind(mut s: State, k: Kind) {
+    s.cfg.kind = k
+    let (cx, cy) = default_center(k)
+    s.cfg.cx = cx
+    s.cfg.cy = cy
+}
+
+/// Drops the last scalar from the bookmark-name input.
+priv fn drop_last_char(mut s: State) {
+    if s.bookmark_input.is_empty() { return }
+    let n: u64 = s.bookmark_input.len() - 1
+    while n > 0 && !s.bookmark_input.is_char_boundary(n) {
+        n -= 1
+    }
+    s.bookmark_input = s.bookmark_input[0..n].clone()
+}
+
+/// Handles one key event, returning true when the viewer
+/// should quit. `code` is the scalar the key types (or a
+/// `terminal.KEY_*` code); `mods` carries `terminal.MOD_*`
+/// bits. Bookmark and screenshot keys need `Fs` (and `Clock`
+/// for screenshot stamps); io failures surface as status
+/// messages or are ignored where the Go viewer ignores them.
+pub fn handle_key(mut s: State, code: u32, mods: u8) -> bool
+needs { std.sys.Fs, std.sys.Clock } {
+    // Bookmark-name input mode.
+    if s.saving_bookmark {
+        if code == terminal.KEY_ENTER {
+            let name: str = if s.bookmark_input.is_empty() {
+                s.suggested_bookmark.clone()
+            } else {
+                s.bookmark_input.clone()
+            }
+            if !name.is_empty() { add_bookmark(mut s, name) }
+            s.saving_bookmark = false
+            s.bookmark_input = ""
+            s.suggested_bookmark = ""
+        } else if code == terminal.KEY_ESCAPE {
+            s.saving_bookmark = false
+            s.bookmark_input = ""
+            s.suggested_bookmark = ""
+        } else if code == terminal.KEY_BACKSPACE {
+            drop_last_char(mut s)
+        } else if code >= 32 && code < 127 {
+            s.bookmark_input.push(std.text.from_scalar(code))
+        }
+        return false
+    }
+    // Bookmark list mode.
+    if s.show_bookmarks {
+        if code == 'q' || code == terminal.KEY_ESCAPE {
+            s.show_bookmarks = false
+        } else if code == terminal.KEY_UP || code == 'k' {
+            if s.bookmark_cursor > 0 { s.bookmark_cursor -= 1 }
+        } else if code == terminal.KEY_DOWN || code == 'j' {
+            if !s.bookmarks.is_empty()
+                && s.bookmark_cursor < s.bookmarks.len() - 1 {
+                s.bookmark_cursor += 1
+            }
+        } else if code == terminal.KEY_ENTER {
+            if !s.bookmarks.is_empty() {
+                load_bookmark_at(mut s, s.bookmark_cursor)
+                s.show_bookmarks = false
+            }
+        } else if code == 'd' || code == 'x' || code == terminal.KEY_DELETE {
+            if !s.bookmarks.is_empty() {
+                delete_bookmark(mut s, s.bookmark_cursor)
+                if s.bookmarks.is_empty() { s.show_bookmarks = false }
+            }
+        } else if code >= '1' && code <= '9' {
+            let one: u32 = '1'
+            let idx: u64 = (code - one).to_u64()
+            if idx < s.bookmarks.len() {
+                load_bookmark_at(mut s, idx)
+                s.show_bookmarks = false
+            }
+        }
+        return false
+    }
+    // Normal mode.
+    if code == 'q' || code == terminal.KEY_ESCAPE
+        || ((mods & terminal.MOD_CTRL) != 0 && code == 'c') {
+        return true
+    }
+    match code {
+        _ if code == '?' => s.show_help = !s.show_help,
+        _ if code == 'b' => {
+            s.saving_bookmark = true
+            s.bookmark_input = ""
+            let rng0 = s.rng
+            s.suggested_bookmark = generate_bookmark_name(mut rng0)
+            s.rng = rng0
+        }
+        _ if code == 'l' => {
+            reload_bookmarks(mut s)
+            s.show_bookmarks = true
+            s.bookmark_cursor = 0
+        }
+        _ if code == 'p' => save_screenshot_action(mut s),
+        _ if code == 'R' => {
+            if s.color_mode {
+                let schemes = all_schemes()
+                let pick: Scheme = schemes[1 + s.rng.below(7)]
+                s.cfg.scheme = pick
+            } else {
+                s.cfg.scheme = .Grayscale
+            }
+            let msg: str = randomize_config(mut s.cfg, mut s.rng)
+            set_message(mut s, msg, 60)
+        }
+        _ if code == 'z' => {
+            if s.pilot is .Autozoom {
+                select_pilot(mut s, .Manual)
+            } else {
+                select_pilot(mut s, .Autozoom)
+            }
+        }
+        _ if code == 'r' => s.autozoom.reverse(),
+        _ if code == 'V' => {
+            if s.pilot is .Vantage {
+                s.vantage.next_scene()
+                set_message(mut s, "Vantage: Next Scene", 30)
+            } else {
+                select_pilot(mut s, .Vantage)
+                let sec: f64 = s.vantage.duration.to_f64() / 20.0
+                set_message(
+                    mut s,
+                    "Vantage Mode: ON (${std.text.fmt_f64_fixed(sec, 1)}s/scene)",
+                    30,
+                )
+            }
+        }
+        _ if code == 'v' => {
+            if s.pilot is .Vantage {
+                select_pilot(mut s, .Manual)
+                set_message(mut s, "Vantage Mode: OFF", 30)
+            } else {
+                select_pilot(mut s, .Vantage)
+                let sec: f64 = s.vantage.duration.to_f64() / 20.0
+                set_message(
+                    mut s,
+                    "Vantage Mode: ON (${std.text.fmt_f64_fixed(sec, 1)}s/scene)",
+                    30,
+                )
+            }
+        }
+        _ if code == terminal.KEY_UP || code == 'w' =>
+            s.cfg.cy -= 0.1 / s.cfg.zoom,
+        _ if code == terminal.KEY_DOWN || code == 's' =>
+            s.cfg.cy += 0.1 / s.cfg.zoom,
+        _ if code == terminal.KEY_LEFT || code == 'a' =>
+            s.cfg.cx -= 0.1 / s.cfg.zoom,
+        _ if code == terminal.KEY_RIGHT || code == 'd' =>
+            s.cfg.cx += 0.1 / s.cfg.zoom,
+        _ if code == '+' || code == '=' => {
+            if s.pilot is .Autozoom {
+                s.autozoom.dir_in = true
+            } else {
+                zoom_manually(mut s, 1.2)
+            }
+        }
+        _ if code == 'i' => zoom_manually(mut s, 1.2),
+        _ if code == '-' || code == '_' => {
+            if s.pilot is .Autozoom {
+                s.autozoom.dir_in = false
+            } else {
+                zoom_manually(mut s, 1.0 / 1.2)
+            }
+        }
+        _ if code == 'o' => zoom_manually(mut s, 1.0 / 1.2),
+        _ if code == '0' => {
+            s.cfg.zoom = 1.0
+            let (cx, cy) = reset_center(s.cfg.kind)
+            s.cfg.cx = cx
+            s.cfg.cy = cy
+            s.cfg.max_iter =
+                if s.base_max_iter > 0 { s.base_max_iter } else { 50 }
+        }
+        _ if code == ']' => s.cfg.max_iter += 10,
+        _ if code == '[' => {
+            if s.cfg.max_iter > 10 { s.cfg.max_iter -= 10 }
+        }
+        _ if code == '1' => switch_kind(mut s, .Mandelbrot),
+        _ if code == '2' => switch_kind(mut s, .Julia),
+        _ if code == '3' => switch_kind(mut s, .BurningShip),
+        _ if code == '4' => switch_kind(mut s, .Tricorn),
+        _ if code == '5' => switch_kind(mut s, .Multibrot3),
+        _ if code == '6' => switch_kind(mut s, .Multibrot4),
+        _ if code == '7' => switch_kind(mut s, .Celtic),
+        _ if code == '8' => switch_kind(mut s, .Perpendicular),
+        _ if code == '9' => switch_kind(mut s, .Multibrot5),
+        _ if code == 'm' => switch_kind(mut s, .Manhattan),
+        _ if code == 'n' => switch_kind(mut s, .Newton),
+        _ if code == 'c' => {
+            if s.color_mode {
+                s.cfg.scheme = next_scheme(s.cfg.scheme, true)
+            } else {
+                set_message(
+                    mut s,
+                    "Color Mode is OFF. Press 'X' to enable colors.",
+                    30,
+                )
+            }
+        }
+        _ if code == 'J' => s.cfg.julia_cr += 0.05,
+        _ if code == 'j' => s.cfg.julia_cr -= 0.05,
+        _ if code == 'K' => s.cfg.julia_ci += 0.05,
+        _ if code == 'k' => s.cfg.julia_ci -= 0.05,
+        _ if code == 'T' => {
+            let next = next_preset(s.schedule.clone())
+            s.session_schedule = .Some(next)
+            s.schedule = empty_schedule()
+            refresh_schedule(mut s)
+            set_message(
+                mut s, "Transition: ${schedule_string(s.schedule.clone())}",
+                30,
+            )
+        }
+        _ if code == 'C' => {
+            s.dynamic_color = !s.dynamic_color
+            if s.dynamic_color {
+                set_message(mut s, "Dynamic Color: ON", 30)
+            } else {
+                s.hue_shift = 0.0
+                set_message(mut s, "Dynamic Color: OFF", 30)
+            }
+        }
+        _ if code == 'X' => {
+            s.color_mode = !s.color_mode
+            if s.color_mode {
+                set_message(mut s, "Color Mode: ON", 30)
+                if s.cfg.scheme is .Grayscale {
+                    let schemes = all_schemes()
+                    s.cfg.scheme = schemes[1 + s.rng.below(7)]
+                }
+            } else {
+                set_message(
+                    mut s, "Color Mode: OFF (Black & White)", 30,
+                )
+            }
+        }
+        _ if code == 'U' => {
+            let url: str = current_url(s)
+            set_message(mut s, url, 120)
+        }
+        _ if code == '}' => {
+            let spd: f64 = s.autozoom.speed + 0.05
+            if spd > 1.5 { spd = 1.5 }
+            s.autozoom.speed = spd
+            set_message(
+                mut s,
+                "Zoom speed: ${std.text.fmt_f64_fixed(spd, 2)}x", 30,
+            )
+        }
+        _ if code == '{' => {
+            let spd: f64 = s.autozoom.speed - 0.05
+            if spd < 0.90 { spd = 0.90 }
+            s.autozoom.speed = spd
+            set_message(
+                mut s,
+                "Zoom speed: ${std.text.fmt_f64_fixed(spd, 2)}x", 30,
+            )
+        }
+        _ if code == '>' => {
+            let d: u64 = s.vantage.duration + 20
+            if d > 600 { d = 600 }
+            s.vantage.duration = d
+            let sec: f64 = d.to_f64() / 20.0
+            set_message(
+                mut s,
+                "Vantage duration: ${std.text.fmt_f64_fixed(sec, 1)}s/scene",
+                30,
+            )
+        }
+        _ if code == '<' => {
+            let d: u64 = if s.vantage.duration >= 20 {
+                s.vantage.duration - 20
+            } else {
+                0
+            }
+            if d < 20 { d = 20 }
+            s.vantage.duration = d
+            let sec: f64 = d.to_f64() / 20.0
+            set_message(
+                mut s,
+                "Vantage duration: ${std.text.fmt_f64_fixed(sec, 1)}s/scene",
+                30,
+            )
+        }
+        _ => (),
+    }
+    false
+}
+
+/// Handles one decoded terminal event, returning true when the
+/// viewer should quit. Key releases are ignored; resizes are
+/// applied by the screen itself and need no state change here.
+pub fn handle_event(mut s: State, ev: terminal.Event) -> bool
+needs { std.sys.Fs, std.sys.Clock } {
+    match ev {
+        terminal.Event.Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_RELEASE { return false }
+            handle_key(mut s, code, mods)
+        }
+        _ => false,
+    }
+}
+
+/// Formats a zoom for display: scientific at deep zooms, two
+/// decimals otherwise (the Go viewer's rule).
+pub fn zoom_display(zoom: f64) -> str {
+    if zoom >= 10000.0 {
+        std.text.fmt_f64_sci(zoom, 1)
+    } else {
+        std.text.fmt_f64_fixed(zoom, 2)
+    }
+}
+
+/// Right-pads `s` with spaces to `width` columns.
+priv fn pad_right(s: str, width: u64) -> str {
+    let out: str = s.clone()
+    while out.len() < width { out.push(" ") }
+    out
+}
+
+/// The status bar text: view summary, active pilot, any live
+/// message, and the help hint.
+pub fn status_text(s: State) -> str {
+    let scheme_name: str =
+        if s.color_mode { s.cfg.scheme.id().clone() } else { "grayscale (B&W)" }
+    let out: str =
+        " ${s.cfg.kind.id()} | Center: (${std.text.fmt_f64_fixed(s.cfg.cx, 4)}, ${std.text.fmt_f64_fixed(s.cfg.cy, 4)}) | Zoom: ${zoom_display(s.cfg.zoom)}x | Iter: ${s.cfg.max_iter} | Color: $scheme_name "
+    if s.cfg.kind is .Julia {
+        out.push(
+            "| Julia: (${std.text.fmt_f64_fixed(s.cfg.julia_cr, 3)}, ${std.text.fmt_f64_fixed(s.cfg.julia_ci, 3)}) ",
+        )
+    }
+    match s.pilot {
+        .Vantage => {
+            let sec: f64 = s.vantage.duration.to_f64() / 20.0
+            out.push(
+                " ${s.pilot.name()} pilot (${std.text.fmt_f64_fixed(sec, 1)}s/scene) ",
+            )
+        }
+        .Autozoom => {
+            let arrow: str = if s.autozoom.dir_in {
+                "\u{2191}"
+            } else {
+                "\u{2193}"
+            }
+            let link: str = if s.autozoom.is_panning() {
+                " \u{2192}"
+            } else {
+                ""
+            }
+            out.push(
+                " ${s.pilot.name()} pilot$link $arrow (${std.text.fmt_f64_fixed(s.autozoom.speed, 2)}x) ",
+            )
+        }
+        .Manual => {
+            out.push(" ${s.pilot.name()} pilot (z/v to toggle)")
+        }
+    }
+    if !s.message.is_empty() { out.push(" ${s.message} ") }
+    out.push("[? for help]")
+    out
+}
+
+/// The plain terminal style.
+priv fn plain_style() -> terminal.Style {
+    terminal.Style {
+        fg: terminal.Color.Default, bg: terminal.Color.Default,
+        attr: terminal.ATTR_NONE,
+    }
+}
+
+/// The cell style for one fractal cell.
+priv fn cell_style(s: State, iter: u64) -> terminal.Style {
+    if !s.color_mode { return plain_style() }
+    let hue: f64 = if s.dynamic_color { s.hue_shift } else { 0.0 }
+    match scheme_rgb(s.cfg.scheme, iter, s.cfg.max_iter, hue) {
+        .Some(c) => terminal.Style {
+            fg: terminal.Color.Rgb { r: c.r, g: c.g, b: c.b },
+            bg: terminal.Color.Default, attr: terminal.ATTR_NONE,
+        },
+        .None => plain_style(),
+    }
+}
+
+/// Paints iteration `grid` cells into the w x h area at (x0, y0).
+priv fn paint_cells(
+    mut g: terminal.Grid, s: State, cfg: Config, grid: Vec<u64>,
+    x0: u64, y0: u64, w: u64, h: u64,
+) {
+    let row: u64 = 0
+    while row < h {
+        let col: u64 = 0
+        while col < w {
+            let iter: u64 = grid[row * w + col]
+            let ch: u8 = char_for(iter, cfg.max_iter)
+            terminal.put_char(
+                mut g, x0 + col, y0 + row, std.text.Char(ch.to_u32()),
+                cell_style(s, iter),
+            )
+            col += 1
+        }
+        row += 1
+    }
+}
+
+/// Projects a pilot view onto a render config, keeping the
+/// current scheme and Julia parameters (the Go viewer's
+/// `configForView`).
+priv fn config_for_view(base: Config, v: View) -> Config {
+    let c = base
+    c.kind = v.kind
+    c.cx = v.cx
+    c.cy = v.cy
+    c.zoom = v.zoom
+    c.max_iter = v.max_iter
+    c
+}
+
+/// Paints the fractal area (crossing-aware), then the status
+/// bar on the last row.
+priv fn paint_fractal(mut s: State, mut g: terminal.Grid) {
+    let w: u64 = g.cols
+    let status_row: u64 = g.rows - 1
+    let h: u64 = if g.rows >= 3 { g.rows - 2 } else { g.rows }
+    if s.crossing is .Some(c) {
+        let frame = effect_frame(c.effect, c.source, c.dest, c.progress)
+        let src_cfg = config_for_view(s.cfg, frame.source)
+        let dst_cfg = config_for_view(s.cfg, frame.dest)
+        let sg = iteration_grid(src_cfg, w, h)
+        let dg = iteration_grid(dst_cfg, w, h)
+        let grid: Vec<u64> = Vec.with_capacity(w * h)
+        for row in 0..h {
+            for col in 0..w {
+                let i: u64 = row * w + col
+                let pick_dst: bool = if frame.star {
+                    let nx: f64 = (col.to_f64() + 0.5) / w.to_f64()
+                    let ny: f64 = (row.to_f64() + 0.5) / h.to_f64()
+                    star_threshold(nx, ny) < frame.mix
+                } else {
+                    cell_dither(row, col) < frame.mix
+                }
+                grid.push(if pick_dst { dg[i] } else { sg[i] })
+            }
+        }
+        paint_cells(mut g, s, src_cfg, grid, 0, 0, w, h)
+    } else {
+        let cfg = s.cfg
+        if !s.cache_valid
+            || !same_grid(s.cache_cfg, cfg, w, h, s.cache_w, s.cache_h) {
+            s.cache = iteration_grid(cfg, w, h)
+            s.cache_cfg = cfg
+            s.cache_w = w
+            s.cache_h = h
+            s.cache_valid = true
+        }
+        paint_cells(mut g, s, cfg, s.cache, 0, 0, w, h)
+    }
+    if g.rows >= 3 {
+        let bar_style = terminal.Style {
+            fg: terminal.ansi(0u8), bg: terminal.ansi(7u8),
+            attr: terminal.ATTR_BOLD,
+        }
+        terminal.clear_rect(
+            mut g, terminal.rect(0u64, status_row, w, 1u64), bar_style,
+        )
+        let _ = terminal.put_str_clipped(
+            mut g, 0u64, status_row, w, status_text(s), bar_style,
+        )
+    }
+}
+
+/// The help screen lines (the Go viewer's help text, plain).
+priv fn help_lines() -> Vec<str> {
+    [
+        "Interactive Fractal Viewer - Keyboard Controls",
+        "",
+        "Navigation:",
+        "  Arrow keys / wasd  Pan view",
+        "  i / o              Zoom in / out (manual)",
+        "  +, =               Zoom in (or set auto-pilot to zoom in)",
+        "  -, _               Zoom out (or set auto-pilot to zoom out)",
+        "  z                  Toggle auto-pilot mode (intelligent zoom + pan)",
+        "                     Automatically finds and explores interesting regions",
+        "  r                  Reverse auto-pilot zoom direction",
+        "  }, {               Increase/decrease auto-pilot zoom speed",
+        "  V                  Start/jump vantage mode (random scenes with slow pan)",
+        "  v                  Toggle vantage mode off/on",
+        "                     Dynamic color ON, auto-pilot OFF, new scene every N seconds",
+        "  >, <               Increase/decrease vantage scene duration (1-30 seconds)",
+        "  0                  Reset view (position, zoom, and iteration depth)",
+        "",
+        "Fractal Types:",
+        "  1  Mandelbrot      2  Julia          3  Burning Ship",
+        "  4  Tricorn         5  Multibrot-3    6  Multibrot-4",
+        "  7  Celtic          8  Perpendicular  9  Multibrot-5",
+        "  m  Manhattan       n  Newton",
+        "",
+        "Settings:",
+        "  c       Cycle color schemes (grayscale/blue/rainbow/fire/purple/green/gold/cyan)",
+        "  C       Toggle dynamic color mode (smooth hue rotation)",
+        "  X       Toggle color mode (On: color / Off: black & white)",
+        "  [ ]     Decrease/increase iteration depth",
+        "  J/j     Adjust Julia real parameter (for Julia set)",
+        "  K/k     Adjust Julia imaginary parameter (for Julia set)",
+        "",
+        "Bookmarks & Screenshots:",
+        "  b       Save current location as bookmark",
+        "  l       Load bookmark (shows list, d/x to delete)",
+        "  p       Save screenshot (text file with fractal + metadata)",
+        "  U       Show current location as shareable fractal:// URL",
+        "",
+        "Random Exploration:",
+        "  R       Random (completely random fractal + interesting view)",
+        "  T       Cycle transition modes (None/Fade/Zoom Out-In/Rotate/Breakthrough)",
+        "",
+        "Other:",
+        "  ?       Toggle this help",
+        "  q / Esc Quit",
+        "",
+        "Press ? to return to fractal view",
+    ]
+}
+
+/// Paints the full-screen help text.
+priv fn paint_help(mut g: terminal.Grid) {
+    let title_style = terminal.Style {
+        fg: terminal.ansi(6u8), bg: terminal.Color.Default,
+        attr: terminal.ATTR_BOLD,
+    }
+    let head_style = terminal.Style {
+        fg: terminal.ansi(3u8), bg: terminal.Color.Default,
+        attr: terminal.ATTR_BOLD,
+    }
+    let lines = help_lines()
+    for i in 0..lines.len() {
+        if i >= g.rows { break }
+        let line: str = lines[i].clone()
+        let style = if i == 0 {
+            title_style
+        } else if line.ends_with(":") {
+            head_style
+        } else {
+            plain_style()
+        }
+        let _ = terminal.put_str_clipped(
+            mut g, 0u64, i, g.cols, line, style,
+        )
+    }
+}
+
+/// Paints the bookmark list screen.
+priv fn paint_bookmarks(s: State, mut g: terminal.Grid) {
+    let title_style = terminal.Style {
+        fg: terminal.ansi(6u8), bg: terminal.Color.Default,
+        attr: terminal.ATTR_BOLD,
+    }
+    let faint = terminal.Style {
+        fg: terminal.palette(240u8), bg: terminal.Color.Default,
+        attr: terminal.ATTR_NONE,
+    }
+    let selected = terminal.Style {
+        fg: terminal.ansi(0u8), bg: terminal.ansi(6u8),
+        attr: terminal.ATTR_BOLD,
+    }
+    let _ = terminal.put_str_clipped(
+        mut g, 0u64, 0u64, g.cols, "Saved Bookmarks", title_style,
+    )
+    if s.bookmarks.is_empty() {
+        if g.rows > 2 {
+            let _ = terminal.put_str_clipped(
+                mut g, 0u64, 2u64, g.cols,
+                "No bookmarks saved yet. Press 'b' to save current location.",
+                faint,
+            )
+        }
+    } else {
+        let row: u64 = 2
+        for i in 0..s.bookmarks.len() {
+            if row >= g.rows { break }
+            let bm = s.bookmarks[i].clone()
+            let params: Option<UrlParams> = try { .Some(parse_url(bm.url)?) } catch {
+                UrlError { .. } => .None,
+            }
+            let text: str = match params {
+                .Some(p) =>
+                    "${i + 1}. ${pad_right(bm.name, 25)} ${p.kind.id()} @ (${std.text.fmt_f64_fixed(p.cx, 4)}, ${std.text.fmt_f64_fixed(p.cy, 4)}) zoom:${zoom_display(p.zoom)}x",
+                .None => "${i + 1}. ${bm.name} (invalid URL)",
+            }
+            let style = if i == s.bookmark_cursor {
+                selected
+            } else {
+                plain_style()
+            }
+            if i == s.bookmark_cursor {
+                terminal.clear_rect(
+                    mut g, terminal.rect(0u64, row, g.cols, 1u64), style,
+                )
+            }
+            let _ = terminal.put_str_clipped(
+                mut g, 0u64, row, g.cols, text, style,
+            )
+            row += 1
+        }
+        if row < g.rows {
+            let _ = terminal.put_str_clipped(
+                mut g, 0u64, row + 1, g.cols,
+                "Up/Down or j/k: Navigate | Enter: Load | d/x: Delete | 1-9: Quick load | Esc: Cancel",
+                faint,
+            )
+        }
+    }
+}
+
+/// Paints the bookmark-name prompt screen.
+priv fn paint_saving(s: State, mut g: terminal.Grid) {
+    let title_style = terminal.Style {
+        fg: terminal.ansi(6u8), bg: terminal.Color.Default,
+        attr: terminal.ATTR_BOLD,
+    }
+    let faint = terminal.Style {
+        fg: terminal.palette(240u8), bg: terminal.Color.Default,
+        attr: terminal.ATTR_NONE,
+    }
+    let input_style = terminal.Style {
+        fg: terminal.Color.Default, bg: terminal.Color.Default,
+        attr: terminal.ATTR_BOLD,
+    }
+    let _ = terminal.put_str_clipped(
+        mut g, 0u64, 0u64, g.cols, "Save Bookmark", title_style,
+    )
+    if g.rows > 3 {
+        let loc: str =
+            "Location: ${s.cfg.kind.id()} @ (${std.text.fmt_f64_fixed(s.cfg.cx, 4)}, ${std.text.fmt_f64_fixed(s.cfg.cy, 4)}) zoom:${zoom_display(s.cfg.zoom)}x"
+        let _ = terminal.put_str_clipped(mut g, 0u64, 2u64, g.cols, loc, faint)
+        let shown: str = if s.bookmark_input.is_empty() {
+            "_"
+        } else {
+            "${s.bookmark_input}_"
+        }
+        let prompt: str =
+            "Name [${s.suggested_bookmark}]: $shown"
+        let _ = terminal.put_str_clipped(
+            mut g, 0u64, 4u64, g.cols, prompt, input_style,
+        )
+        let _ = terminal.put_str_clipped(
+            mut g, 0u64, 6u64, g.cols,
+            "Enter: Use suggested name | Type to override | Esc: Cancel",
+            faint,
+        )
+    }
+}
+
+/// Paints the whole screen for the current state into `g`:
+/// the fractal with status bar, or the help / bookmark
+/// screens. Pure over the grid (headless-testable).
+pub fn paint(mut s: State, mut g: terminal.Grid) {
+    terminal.clear(mut g)
+    if g.rows == 0 || g.cols == 0 { return }
+    if s.show_help {
+        paint_help(mut g)
+    } else if s.show_bookmarks {
+        paint_bookmarks(s, mut g)
+    } else if s.saving_bookmark {
+        paint_saving(s, mut g)
+    } else {
+        paint_fractal(mut s, mut g)
+    }
+}
