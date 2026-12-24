@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -244,8 +245,45 @@ func run(files []string, external bool, out io.Writer) int {
 			addresses = append(addresses, address)
 		}
 		sort.Strings(addresses)
-		for _, address := range addresses {
-			kind, detail := checkHTTP(client, address, time.Sleep)
+		// Check addresses concurrently: at most 8 requests in flight
+		// and at most 2 per host, so slow or failing hosts (checkHTTP
+		// retries with sleeps) cannot serialise the whole audit, while
+		// no single host sees a burst. Results are reported in the
+		// same sorted order as before.
+		type result struct {
+			kind, detail string
+		}
+		results := make([]result, len(addresses))
+		var wg sync.WaitGroup
+		inFlight := make(chan struct{}, 8)
+		var hostMu sync.Mutex
+		hostSems := make(map[string]chan struct{})
+		hostSem := func(address string) chan struct{} {
+			host, _ := url.Parse(address)
+			name := host.Hostname()
+			hostMu.Lock()
+			defer hostMu.Unlock()
+			sem, ok := hostSems[name]
+			if !ok {
+				sem = make(chan struct{}, 2)
+				hostSems[name] = sem
+			}
+			return sem
+		}
+		for i, address := range addresses {
+			wg.Go(func() {
+				hs := hostSem(address)
+				hs <- struct{}{}
+				defer func() { <-hs }()
+				inFlight <- struct{}{}
+				defer func() { <-inFlight }()
+				kind, detail := checkHTTP(client, address, time.Sleep)
+				results[i] = result{kind: kind, detail: detail}
+			})
+		}
+		wg.Wait()
+		for i, address := range addresses {
+			kind, detail := results[i].kind, results[i].detail
 			counts[kind]++
 			if kind != "ok" {
 				fmt.Fprintf(out, "%s: %s: %s (%s)\n", kind, urls[address], address, detail)
