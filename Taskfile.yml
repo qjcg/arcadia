@@ -7,6 +7,11 @@ shopt: [globstar]
 vars:
   V_GOLANGCILINT: v2.16.0
   V_BETTERLEAKS: v2.0.3
+  # Module subtree sv must never version, tag, changelog, or release
+  # (see .svignore, which newer sv binaries also honour directly).
+  # Passed as --exclude at every sv release call site below; keep them
+  # in step: a call site that misses it reintroduces the leak.
+  SV_EXCLUDE: agents
 
 tasks:
   default:
@@ -245,7 +250,7 @@ tasks:
     env:
       GOWORK: "off"
     cmds:
-      - go tool sv changelog --all --write --exclude agents
+      - go tool sv changelog --all --write --exclude {{.SV_EXCLUDE}}
 
   changelogs:commit:
     desc: Commit and push regenerated CHANGELOG.md files if any changed.
@@ -274,7 +279,7 @@ tasks:
       GOWORK: "off"
     vars:
       NEW_TAGS:
-        sh: go tool sv next --all --exclude agents | grep -E '^(.*/)?v[0-9]+\.[0-9]+\.[0-9]+$' | tr '\n' ' ' || true
+        sh: go tool sv next --all --exclude {{.SV_EXCLUDE}} | grep -E '^(.*/)?v[0-9]+\.[0-9]+\.[0-9]+$' | tr '\n' ' ' || true
     cmds:
       - |
         set -e
@@ -285,12 +290,26 @@ tasks:
         # 1. Regenerate CHANGELOG.md files (emitting the pending versions as dated
         #    entries), commit only the changelog files, and tag at the changelog
         #    commit so each tag points at a commit that contains its own entry.
-        go tool sv changelog --all --write --tag --ref main --exclude agents
+        go tool sv changelog --all --write --tag --ref main --exclude {{.SV_EXCLUDE}}
         # 2. Push the changelog commit and the new tags.
         git push origin main
         git push origin --tags
         # 3. Create a GitHub release per module using its generated changelog entry.
         for tag in {{.NEW_TAGS}}; do
+          # Never release excluded trees, even if one reaches NEW_TAGS.
+          case "$tag" in
+            {{.SV_EXCLUDE}}|{{.SV_EXCLUDE}}/*)
+              echo "Skipping excluded tag $tag"
+              continue
+              ;;
+          esac
+          # gh release create for a tag that does not exist creates an
+          # orphan draft release instead of failing, so refuse unless
+          # step 1 actually tagged this version.
+          if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "Tag $tag does not exist; refusing to create a release for it" >&2
+            exit 1
+          fi
           # Derive the module path from the tag (root tags have no prefix).
           if [[ "$tag" == v* ]]; then
             module="."
@@ -300,7 +319,7 @@ tasks:
           version="${tag##*/}"
           notes_dir=$(mktemp -d)
           trap 'rm -rf "$notes_dir"' EXIT
-          go tool sv changelog --path "$module" --dir "$notes_dir"
+          go tool sv changelog --path "$module" --dir "$notes_dir" --exclude {{.SV_EXCLUDE}}
           if [ -f "$notes_dir/$version.md" ]; then
             gh release create "$tag" --notes-file "$notes_dir/$version.md"
           else

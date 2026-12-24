@@ -1,0 +1,11 @@
+# Trees sv must ignore completely: no versions, tags, changelogs, or
+# GitHub releases are ever produced for modules under these paths,
+# however sv is invoked (see `task release` in Taskfile.yml, which also
+# passes --exclude agents for older sv binaries).
+#
+# agents/ holds first-party agent skills and generated Agent Plugin
+# packages (AGENTS.md). That includes imported upstream example code
+# such as agents/skills/go-gherkin-testing/references/godog-examples,
+# whose nested go.mod files are fixtures for a skill document, not
+# release modules of this repo.
+agents/
