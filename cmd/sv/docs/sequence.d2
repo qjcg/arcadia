@@ -60,6 +60,8 @@ perModule: For each selected module {
   semver -> semver: "CalculateNext(tag, commits)"
   semver.pathNote: "Root '.': skip submodule-only commits; '!' counts only with .go/go.mod" {shape: page}
   semver.bumpNote: "feat=minor, fix=patch, BREAKING=major; no tag=v0.1.0; --default-patch=patch" {shape: page}
+  semver -> semver: "firstUnusedVersion(candidate, existing tags)"
+  semver.collisionNote: "candidate collides with an existing (retracted) tag: patch-increment until unused" {shape: page}
 
   outcome: PendingRelease result {
     shape: edge-group {branched: true; numbered: true}

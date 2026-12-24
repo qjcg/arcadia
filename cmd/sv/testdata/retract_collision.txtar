@@ -1,0 +1,97 @@
+# Regression test: the computed next version must never collide with an
+# existing tag, even a retracted one.
+#
+# Scenario mirroring the arcadia root module: v1.0.0 and v1.0.1 were tagged
+# and then retracted, so the latest non-retracted tag is v0.1.0. The
+# breaking commit since v0.1.0 recomputes v1.0.0 as the next version, but
+# that tag (and v1.0.1) already exist. sv next must skip both and propose
+# v1.0.2.
+
+exec git init
+exec git config user.email test@example.com
+exec git config user.name "Test User"
+
+# Publish v0.1.0, then a breaking change tagged v1.0.0.
+cp go_mod_010 go.mod
+exec git add go.mod
+exec git commit -m initial
+exec git tag v0.1.0
+
+cp go_mod_100 go.mod
+exec git add go.mod
+exec git commit -m 'feat!: redo api'
+exec git tag v1.0.0
+
+# Retract v1.0.0 and v1.0.1; tag that state v1.0.1.
+cp go_mod_retract go.mod
+exec git add go.mod
+exec git commit -m 'fix: retract v1.0.0 and v1.0.1'
+exec git tag v1.0.1
+
+# Latest non-retracted tag is v0.1.0.
+exec sv current
+stdout '^v0.1.0$'
+
+# sv next must not propose the already-existing v1.0.0 (or v1.0.1).
+exec sv next
+stdout '^v1.0.2$'
+
+# Same collision for a submodule, where the candidate carries the module
+# path prefix and must keep it while being incremented.
+mkdir x/mod
+cp sub_go_mod_010 x/mod/go.mod
+exec git add x/mod/go.mod
+exec git commit -m 'feat(sub): add module'
+exec git tag x/mod/v0.1.0
+
+cp sub_go_mod_100 x/mod/go.mod
+exec git add x/mod/go.mod
+exec git commit -m 'feat(sub)!: redo api'
+exec git tag x/mod/v1.0.0
+
+cp sub_go_mod_retract x/mod/go.mod
+exec git add x/mod/go.mod
+exec git commit -m 'fix(sub): retract v1.0.0 and v1.0.1'
+exec git tag x/mod/v1.0.1
+
+exec sv current -p x/mod
+stdout '^x/mod/v0.1.0$'
+
+exec sv next -p x/mod
+stdout '^x/mod/v1.0.2$'
+
+-- go_mod_010 --
+module example.com/m
+go 1.21
+
+-- go_mod_100 --
+module example.com/m
+go 1.21
+// v1.0.0
+
+-- go_mod_retract --
+module example.com/m
+go 1.21
+
+retract (
+	v1.0.0
+	v1.0.1
+)
+
+-- sub_go_mod_010 --
+module example.com/m/x/mod
+go 1.21
+
+-- sub_go_mod_100 --
+module example.com/m/x/mod
+go 1.21
+// v1.0.0
+
+-- sub_go_mod_retract --
+module example.com/m/x/mod
+go 1.21
+
+retract (
+	v1.0.0
+	v1.0.1
+)

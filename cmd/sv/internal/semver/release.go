@@ -21,7 +21,8 @@ type Pending struct {
 // `sv next` and `sv changelog --release`, so both agree on the pending version.
 // allModuleNames is the list of all module paths in the repo (used to exclude
 // submodule commits from the root module's release). Returns nil when there is
-// no version bump (no commits since the last tag).
+// no version bump (no commits since the last tag). The returned version never
+// collides with an existing tag, even a retracted one.
 func PendingRelease(root, mName string, allModuleNames []string, defaultPatch bool) (*Pending, error) {
 	tag, warning, err := LatestNonRetractedTag(root, mName)
 	if err != nil {
@@ -65,7 +66,39 @@ func PendingRelease(root, mName string, allModuleNames []string, defaultPatch bo
 		return nil, nil // No change
 	}
 
+	// The computed version may collide with an existing tag when the latest
+	// tags are retracted. For example, with v1.0.0 and v1.0.1 retracted, the
+	// latest non-retracted tag is v0.1.0 and a breaking-change bump since
+	// then recomputes v1.0.0. Tags are immutable, so skip any candidate that
+	// already exists by patch-incrementing until an unused version is found.
+	existing, err := git.Tags(root, mName)
+	if err != nil {
+		return nil, err
+	}
+	next, err = firstUnusedVersion(next, mName, existing)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Pending{Module: mName, Version: next, Commits: commits, Warning: warning}, nil
+}
+
+// firstUnusedVersion patch-increments candidate until it is not present in
+// existing, so a pending release never reuses an existing (possibly
+// retracted) tag.
+func firstUnusedVersion(candidate, mName string, existing []string) (string, error) {
+	taken := make(map[string]bool, len(existing))
+	for _, t := range existing {
+		taken[t] = true
+	}
+	for taken[candidate] {
+		var err error
+		candidate, err = Increment(candidate, mName, BumpPatch)
+		if err != nil {
+			return "", err
+		}
+	}
+	return candidate, nil
 }
 
 // LatestNonRetractedTag returns the latest tag for a module, skipping retracted versions.
