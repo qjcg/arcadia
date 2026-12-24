@@ -1,5 +1,8 @@
 version: '3'
 
+vars:
+  V_D2: v0.12.0
+
 tasks:
   default:
     deps: [test]
@@ -36,3 +39,15 @@ tasks:
     desc: Clean build artifacts
     cmds:
       - rm -rf bin/ sv
+
+  docs:sequence:
+    desc: Build SVG and PNG renders of docs/sequence.d2 using D2 {{.V_D2}}.
+    cmds:
+      - go run github.com/d2lang/d2@{{.V_D2}} validate docs/sequence.d2
+      - go run github.com/d2lang/d2@{{.V_D2}} docs/sequence.d2 docs/sequence.svg
+      - go run github.com/d2lang/d2@{{.V_D2}} docs/sequence.d2 docs/sequence.png
+    sources:
+      - docs/sequence.d2
+    generates:
+      - docs/sequence.svg
+      - docs/sequence.png

@@ -1,0 +1,81 @@
+# sv -- sequence diagram (D2 v0.12.0)
+#
+# Primary flow: `sv next`, from internal/cli/next.go through
+# semver.PendingRelease to the git commands in internal/git.
+# Other commands (current, bump, changelog) reuse the module
+# discovery and latest-non-retracted-tag lookup shown here.
+#
+# Rebuild the renders with: task docs:sequence   (in cmd/sv/)
+
+vars.d2-config: {
+  title: "sv next: calculating the next version for each module"
+  description: "The operator runs sv next. The CLI resolves the target modules, then for each module semver finds the latest non-retracted tag, collects commits since that tag via git, calculates the bump, prints the version, and optionally creates an annotated tag."
+}
+
+layout: sequence {
+  mirrored: true
+  numbered: paired
+}
+
+classes: {
+  reply: {
+    style.stroke-dash: 3
+  }
+}
+
+user: Operator {
+  shape: person
+}
+cli: sv CLI (internal/cli)
+discovery: discovery (internal/discovery)
+semver: semver (internal/semver)
+repo: git repository (internal/git) {
+  shape: cylinder
+}
+
+user -> cli: "sv next [--all] [--tag] [--dry-run]"
+cli -> repo: "git rev-parse --show-toplevel (Root)"
+repo -> cli: repo root {class: reply}
+
+resolve: Resolve target modules {
+  shape: edge-group
+  cli -> discovery: "getModules(root, path, exclude, all)"
+  discovery -> discovery: "FindModules(root): walk for go.mod"
+  discovery -> cli: "modules (repo-relative name, abs path)" {class: reply}
+  cli -> cli: "filterModules: drop --exclude matches"
+  cli.scopeNote: "current/bump/changelog reuse discovery + tag lookup" {shape: page}
+}
+
+perModule: For each selected module {
+  shape: edge-group
+
+  cli -> semver: "PendingRelease(root, module, ...)"
+  semver -> repo: "git.Tags: git tag --list <prefix>/v*"
+  repo -> semver: tags, newest first {class: reply}
+  semver -> repo: "git show (HEAD + each tag):<mod>/go.mod"
+  repo -> semver: "retract directives from go.mod files" {class: reply}
+  semver -> semver: "LatestNonRetractedTag(tags, retracts)"
+  semver -> repo: "git log <latestTag>..HEAD -- <paths> (CommitsSince)"
+  repo -> semver: "commits: hash, subject (+ files at root)" {class: reply}
+  semver -> semver: "CalculateNext(tag, commits)"
+  semver.pathNote: "Root '.': skip submodule-only commits; '!' counts only with .go/go.mod" {shape: page}
+  semver.bumpNote: "feat=minor, fix=patch, BREAKING=major; no tag=v0.1.0; --default-patch=patch" {shape: page}
+
+  outcome: PendingRelease result {
+    shape: edge-group {branched: true; numbered: true}
+    style.fill: transparent
+    unchanged: "no change (next == latest tag)" {
+      semver -> cli: "nil (no pending release)" {class: reply}
+      cli -> user: "(nothing printed)" {class: reply}
+    }
+    bumped: "version bump" {
+      semver -> cli: "Pending{version, commits, warning}" {class: reply}
+      cli -> user: "stdout: version (+warning if --verbose)" {class: reply}
+      cli -> cli: "if --tag: createAnnotatedTag"
+      cli -> repo: "if --tag, not --dry-run: git tag -a <version> -m <msg>"
+      cli.dryRunNote: "--dry-run: print tag command, do not run it" {shape: page}
+    }
+  }
+
+  cli.errorNote: "Error for module <mod>: print to stderr, continue" {shape: page}
+}

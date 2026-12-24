@@ -79,6 +79,9 @@ Full documentation is available in the [docs](./docs) directory:
 - [PRD](./docs/PRD.md)
 - [SRS](./docs/SRS.md)
 - [PR-FAQ](./docs/PR-FAQ.md)
+- [Sequence diagram](./docs/sequence.d2) — `sv next` flow (D2
+  source; `task docs:sequence` in this directory builds the
+  SVG and PNG renders in `docs/`)
 
 ## Automation
 
