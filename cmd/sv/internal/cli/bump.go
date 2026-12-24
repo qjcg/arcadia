@@ -14,7 +14,7 @@ import (
 type bumpParams struct {
 	All     bool     `descr:"Bump all modules"`
 	Path    []string `descr:"Explicit module path(s)" optional:"true"`
-	Exclude []string `descr:"Module path(s) to exclude (repeatable or comma-separated)" optional:"true"`
+	Exclude []string `descr:"Module path(s) to exclude (repeatable or comma-separated, plus .svignore at repo root)" optional:"true"`
 }
 
 func createBumpCmd(name string, bump semver.Bump, doc string) *cobra.Command {

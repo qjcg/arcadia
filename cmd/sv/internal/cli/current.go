@@ -13,7 +13,7 @@ import (
 type currentParams struct {
 	All     bool     `descr:"Show current version for all modules"`
 	Path    []string `descr:"Explicit module path(s)" optional:"true"`
-	Exclude []string `descr:"Module path(s) to exclude (repeatable or comma-separated)" optional:"true"`
+	Exclude []string `descr:"Module path(s) to exclude (repeatable or comma-separated, plus .svignore at repo root)" optional:"true"`
 }
 
 func createCurrentCmd() *cobra.Command {

@@ -72,6 +72,20 @@ exact module path or as a directory subtree prefix that prunes every module bene
 it (e.g. `--exclude skills` excludes all modules under `skills/`). It takes
 precedence over `--path` and `--all`.
 
+A repo-root `.svignore` file provides the same exclusion without any
+flag, so ignored trees are skipped however `sv` is invoked — a bare
+`sv next --all`, an explicit `--path`, or from inside the module
+itself. One repo-relative path per line; blank lines and `#` comments
+are ignored, and a trailing or leading `/` is optional:
+
+```text
+# imported examples: fixtures, not release modules
+agents/
+```
+
+`--exclude` flags and `.svignore` entries combine. Ignored modules
+never produce versions, tags, or changelogs.
+
 ## Documentation
 
 Full documentation is available in the [docs](./docs) directory:

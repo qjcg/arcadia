@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"bufio"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +41,62 @@ func getModules(root string, modulePaths, excludes []string, allModules bool) ([
 		return nil, err
 	}
 
-	return filterModules(modules, excludes), nil
+	// The repo-root .svignore applies on top of the --exclude flags, so
+	// ignored trees are skipped no matter how sv was invoked (bare
+	// `sv next --all`, an explicit --path, or from inside the module).
+	ignored, err := loadSvIgnore(root)
+	if err != nil {
+		return nil, err
+	}
+	return filterModules(modules, append(cleanExcludes(excludes), ignored...)), nil
+}
+
+// svIgnoreName is the repo-root file listing module paths (one per line,
+// blank lines and #-comments ignored) that sv must ignore completely:
+// they never produce versions, tags, or changelogs.
+const svIgnoreName = ".svignore"
+
+func loadSvIgnore(root string) ([]string, error) {
+	f, err := os.Open(filepath.Join(root, svIgnoreName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", svIgnoreName, err)
+	}
+	defer f.Close()
+
+	var ignores []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if cleaned := cleanExclude(line); cleaned != "" {
+			ignores = append(ignores, cleaned)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", svIgnoreName, err)
+	}
+	return ignores, nil
+}
+
+// cleanExclude normalises one exclude entry: surrounding whitespace and a
+// leading or trailing slash (e.g. "agents/") do not affect matching.
+func cleanExclude(e string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(e), "/"), "/")
+}
+
+func cleanExcludes(excludes []string) []string {
+	cleaned := make([]string, 0, len(excludes))
+	for _, e := range excludes {
+		if e = cleanExclude(e); e != "" {
+			cleaned = append(cleaned, e)
+		}
+	}
+	return cleaned
 }
 
 // filterModules removes modules that match an entry in excludes, either by

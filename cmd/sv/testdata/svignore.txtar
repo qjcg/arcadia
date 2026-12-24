@@ -1,0 +1,57 @@
+# A repo-root .svignore makes sv skip a module tree completely, with no
+# --exclude flag: bare `sv next --all`, an explicit --path, and changelog
+# generation all ignore it (mirrors the agents/ tree in the arcadia repo,
+# whose imported godog example modules must never be tagged or released).
+exec git init
+exec git config user.email test@example.com
+exec git config user.name "Test User"
+
+cp root_go_mod go.mod
+mkdir exp
+mkdir exp/roubaix
+mkdir ignored
+mkdir ignored/deep
+cp rb_go_mod exp/roubaix/go.mod
+cp ig_go_mod ignored/go.mod
+cp ig_go_mod ignored/deep/go.mod
+cp svignore .svignore
+
+exec git add go.mod exp/roubaix/go.mod ignored/go.mod ignored/deep/go.mod .svignore
+exec git commit -m initial
+exec git tag exp/roubaix/v1.0.0
+
+# Add a feature to the kept and the ignored modules alike
+cp readme_rb exp/roubaix/readme.md
+cp readme_ig ignored/readme.md
+cp readme_ig ignored/deep/readme.md
+exec git add exp/roubaix/readme.md ignored/readme.md ignored/deep/readme.md
+exec git commit -m feat:addfeatures
+
+# Bare --all honours .svignore: no --exclude flag anywhere
+exec sv next --all
+stdout 'exp/roubaix/v1.1.0'
+! stdout 'ignored'
+
+# An explicit --path to an ignored module yields nothing
+exec sv next --path ignored
+! stdout 'ignored'
+! stdout 'v0.1.0'
+
+# --exclude flags still combine with .svignore
+exec sv next --all --exclude exp/roubaix
+! stdout 'exp/roubaix'
+! stdout 'ignored'
+
+-- root_go_mod --
+module github.com/qjcg/arcadia
+-- rb_go_mod --
+module github.com/qjcg/arcadia/exp/roubaix
+-- ig_go_mod --
+module example.com/ignored
+-- svignore --
+# imported example modules: never version, tag, or release these
+ignored/
+-- readme_rb --
+roubaix feature
+-- readme_ig --
+ignored feature
