@@ -5,6 +5,10 @@ name: unkernel-dojo
 # from that export in headless Chrome, offline (no Wisp proxy), under
 # /arcadia/unkernel-dojo/. See exp/unkernel-dojo/README.md.
 #
+# The test job and the stage job run in parallel: stage, export and the
+# (long) Chrome verification do not depend on go test passing, so the
+# workflow wall time is the slower of the two, not their sum.
+#
 # The unkernel-bump workflow dispatches this on its pull request branches,
 # since pull requests opened with GITHUB_TOKEN start no workflows.
 
@@ -34,7 +38,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: exp/unkernel-dojo
@@ -44,13 +48,57 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
+          cache: false
 
-      # mkfs.erofs and fsck.erofs (with zstd) bake Emacs into the 03-emacs
-      # guest image.
-      - name: Install erofs-utils
+      # Per-job Go cache (see pages.yml for why setup-go's shared
+      # cache is not used). The stage job restores this cache's
+      # prefix as a fallback, and vice versa.
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-unkernel-dojo-test-${{ hashFiles('go.work', 'go.work.sum', 'go.mod', 'go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-unkernel-dojo-test-
+            ${{ runner.os }}-go-unkernel-dojo-
+
+      - run: go tool task test
+
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: exp/unkernel-dojo
+    steps:
+      - uses: actions/checkout@v7
+
+      # mkfs.erofs and fsck.erofs (with zstd) bake Emacs into the
+      # 03-emacs guest image. Install in the background behind
+      # setup-go and the cache restores; the wait step replays the
+      # log and checks the exit status before stage needs mkfs.erofs.
+      - name: Install erofs-utils (background)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y erofs-utils
+          nohup bash -c 'sudo apt-get update && sudo apt-get install -y erofs-utils; echo $? > "$1"' _ "$RUNNER_TEMP/erofs-apt.exit" > "$RUNNER_TEMP/erofs-apt.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/erofs-apt.pid"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-unkernel-dojo-stage-${{ hashFiles('go.work', 'go.work.sum', 'go.mod', 'go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-unkernel-dojo-stage-
+            ${{ runner.os }}-go-unkernel-dojo-
 
       # The pinned release's assets, source and npm packages; everything in
       # it is checked against unkernel.json on use.
@@ -59,7 +107,14 @@ jobs:
           path: ~/.cache/unkernel
           key: unkernel-${{ hashFiles('exp/unkernel-dojo/unkernel.json') }}
 
-      - run: go tool task test
+      - name: Wait for erofs-utils install
+        run: |
+          for i in $(seq 1 600); do
+            [ -f "$RUNNER_TEMP/erofs-apt.exit" ] && break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/erofs-apt.log"
+          test "$(cat "$RUNNER_TEMP/erofs-apt.exit" 2>/dev/null)" = "0"
 
       - run: go tool task stage
 

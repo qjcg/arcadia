@@ -9,14 +9,31 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: markdown-links-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   local:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
+      # Scoped cache (see pages.yml): linkcheck's only dependency is
+      # goldmark, so this workflow's cache stays tiny.
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-markdown-links-${{ hashFiles('go.mod', 'go.sum', 'exp/linkcheck/go.mod', 'exp/linkcheck/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-markdown-links-
       - run: go tool task lint:check-links
 
   external:
@@ -24,8 +41,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-markdown-links-${{ hashFiles('go.mod', 'go.sum', 'exp/linkcheck/go.mod', 'exp/linkcheck/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-markdown-links-
       - run: go tool task lint:check-links:external

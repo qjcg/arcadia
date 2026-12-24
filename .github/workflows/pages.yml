@@ -17,10 +17,11 @@ on:
       - exp/**
       # Every stable command in cmd/ gets a landing-page card too.
       - cmd/**
-      # The build's Go tools (esbuild and tsgo) come from the root
-      # module.
+      # The build's Go tools (task, esbuild) come from the root module.
       - go.mod
       - go.sum
+      - go.work
+      - go.work.sum
       - .assets/thomas-cole_1838_dream-of-arcadia.webp
       - .github/workflows/pages.yml
   # Build-only check on pull requests; the deploy job runs on main only.
@@ -34,6 +35,8 @@ on:
       - cmd/*/README.md
       - go.mod
       - go.sum
+      - go.work
+      - go.work.sum
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -42,35 +45,81 @@ permissions:
   pages: write
   id-token: write
 
-# One deployment at a time; let a running deploy finish rather than cancel it.
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # A newer push supersedes a running build; only the deploy below
+    # is serialised without cancellation.
+    concurrency:
+      group: pages-build-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
+
+      # mkfs.erofs and fsck.erofs (with zstd) bake Emacs into the 03-emacs
+      # guest image. Install in the background behind setup-go, the Go
+      # cache restore, and the game and billy builds; the wait step
+      # below replays the log and checks the exit status before the
+      # dojo stage needs mkfs.erofs.
+      - name: Install erofs-utils (background)
+        run: |
+          nohup bash -c 'sudo apt-get update && sudo apt-get install -y erofs-utils; echo $? > "$1"' _ "$RUNNER_TEMP/erofs-apt.exit" > "$RUNNER_TEMP/erofs-apt.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/erofs-apt.pid"
 
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
+          cache: false
 
-      # mkfs.erofs and fsck.erofs (with zstd) bake Emacs into the 03-emacs
-      # guest image.
-      - name: Install erofs-utils
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y erofs-utils
+      # Per-workflow Go cache. setup-go's cache is shared across
+      # workflows under one key, so the first job to save it (usually
+      # the short Release job) determines its contents for everyone:
+      # Pages re-downloaded and recompiled dependencies every run
+      # despite a cache hit. Scope the key to this workflow instead.
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-pages-${{ hashFiles('go.work', 'go.work.sum', 'go.mod', 'go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-pages-
+
+      # The pinned unkernel release's assets, source and npm packages;
+      # everything in it is checked against unkernel.json on use.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/unkernel
+          key: unkernel-${{ hashFiles('exp/unkernel-dojo/unkernel.json') }}
 
       - uses: actions/configure-pages@v6
         if: github.event_name != 'pull_request'
 
-      - run: go tool task -t site/Taskfile.yaml build
+      - name: Build Under the Bridge
+        run: go tool task -t site/Taskfile.yaml build:game
+
+      - name: Build Billy Bear
+        run: go tool task -t site/Taskfile.yaml build:billy
+
+      - name: Wait for erofs-utils install
+        run: |
+          for i in $(seq 1 600); do
+            [ -f "$RUNNER_TEMP/erofs-apt.exit" ] && break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/erofs-apt.log"
+          test "$(cat "$RUNNER_TEMP/erofs-apt.exit" 2>/dev/null)" = "0"
+
+      - name: Build the Unkernel Dojo
+        run: go tool task -t site/Taskfile.yaml build:dojo
+
+      - name: Assemble the site
+        run: go tool task -t site/Taskfile.yaml assemble
 
       - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
         with:
           path: _site
 
@@ -78,6 +127,12 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One deployment at a time; let a running deploy finish rather
+    # than cancel it.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -37,6 +37,19 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
+          cache: false
+
+      # Scoped cache (see pages.yml for why setup-go's shared cache
+      # is not used).
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-unkernel-bump-${{ hashFiles('go.work', 'go.work.sum', 'go.mod', 'go.sum', 'exp/unkernel-dojo/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-unkernel-bump-
 
       - id: bump
         working-directory: exp/unkernel-dojo
