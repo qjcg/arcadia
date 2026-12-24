@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 2a2592c - add genuine 6502 NES ROM game and browser player
 
 ### Changed
+- 7418592 - remove Player 1 press start badge
 - 333c659 - Bump go deps
 - 9768824 - Bump golangci-lint and betterleaks
 - a2e4b2a - Remove bun examples (unused)
