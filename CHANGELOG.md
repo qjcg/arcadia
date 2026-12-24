@@ -5,13 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v1.0.0] - 2026-12-23
+## [v1.0.0] - 2026-12-24
 
 ### Added
+- 1fe8e1c - port terminal fractal viewer to Blood
 - 1b6a855 - replace 2D NROM game with BX3D-style 3D MMC5 NES ROM
 - 2a2592c - add genuine 6502 NES ROM game and browser player
 
 ### Changed
+- db84303 - Remove module-specific details from exp/README.md
 - 92d6b46 - Update go deps
 - 02859de - trigger Pages build check on exp/billy-bear/** PR changes
 - 15a8564 - point at the dojo README's Pages section
