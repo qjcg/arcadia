@@ -7,8 +7,7 @@ github.com/chromedp/chromedp v0.24.8/go.mod h1:hbK42YeL5ZGITwaX49ro9A1DEWaE3wIPk
 github.com/coder/websocket v1.8.17 h1:nA5x7JVYEZI8GU0EG97skw9fhLA7pmsODOSM8En1JdU=
 github.com/coder/websocket v1.8.17/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=
-github.com/dlclark/regexp2/v2 v2.16.0 h1:4YNQCnh9Pys5cl27TBo3pzE8ln4/kQrBd7EeeOF56sM=
-github.com/dlclark/regexp2/v2 v2.16.0/go.mod h1:avUrQvPaLz2DrFNHJF0taWAFFX2C1GMSSoeiqFjcBmU=
+github.com/dlclark/regexp2/v2 v2.16.1 h1:jyhnfv1e//R3oKu5I35hx2k3BdCHfz/KpW6+B/a5WrY=
 github.com/dop251/goja v0.0.0-20261223123501-64379e7a99cb h1:YfNwNaX3R6aoj4uPgnduVRNNihlqN7Mpz5HncOa38+Y=
 github.com/dop251/goja v0.0.0-20261223123501-64379e7a99cb/go.mod h1:L1yoLBco9M3b2Gdh1UZHg+BIePeAdV1bwknaLLxAgoc=
 github.com/evanw/esbuild v0.28.2 h1:A2uETn4jrQTcXaT/shwTDTYBxDjl7fV7nXmUrJxfA2w=

@@ -8,7 +8,7 @@ require (
 )
 
 require (
-	github.com/dlclark/regexp2/v2 v2.16.0 // indirect
+	github.com/dlclark/regexp2/v2 v2.16.1 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
 	github.com/goccy/go-yaml v1.19.3-0.20260407131736-edee2f91616c // indirect
 	github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b // indirect
