@@ -2,6 +2,7 @@ package semver
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/qjcg/arcadia/cmd/sv/internal/git"
@@ -43,6 +44,11 @@ func PendingRelease(root, mName string, allModuleNames []string, defaultPatch bo
 	if err != nil {
 		return nil, err
 	}
+
+	// Drop commits scoped to a different module (e.g. feat(unkernel-dojo)!):
+	// the scope declares the change belongs to that module, even if the
+	// commit also touches this module's plumbing files such as go.mod.
+	commits = dropOtherModuleScopedCommits(commits, mName, allModuleNames)
 
 	// CommitsSince does not populate Short; derive it from the full hash so
 	// changelog entries render the abbreviated hash like other entries.
@@ -99,6 +105,64 @@ func firstUnusedVersion(candidate, mName string, existing []string) (string, err
 		}
 	}
 	return candidate, nil
+}
+
+// dropOtherModuleScopedCommits removes commits whose conventional-commit
+// scope names a different module, by full module path or by basename
+// ("unkernel-dojo" for exp/unkernel-dojo). Such commits belong to that
+// module's release, even if they also touch this module's plumbing files
+// (go.mod, go.work). Commits scoped to this module, unscoped, or scoped to
+// no known module are kept and remain subject to the file-based heuristics
+// in CalculateNext.
+func dropOtherModuleScopedCommits(commits []git.CommitInfo, mName string, allModuleNames []string) []git.CommitInfo {
+	other := make(map[string]bool)
+	for _, n := range allModuleNames {
+		if n == mName || n == "." {
+			continue
+		}
+		other[n] = true
+		other[path.Base(n)] = true
+	}
+	// A scope naming this module counts here, even if another module
+	// shares its basename.
+	delete(other, mName)
+	delete(other, path.Base(mName))
+	if len(other) == 0 {
+		return commits
+	}
+
+	var filtered []git.CommitInfo
+	for _, c := range commits {
+		if scope := commitScope(c.Message); scope != "" && other[scope] {
+			continue
+		}
+		filtered = append(filtered, c)
+	}
+	return filtered
+}
+
+// commitScope extracts the scope from a conventional-commit subject of the
+// form "type(scope): ..." or "type(scope)!: ...", lowercased. It returns ""
+// when the subject has no well-formed scope.
+func commitScope(msg string) string {
+	open := strings.Index(msg, "(")
+	if open <= 0 {
+		return ""
+	}
+	for _, r := range msg[:open] { // type must be letters only
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return ""
+		}
+	}
+	rest := msg[open+1:]
+	before, after, ok := strings.Cut(rest, ")")
+	if !ok {
+		return ""
+	}
+	if after := after; !strings.HasPrefix(after, ":") && !strings.HasPrefix(after, "!:") {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(before))
 }
 
 // LatestNonRetractedTag returns the latest tag for a module, skipping retracted versions.

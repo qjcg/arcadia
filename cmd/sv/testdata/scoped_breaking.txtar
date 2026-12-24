@@ -1,0 +1,91 @@
+# Test that a breaking change scoped to a submodule does not bump the root
+# module, even when the commit also touches root plumbing files (go.mod).
+#
+# Scenario mirroring arcadia: feat(unkernel-dojo)! touched only
+# exp/unkernel-dojo/** plus a root go.mod tidy shuffle, yet recomputed the
+# root's next version as a major bump. The scope declares the change belongs
+# to the submodule, so root must ignore it; the submodule itself must not.
+
+exec git init
+exec git config user.email test@example.com
+exec git config user.name "Test User"
+
+# Root module at v0.1.0.
+cp root_go_mod_010 go.mod
+exec git add go.mod
+exec git commit -m initial
+exec git tag v0.1.0
+
+# Submodule x/mod at v0.1.0.
+mkdir x
+mkdir x/mod
+cp sub_go_mod x/mod/go.mod
+cp sub_main_010 x/mod/main.go
+exec git add x/mod
+exec git commit -m 'feat(sub): add module'
+exec git tag x/mod/v0.1.0
+
+# Submodule-scoped breaking commit that also touches root go.mod.
+cp sub_main_020 x/mod/main.go
+cp root_go_mod_011 go.mod
+exec git add x/mod/main.go go.mod
+exec git commit -m 'feat(mod)!: redo api'
+
+# Root must see no bump from the submodule-scoped breaking commit.
+exec sv next
+! stdout 'v[0-9]'
+
+# A genuine root feat then minor-bumps root (v0.1.0 -> v0.2.0), not major.
+cp root_main_010 main.go
+exec git add main.go
+exec git commit -m 'feat: root feature'
+
+exec sv next
+stdout '^v0.2.0$'
+
+# The submodule itself does count its scoped breaking commit.
+exec sv next -p x/mod
+stdout '^x/mod/v1.0.0$'
+
+# A scope naming no known module falls back to the file-based heuristic:
+# a breaking root commit still major-bumps root.
+cp root_main_020 main.go
+exec git add main.go
+exec git commit -m 'feat(site)!: root break'
+
+exec sv next
+stdout '^v1.0.0$'
+
+-- root_go_mod_010 --
+module example.com/m
+go 1.21
+
+-- root_go_mod_011 --
+module example.com/m
+go 1.21
+// plumbing shuffle
+
+-- sub_go_mod --
+module example.com/m/x/mod
+go 1.21
+
+-- sub_main_010 --
+package x
+
+func A() {}
+
+-- sub_main_020 --
+package x
+
+func B() {}
+
+-- root_main_010 --
+package main
+
+func main() {}
+
+-- root_main_020 --
+package main
+
+func main() {}
+func BreakingRoot() {}

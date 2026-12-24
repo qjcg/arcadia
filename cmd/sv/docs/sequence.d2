@@ -57,6 +57,8 @@ perModule: For each selected module {
   semver -> semver: "LatestNonRetractedTag(tags, retracts)"
   semver -> repo: "git log <latestTag>..HEAD -- <paths> (CommitsSince)"
   repo -> semver: "commits: hash, subject (+ files at root)" {class: reply}
+  semver -> semver: "dropOtherModuleScopedCommits(commits, module)"
+  semver.scopeNote: "type(scope) naming another module: belongs to that module, even if it touches go.mod here" {shape: page}
   semver -> semver: "CalculateNext(tag, commits)"
   semver.pathNote: "Root '.': skip submodule-only commits; '!' counts only with .go/go.mod" {shape: page}
   semver.bumpNote: "feat=minor, fix=patch, BREAKING=major; no tag=v0.1.0; --default-patch=patch" {shape: page}
