@@ -197,7 +197,9 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
 	github.com/gobwas/glob v0.2.3 // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
+	github.com/goccy/go-linux v0.3.0 // indirect
 	github.com/goccy/go-yaml v1.19.3-0.20260407131736-edee2f91616c // indirect
+	github.com/goccy/linuxwasm2go v0.4.0 // indirect
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/gofrs/flock v0.13.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
@@ -475,6 +477,7 @@ tool (
 	github.com/editorconfig-checker/editorconfig-checker/v3/cmd/editorconfig-checker
 	github.com/evilmartians/lefthook/v2
 	github.com/go-task/task/v3/cmd/task
+	github.com/goccy/go-linux/cmd/golinux
 	github.com/microsoft/typescript-go/cmd/tsgo
 	github.com/padiazg/go-crap
 	github.com/qjcg/arcadia/cmd/sv
