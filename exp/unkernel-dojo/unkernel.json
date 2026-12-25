@@ -1,7 +1,7 @@
 {
   "repo": "pithings/unkernel",
-  "tag": "v0.3.0-261208-e33fa0c",
-  "commit": "e33fa0cd7c874eda0f3d586eb58832b14ccea7b1",
-  "sourceSha256": "b79d64cf90b99daaa9f30f8855abe538df1a27da962289424f4e015031b7e373",
-  "pageSha256": "5ae619022953583fcabff69b179d9e9b0b854cf0247bef8df08e6e6c8889fcf8"
+  "tag": "v0.3.0-261211-8c60aa6",
+  "commit": "8c60aa603a3e57e385b2abc7217702faf9a6cf81",
+  "sourceSha256": "007b34370ac4c6376f071da8b91fd16b6307edaed3bf1ee2a5078e5fb0653d24",
+  "pageSha256": "a8691bc82e563fbdca53b95a6176e115b5440c070c293dd88954c45f7a9a8362"
 }
