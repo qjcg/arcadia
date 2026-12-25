@@ -6,3 +6,4 @@ bin/
 _site/
 tailwindcss
 .agents/skills
+*.com

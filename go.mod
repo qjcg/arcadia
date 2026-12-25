@@ -48,6 +48,7 @@ require (
 	github.com/GiGurra/boa v1.0.31 // indirect
 	github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric v0.63.0 // indirect
 	github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapping v0.63.0 // indirect
+	github.com/JairusSW/go-ape v0.4.0 // indirect
 	github.com/Ladicle/tabwriter v1.0.0 // indirect
 	github.com/MadAppGang/httplog v1.3.0 // indirect
 	github.com/MakeNowJust/heredoc v1.0.0 // indirect
@@ -468,6 +469,7 @@ tool (
 	filippo.io/age/cmd/age-inspect
 	filippo.io/age/cmd/age-keygen
 	filippo.io/age/cmd/age-plugin-batchpass
+	github.com/JairusSW/go-ape/cmd/go-ape
 	github.com/benbjohnson/litestream/cmd/litestream
 	github.com/cli/cli/v2/cmd/gh
 	github.com/editorconfig-checker/editorconfig-checker/v3/cmd/editorconfig-checker
