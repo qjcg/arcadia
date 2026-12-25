@@ -5,15 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.58.0] - 2026-12-25
+
+### Added
+- 8687cb6 - Add pavona-blood port
+- 4eda920 - Add go-ape as a go tool
+
+### Changed
+- 1d0fe05 - Bump blood version
+
 ## [v0.57.2] - 2026-12-25
 
 ### Changed
-- 31ab62a - Remove redundant go.mod retract line
-- 1ac1359 - Update go deps
-- ef44347 - Update go.work.sum
+- 31ab62aa - Remove redundant go.mod retract line
+- 1ac13592 - Update go deps
+- ef44347b - Update go.work.sum
 
 ### Fixed
-- ce577ab - make unkernel-bump PR creation idempotent
+- ce577ab3 - make unkernel-bump PR creation idempotent
 
 ## [v0.57.1] - 2026-12-24
 
