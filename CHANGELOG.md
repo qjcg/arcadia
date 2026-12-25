@@ -5,14 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.57.2] - 2026-12-25
+
+### Changed
+- 31ab62a - Remove redundant go.mod retract line
+- 1ac1359 - Update go deps
+- ef44347 - Update go.work.sum
+
+### Fixed
+- ce577ab - make unkernel-bump PR creation idempotent
+
 ## [v0.57.1] - 2026-12-24
 
 ### Changed
-- 8385e36 - per-workflow Go caches, split dojo job, overlap apt
-- eb05bc7 - type-check in its own workflow
+- 8385e361 - per-workflow Go caches, split dojo job, overlap apt
+- eb05bc79 - type-check in its own workflow
 
 ### Fixed
-- f582595 - never release the agents/ tree
+- f5825955 - never release the agents/ tree
 
 ## [v0.57.0] - 2026-12-24
 

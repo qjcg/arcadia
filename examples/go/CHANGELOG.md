@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [unreleased]
 
 ### Changed
+- 1ac13592 - Update go deps
 - 333c6598 - Bump go deps
 
 ## [v0.1.7] - 2026-12-23
