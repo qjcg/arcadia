@@ -69,15 +69,25 @@ jobs:
           COMPARE: ${{ steps.bump.outputs.compare }}
         run: |
           branch="unkernel-bump/$TAG"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "$branch already exists"
+          existing_pr=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing_pr" ]; then
+            echo "$branch already has open PR #$existing_pr"
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git commit -am "chore(unkernel-dojo): bump unkernel to $TAG"
-          git push origin "$branch"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            # A prior run pushed the bump branch but failed before
+            # opening its PR (e.g. Actions was not permitted to
+            # create PRs). Open the PR for the pushed branch
+            # instead of orphaning it; any fixup commits pushed
+            # to it are preserved by not pushing again.
+            echo "$branch exists with no open PR; opening one"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$branch"
+            git commit -am "chore(unkernel-dojo): bump unkernel to $TAG"
+            git push origin "$branch"
+          fi
           body=$(cat <<BODY
           Pins [pithings/unkernel $TAG](https://github.com/pithings/unkernel/releases/tag/$TAG)
           (commit \`$COMMIT\`, Linux $LINUX) in \`exp/unkernel-dojo/unkernel.json\`,
