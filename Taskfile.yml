@@ -35,7 +35,7 @@ tasks:
     cmds:
       - echo TODO
 
-  clean: rm -rf bin/
+  clean: rm -rf bin/ _site
 
 
   ######################################################################
