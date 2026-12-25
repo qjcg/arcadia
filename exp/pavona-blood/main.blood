@@ -1,0 +1,745 @@
+// Command line and program entry, mirroring the cobra CLI of
+// `exp/pavona` (boa-generated): no arguments prints the coral
+// help to stdout, `new <template> [name]` hydrates a project,
+// `list`/`ls` enumerates the built-ins, `--version`/`-v` prints
+// the version banner, and the hidden `__complete` protocol is
+// answered for shell completion. Usage errors print the
+// command's usage block to stderr followed by `Error: <msg>`
+// and exit 1, as cobra does. The `completion` script command
+// and Huh's interactive form widgets have no Blood port (see
+// `prompt.blood` for the line-prompt substitute).
+namespace pavona
+
+/// The release version, as `--version` prints it.
+pub const VERSION: str = "0.1.0"
+
+/// The one-line version banner.
+pub const BANNER: str = "pavona version ${VERSION}"
+
+/// The pavona coral, one line per row (padded out by
+/// `coral_art` to the widest row, as lipgloss does).
+const ART: str = r#"          .  .  .
+       .-' \ | / '-.
+      /     \|/     \\
+   .-'   .---|---.   '-.
+  /    .'    |    '.    \\
+ '-----'     |     '-----'
+             |
+             |"#
+
+/// The coral art in coral (`#FF7F50`-ish RGB 255;127;80), each
+/// line padded to the widest row's width: byte-for-byte the Go
+/// help's `Long` banner.
+pub fn coral_art() -> str {
+    let width: u64 = 26
+    let out: str = ""
+    for line in ART.split("\n") {
+        out.push("\u{1b}[38;2;255;127;80m")
+        out.push(line)
+        out.push("\u{1b}[m")
+        let pad: u64 = width - line.len()
+        let k: u64 = 0
+        while k < pad {
+            out.push(" ")
+            k += 1
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// The available-commands block shared by the root help and
+/// the usage printed on root errors.
+const COMMANDS_BLOCK: str = """
+Usage:
+  pavona [flags]
+  pavona [command]
+
+Available Commands:
+  completion  Generate the autocompletion script for the specified shell
+  help        Help about any command
+  list        List available templates
+  new         Create a project from a template
+
+Flags:
+  -h, --help[=true|false]      help for pavona
+  -v, --version[=true|false]   version for pavona
+
+Use "pavona [command] --help" for more information about a command.
+"""
+
+/// The full root help: coral art, the long description, then
+/// the commands block. Printed for no args and `--help`.
+pub fn root_help() -> str {
+    "${coral_art()}\nCreate projects from built-in or local templates.\n\n${COMMANDS_BLOCK}\n"
+}
+
+/// The `new` command's usage (also its `--help`, preceded by
+/// its short description there).
+const NEW_USAGE: str = """
+Usage:
+  pavona new <template> [name] [flags]
+
+Flags:
+  -o, --output string        Output directory (default: derived from project name) (default "")
+  -n, --name string          Project name (skips the name prompt if provided) (default "")
+  -q, --quiet[=true|false]   Non-interactive mode — use defaults (default false)
+  -h, --help[=true|false]    help for new
+"""
+
+/// `pavona new --help`.
+pub const NEW_HELP: str = "Create a project from a template\n\n${NEW_USAGE}\n"
+
+/// The `list` command's usage (errors) and `--help` body.
+const LIST_USAGE: str = """
+Usage:
+  pavona list [flags]
+
+Aliases:
+  list, ls
+
+Flags:
+  -h, --help[=true|false]   help for list
+"""
+
+/// `pavona list --help`.
+pub const LIST_HELP: str = "List available templates\n\n${LIST_USAGE}\n"
+
+/// `pavona help --help`.
+pub const HELP_HELP: str = """
+Help provides help for any command in the application.
+Simply type pavona help [path to command] for full details.
+
+Usage:
+  pavona help [command] [flags]
+
+Flags:
+  -h, --help[=true|false]   help for help
+"""
+
+/// `pavona completion --help` (the script subcommands
+/// themselves are not ported; see `run_completion`).
+const COMPLETION_HELP: str = """
+Generate the autocompletion script for pavona for the specified shell.
+See each sub-command's help for details on how to use the generated script.
+
+Usage:
+  pavona completion [command]
+
+Available Commands:
+  bash        Generate the autocompletion script for bash
+  fish        Generate the autocompletion script for fish
+  powershell  Generate the autocompletion script for PowerShell
+  zsh         Generate the autocompletion script for zsh
+
+Flags:
+  -h, --help[=true|false]   help for completion
+"""
+
+/// Splits a `--name=value` argument at the first `=`.
+priv fn split_eq(arg: str) -> (str, Option<str>) {
+    let bs: [u8] = arg
+    let n: u64 = bs.len()
+    let i: u64 = 0
+    while i < n {
+        if bs[i] == 61u8 {
+            return (arg[0..i].clone(), .Some(arg[i + 1..].clone()))
+        }
+        i += 1
+    }
+    (arg.clone(), .None)
+}
+
+/// Parses a boolean flag value (`true`, `false`, `1`, `0`, …).
+priv fn parse_bool_flag(v: str) -> Option<bool> {
+    match v {
+        "true" | "t" | "T" | "TRUE" | "True" | "1" => .Some(true),
+        "false" | "f" | "F" | "FALSE" | "False" | "0" => .Some(false),
+        _ => .None,
+    }
+}
+
+/// A boolean flag's value: its `=value` when given, else true.
+priv fn bool_value(eq: Option<str>, flag: str) -> Result<bool, str> {
+    match eq {
+        .Some(v) => match parse_bool_flag(v) {
+            .Some(b) => .Ok(b),
+            .None => .Err(
+                "invalid argument \"${v}\" for \"${flag}\" flag: strconv.ParseBool: parsing \"${v}\": invalid syntax".clone(),
+            ),
+        },
+        .None => .Ok(true),
+    }
+}
+
+/// A short-hand byte as display text (ASCII letters/digits and
+/// a few punctuation marks; `?` otherwise).
+priv fn short_char(b: u8) -> str {
+    match b {
+        104u8 => "h",
+        111u8 => "o",
+        110u8 => "n",
+        113u8 => "q",
+        118u8 => "v",
+        _ => {
+            if b >= 32u8 && b < 127u8 {
+                let s: str = ""
+                s.push_byte(b)
+                s
+            } else {
+                "?"
+            }
+        }
+    }
+}
+
+/// A parsed `new` command line.
+pub struct NewArgs {
+    pub template: str,
+    pub name: str,
+    pub output: str,
+    pub quiet: bool,
+    pub help: bool,
+}
+
+/// Parses `new` arguments: `-o/--output`, `-n/--name` values,
+/// `-q/--quiet` and `-h/--help` booleans (short clusters and
+/// `=value` forms included, pflag-style), and 1–2 positionals.
+/// Errors are cobra's messages, without the usage block.
+pub fn parse_new_args(args: Vec<str>) -> Result<NewArgs, str> {
+    let out = NewArgs {
+        template: "", name: "", output: "",
+        quiet: false, help: false,
+    }
+    let positionals: Vec<str> = []
+    let seen_dd: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg: str = args[i].clone()
+        if seen_dd {
+            positionals.push(arg.clone())
+        } else if arg == "--" {
+            seen_dd = true
+        } else if !arg.starts_with("-") || arg == "-" {
+            positionals.push(arg.clone())
+        } else if arg.starts_with("--") {
+            let (name, eq) = split_eq(arg)
+            if name == "--help" {
+                match bool_value(eq, "--help") {
+                    .Ok(b) => out.help = b,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name == "--quiet" {
+                match bool_value(eq, "--quiet") {
+                    .Ok(b) => out.quiet = b,
+                    .Err(e) => return .Err(e),
+                }
+            } else if name == "--output" || name == "--name" {
+                let value: str = match eq {
+                    .Some(v) => v,
+                    .None => {
+                        if i + 1 >= args.len() {
+                            return .Err(
+                                "flag needs an argument: $name".clone(),
+                            )
+                        }
+                        i += 1
+                        args[i].clone()
+                    }
+                }
+                if name == "--output" {
+                    out.output = value
+                } else {
+                    out.name = value
+                }
+            } else {
+                return .Err("unknown flag: $name".clone())
+            }
+        } else {
+            // Short cluster, e.g. `-q`, `-odir`, `-qn name`.
+            let bs: [u8] = arg
+            let ci: u64 = 1
+            while ci < bs.len() {
+                let c: u8 = bs[ci]
+                let rest: str = arg[ci + 1..].clone()
+                if c == 104u8 {
+                    if rest.starts_with("=") {
+                        match bool_value(
+                            .Some(rest[1..].clone()), "-h",
+                        ) {
+                            .Ok(b) => out.help = b,
+                            .Err(e) => return .Err(e),
+                        }
+                        ci = bs.len()
+                    } else {
+                        out.help = true
+                        ci += 1
+                    }
+                } else if c == 113u8 {
+                    if rest.starts_with("=") {
+                        match bool_value(
+                            .Some(rest[1..].clone()), "-q",
+                        ) {
+                            .Ok(b) => out.quiet = b,
+                            .Err(e) => return .Err(e),
+                        }
+                        ci = bs.len()
+                    } else {
+                        out.quiet = true
+                        ci += 1
+                    }
+                } else if c == 111u8 || c == 110u8 {
+                    let value: str = if rest.starts_with("=") {
+                        rest[1..].clone()
+                    } else if !rest.is_empty() {
+                        rest.clone()
+                    } else if i + 1 < args.len() {
+                        i += 1
+                        args[i].clone()
+                    } else {
+                        return .Err(
+                            "flag needs an argument: '${short_char(c)}' in $arg".clone(),
+                        )
+                    }
+                    if c == 111u8 {
+                        out.output = value
+                    } else {
+                        out.name = value
+                    }
+                    ci = bs.len()
+                } else {
+                    return .Err(
+                        "unknown shorthand flag: '${short_char(c)}' in $arg".clone(),
+                    )
+                }
+            }
+            if arg.len() == 1u64 { positionals.push(arg.clone()) }
+        }
+        i += 1
+    }
+    if !out.help && (positionals.is_empty() || positionals.len() > 2u64) {
+        return .Err(
+            "accepts between 1 and 2 arg(s), received ${positionals.len()}".clone(),
+        )
+    }
+    if positionals.is_empty() { return .Ok(out) }
+    out.template = positionals[0].clone()
+    // The optional positional name: fills name and output
+    // independently when their flags were not given.
+    if positionals.len() == 2u64 {
+        if out.output.is_empty() { out.output = positionals[1].clone() }
+        if out.name.is_empty() { out.name = positionals[1].clone() }
+    }
+    .Ok(out)
+}
+
+/// Parses `list` arguments: only `-h/--help` is a flag; any
+/// positional is cobra's `unknown command "…" for "pavona
+/// list"` error. Returns whether help was requested.
+pub fn parse_list_args(args: Vec<str>) -> Result<bool, str> {
+    let help: bool = false
+    for arg in args {
+        if arg == "--help" || arg == "-help" || arg == "-h" {
+            help = true
+        } else if arg.starts_with("--help=") {
+            let v: str = arg[7..].clone()
+            match bool_value(.Some(v), "--help") {
+                .Ok(b) => help = b,
+                .Err(e) => return .Err(e),
+            }
+        } else if arg.starts_with("--") {
+            return .Err("unknown flag: ${arg.clone()}".clone())
+        } else if arg.starts_with("-") && arg.len() > 1u64 {
+            return .Err(
+                "unknown shorthand flag: '${short_char(arg_connections_byte(arg))}' in $arg".clone(),
+            )
+        } else {
+            return .Err(
+                "unknown command \"${arg}\" for \"pavona list\"".clone(),
+            )
+        }
+    }
+    .Ok(help)
+}
+
+/// The byte after `-` in a short-flag token (for error text).
+priv fn arg_connections_byte(arg: str) -> u8 {
+    let bs: [u8] = arg
+    if bs.len() > 1u64 { bs[1] } else { 0u8 }
+}
+
+/// What the root flags before any subcommand asked for.
+pub struct RootScan {
+    pub help: bool,
+    pub version: bool,
+    pub rest: Vec<str>,
+}
+
+/// Scans root flags (`-h/--help`, `-v/--version`) up to the
+/// subcommand word; `rest` starts at that word.
+priv fn scan_root(args: Vec<str>) -> Result<RootScan, str> {
+    let scan = RootScan { help: false, version: false, rest: [] }
+    let i: u64 = 0
+    while i < args.len() {
+        let arg: str = args[i].clone()
+        if arg == "--" {
+            i += 1
+            break
+        }
+        let (name, eq) = split_eq(arg)
+        if name == "--help" || name == "-help" {
+            match bool_value(eq, "--help") {
+                .Ok(b) => scan.help = b,
+                .Err(e) => return .Err(e),
+            }
+        } else if name == "--version" || name == "-version" {
+            match bool_value(eq, "--version") {
+                .Ok(b) => scan.version = b,
+                .Err(e) => return .Err(e),
+            }
+        } else if arg.starts_with("-") && !arg.starts_with("--")
+            && arg.len() > 1u64 {
+            // Short cluster of root booleans h/v.
+            let bs: [u8] = arg
+            let ci: u64 = 1
+            while ci < bs.len() {
+                let c: u8 = bs[ci]
+                let rest: str = arg[ci + 1..].clone()
+                if c == 104u8 || c == 118u8 {
+                    let on: bool = if rest.starts_with("=") {
+                        match parse_bool_flag(rest[1..].clone()) {
+                            .Some(b) => b,
+                            .None => {
+                                return .Err(
+                                    "invalid argument \"${rest[1..].clone()}\" for \"-${short_char(c)}\" flag: strconv.ParseBool: parsing \"${rest[1..].clone()}\": invalid syntax".clone(),
+                                )
+                            }
+                        }
+                    } else {
+                        true
+                    }
+                    if c == 104u8 {
+                        scan.help = on
+                    } else {
+                        scan.version = on
+                    }
+                    if rest.starts_with("=") {
+                        ci = bs.len()
+                    } else {
+                        ci += 1
+                    }
+                } else {
+                    return .Err(
+                        "unknown shorthand flag: '${short_char(c)}' in $arg".clone(),
+                    )
+                }
+            }
+        } else if arg.starts_with("-") && arg.len() > 1u64 {
+            return .Err("unknown flag: $name".clone())
+        } else {
+            break
+        }
+        i += 1
+    }
+    let j: u64 = i
+    while j < args.len() {
+        scan.rest.push(args[j].clone())
+        j += 1
+    }
+    .Ok(scan)
+}
+
+/// Writes `text` to stdout, reporting failure as exit code 1.
+priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
+    let r: Option<u8> = try {
+        std.sys.Stdio.write_out(std.bytes.of_str(text))?
+        .Some(0u8)
+    } catch {
+        std.sys.IoError { .. } => .Some(1u8),
+    }
+    r ?? 1
+}
+
+/// Prints a usage block and cobra error line to stderr.
+priv fn usage_error(usage: str, msg: str) -> u8
+needs { std.sys.Stdio } {
+    let block: str = "$usage\n\n"
+    let written: Result<(), str> = try {
+        std.sys.Stdio.write_err_bytes(std.bytes.of_str(block))?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err(""),
+    }
+    let _ = written
+    std.sys.Stdio.eprintln("Error: $msg")
+    1u8
+}
+
+/// Pads `name` to `width` columns (the `%-12s` of `list`).
+priv fn pad_to(name: str, width: u64) -> str {
+    let out: str = name.clone()
+    while out.len() < width {
+        out.push(" ")
+    }
+    out
+}
+
+/// `pavona list`: the built-in registry, %-12s formatted.
+priv fn run_list() -> u8 needs { std.sys.Stdio } {
+    let templates: Vec<BuiltinTemplate> = builtin_templates()
+    if templates.is_empty() {
+        std.sys.Stdio.eprintln("No built-in templates available.")
+        return 0u8
+    }
+    let out: str = "Built-in templates:\n"
+    for t in templates {
+        let desc: str = if t.description.is_empty() {
+            "(no description)"
+        } else {
+            t.description.clone()
+        }
+        out.push("  ${pad_to(t.name, 12)} $desc\n")
+    }
+    write_stdout(out)
+}
+
+/// Runs `pavona new` with parsed arguments.
+priv fn run_new(parsed: NewArgs) -> u8
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let source: TemplateSource = match resolve_template(parsed.template) {
+        .Ok(s) => s,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("Error: $e")
+            if e.starts_with("template ") {
+                std.sys.Stdio.eprintln("")
+                std.sys.Stdio.eprintln("Available built-in templates:")
+                for t in builtin_templates() {
+                    std.sys.Stdio.eprintln("  ${t.name}")
+                }
+            }
+            return 1u8
+        }
+    }
+    let cfg: TemplateConfig = match load_template_config(source) {
+        .Ok(c) => c,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("Error parsing config.cue: $e")
+            return 1u8
+        }
+    }
+    apply_name_override(mut cfg, parsed.name)
+    let values: Map<str, str> = if parsed.quiet {
+        quiet_values(cfg)
+    } else {
+        match prompt_variables(cfg, mut new_line_reader()) {
+            .Ok(v) => v,
+            .Err(e) => {
+                std.sys.Stdio.eprintln("Error: $e")
+                return 1u8
+            }
+        }
+    }
+    let missing: Vec<str> = missing_required(cfg, values)
+    if !missing.is_empty() {
+        let joined: str = std.text.join(missing, ", ")
+        std.sys.Stdio.eprintln("Error: required values missing: $joined")
+        return 1u8
+    }
+    let output: str = parsed.output.clone()
+    if output.is_empty() {
+        output = values.lookup("project_name") ?? ""
+    }
+    if output.is_empty() { output = "output" }
+    let abs_output: str = absolutize(output)
+    match hydrate(move source, abs_output, values) {
+        .Ok(()) => (),
+        .Err(e) => {
+            std.sys.Stdio.eprintln("Error hydrating template: $e")
+            return 1u8
+        }
+    }
+    std.sys.Stdio.eprintln("Created project at $abs_output")
+    0u8
+}
+
+/// One completion candidate: its word and description.
+struct Candidate {
+    word: str,
+    desc: str,
+}
+
+/// The subcommand candidates for root completion.
+priv fn command_candidates(to_complete: str) -> Vec<Candidate> {
+    let all: Vec<Candidate> = [
+        Candidate {
+            word: "completion",
+            desc: "Generate the autocompletion script for the specified shell",
+        },
+        Candidate {
+            word: "help",
+            desc: "Help about any command",
+        },
+        Candidate {
+            word: "list",
+            desc: "List available templates",
+        },
+        Candidate {
+            word: "new",
+            desc: "Create a project from a template",
+        },
+    ]
+    let out: Vec<Candidate> = []
+    for c in all {
+        if c.word.starts_with(to_complete) {
+            out.push(c.clone())
+        }
+    }
+    out
+}
+
+/// Counts positional words among already-typed `new` args
+/// (flag values are miscounted; completion stays useful).
+priv fn count_positionals(args: Vec<str>) -> u64 {
+    let n: u64 = 0
+    for a in args {
+        if !a.starts_with("-") {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Answers the cobra `__complete`/`__completeNoDesc`
+/// protocol: candidates on stdout, `:4` (NoFileComp), and
+/// the directive line on stderr.
+priv fn run_complete(tail: Vec<str>, with_desc: bool) -> u8
+needs { std.sys.Stdio } {
+    let candidates: Vec<Candidate> = []
+    if !tail.is_empty() {
+        let to_complete: str = tail[tail.len() - 1].clone()
+        if tail.len() == 1u64 {
+            candidates = command_candidates(to_complete)
+        } else if tail[0] == "new" {
+            let done: Vec<str> = tail.slice(1, tail.len() - 1)
+            if count_positionals(done) == 0u64 {
+                for t in builtin_templates() {
+                    if t.name.starts_with(to_complete) {
+                        candidates.push(Candidate {
+                            word: t.name.clone(),
+                            desc: t.description.clone(),
+                        })
+                    }
+                }
+            }
+        }
+    }
+    let out: str = ""
+    for c in candidates {
+        if with_desc && !c.desc.is_empty() {
+            out.push("${c.word}\t${c.desc}\n")
+        } else {
+            out.push("${c.word}\n")
+        }
+    }
+    out.push(":4\n")
+    let code: u8 = write_stdout(out)
+    std.sys.Stdio.eprintln(
+        "Completion ended with directive: ShellCompDirectiveNoFileComp",
+    )
+    code
+}
+
+/// The `completion` command: script generation is not
+/// ported (the Blood binary answers `__complete` instead);
+/// its help text is.
+priv fn run_completion(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let asked_help: bool = false
+    for a in args.clone() {
+        if a == "--help" || a == "-h" || a == "-help" {
+            asked_help = true
+        }
+    }
+    if asked_help || args.is_empty() {
+        return write_stdout("${COMPLETION_HELP}\n")
+    }
+    std.sys.Stdio.eprintln(
+        "Error: the completion script command is not available in the Blood build; call `pavona __complete` directly, or use the Go pavona for shell scripts",
+    )
+    1u8
+}
+
+/// The program body inside the host layers: dispatch on the
+/// subcommand word after any root flags.
+priv fn run_main() -> u8
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args: Vec<str> = std.os.args()
+    let scan: RootScan = match scan_root(args) {
+        .Ok(s) => s,
+        .Err(e) => return usage_error(COMMANDS_BLOCK.clone(), e),
+    }
+    if scan.help {
+        return write_stdout(root_help())
+    }
+    if scan.version {
+        return write_stdout("$BANNER\n")
+    }
+    if scan.rest.is_empty() {
+        return write_stdout(root_help())
+    }
+    let cmd: str = scan.rest[0].clone()
+    let tail: Vec<str> = scan.rest.slice(1, scan.rest.len())
+    if cmd == "new" {
+        let parsed: NewArgs = match parse_new_args(tail) {
+            .Ok(p) => p,
+            .Err(e) => return usage_error(NEW_USAGE.clone(), e),
+        }
+        if parsed.help {
+            return write_stdout(NEW_HELP.clone())
+        }
+        run_new(parsed)
+    } else if cmd == "list" || cmd == "ls" {
+        match parse_list_args(tail) {
+            .Ok(want_help) => {
+                if want_help {
+                    write_stdout(LIST_HELP.clone())
+                } else {
+                    run_list()
+                }
+            }
+            .Err(e) => usage_error(LIST_USAGE.clone(), e),
+        }
+    } else if cmd == "help" {
+        let topic: str = if tail.is_empty() { "" } else { tail[0].clone() }
+        if topic == "new" {
+            write_stdout(NEW_HELP.clone())
+        } else if topic == "list" || topic == "ls" {
+            write_stdout(LIST_HELP.clone())
+        } else if topic == "help" {
+            write_stdout("${HELP_HELP}\n")
+        } else if topic == "completion" {
+            write_stdout("${COMPLETION_HELP}\n")
+        } else {
+            // No topic, or an unknown one: cobra shows the
+            // root help either way (exit 0).
+            write_stdout(root_help())
+        }
+    } else if cmd == "__complete" {
+        run_complete(tail, true)
+    } else if cmd == "__completeNoDesc" {
+        run_complete(tail, false)
+    } else if cmd == "completion" {
+        run_completion(tail)
+    } else {
+        usage_error(
+            COMMANDS_BLOCK.clone(),
+            "unknown command \"${cmd}\" for \"pavona\"".clone(),
+        )
+    }
+}
+
+/// The program entry: wire the host layer, then run.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_main()
+    }
+}

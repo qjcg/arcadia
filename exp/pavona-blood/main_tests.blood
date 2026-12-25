@@ -1,0 +1,140 @@
+namespace pavona
+
+fn ok_new(move r: Result<NewArgs, str>) -> NewArgs {
+    match move r {
+        .Ok(a) => a,
+        .Err(_) => NewArgs {
+            template: "", name: "",
+            output: "", quiet: false, help: false,
+        },
+    }
+}
+
+test "parse_new_args.Main.Positionals fill template, name and output" {
+    let a = ok_new(move parse_new_args(["tool", "my-cli"]))
+    assert a.template == "tool" && a.name == "my-cli"
+    assert a.output == "my-cli" && !a.quiet && !a.help
+    let b = ok_new(move parse_new_args(["tool"]))
+    assert b.template == "tool" && b.name == "" && b.output == ""
+}
+
+test "parse_new_args.Main.Flags override positionals independently" {
+    let a = ok_new(move parse_new_args(["tool", "pos", "-o", "outdir"]))
+    assert a.name == "pos" && a.output == "outdir"
+    let b = ok_new(move parse_new_args(["tool", "pos", "--name=flagname"]))
+    assert b.name == "flagname" && b.output == "pos"
+    let c = ok_new(move parse_new_args(["-n", "nm", "-o", "od", "tool"]))
+    assert c.template == "tool" && c.name == "nm" && c.output == "od"
+}
+
+test "parse_new_args.Main.Flag spellings" {
+    let a = ok_new(move parse_new_args(["tool", "-q"]))
+    assert a.quiet
+    let b = ok_new(move parse_new_args(["tool", "--quiet"]))
+    assert b.quiet
+    let c = ok_new(move parse_new_args(["tool", "--quiet=false"]))
+    assert !c.quiet
+    let d = ok_new(move parse_new_args(["tool", "-qn", "nm2"]))
+    assert d.quiet && d.name == "nm2"
+    let e = ok_new(move parse_new_args(["tool", "-oname"]))
+    assert e.output == "name"
+    let f = ok_new(move parse_new_args(["--output=od", "tool", "-q=true"]))
+    assert f.quiet && f.output == "od"
+    let g = ok_new(move parse_new_args(["tool", "--", "-q"]))
+    assert g.template == "tool" && g.name == "-q" && !g.quiet
+}
+
+test "parse_new_args.Main.Help short-circuits arg count" {
+    let a = ok_new(move parse_new_args(["--help"]))
+    assert a.help
+    let b = ok_new(move parse_new_args(["new", "-h"]))
+    assert b.help
+    let c = ok_new(move parse_new_args(["tool", "--help=false"]))
+    assert !c.help && c.template == "tool"
+}
+
+test "parse_new_args.Main.Errors mirror cobra" {
+    assert parse_new_args([]) is .Err(_)
+    match parse_new_args([]) {
+        .Err(e) => assert e.contains("received 0"),
+        .Ok(_) => assert false,
+    }
+    assert parse_new_args(["a", "b", "c"]) is .Err(_)
+    assert parse_new_args(["tool", "--bogus"]) is .Err(_)
+    match parse_new_args(["tool", "--bogus"]) {
+        .Err(e) => assert e.contains("unknown flag: --bogus"),
+        .Ok(_) => assert false,
+    }
+    assert parse_new_args(["tool", "-z"]) is .Err(_)
+    match parse_new_args(["tool", "-z"]) {
+        .Err(e) => assert e.contains("unknown shorthand flag: 'z'"),
+        .Ok(_) => assert false,
+    }
+    assert parse_new_args(["tool", "-o"]) is .Err(_)
+    match parse_new_args(["tool", "-o"]) {
+        .Err(e) => assert e.contains("flag needs an argument: 'o' in -o"),
+        .Ok(_) => assert false,
+    }
+    assert parse_new_args(["tool", "--output"]) is .Err(_)
+    assert parse_new_args(["tool", "--quiet=maybe"]) is .Err(_)
+}
+
+test "parse_list_args.Main.Only help is accepted" {
+    match parse_list_args([]) {
+        .Ok(h) => assert !h,
+        .Err(_) => assert false,
+    }
+    match parse_list_args(["--help"]) {
+        .Ok(h) => assert h,
+        .Err(_) => assert false,
+    }
+    match parse_list_args(["extra"]) {
+        .Err(e) => assert e.contains("unknown command \"extra\" for \"pavona list\""),
+        .Ok(_) => assert false,
+    }
+    assert parse_list_args(["--bogus"]) is .Err(_)
+}
+
+test "scan_root.Main.Root flags before the subcommand" {
+    match scan_root(["--version"]) {
+        .Ok(s) => {
+            assert s.version && !s.help && s.rest.is_empty()
+        }
+        .Err(_) => assert false,
+    }
+    match scan_root(["-v"]) {
+        .Ok(s) => assert s.version,
+        .Err(_) => assert false,
+    }
+    match scan_root(["--help", "new"]) {
+        .Ok(s) => assert s.help && s.rest[0] == "new",
+        .Err(_) => assert false,
+    }
+    match scan_root(["new", "tool"]) {
+        .Ok(s) => {
+            assert !s.help && !s.version
+            assert s.rest.len() == 2u64 && s.rest[1] == "tool"
+        }
+        .Err(_) => assert false,
+    }
+    assert scan_root(["--bogus"]) is .Err(_)
+    match scan_root(["--version=false", "list"]) {
+        .Ok(s) => assert !s.version && s.rest[0] == "list",
+        .Err(_) => assert false,
+    }
+}
+
+test "coral_art.Main.Art is coral-coloured and padded" {
+    let art: str = coral_art()
+    assert art.contains("\u{1b}[38;2;255;127;80m")
+    assert art.contains("---|---.")
+    assert art.contains("'-----'")
+    let help: str = root_help()
+    assert help.contains("Create projects from built-in or local templates.")
+    assert help.contains("pavona [command]")
+    assert help.starts_with("\u{1b}[38;2;255;127;80m")
+    assert help.ends_with("more information about a command.\n")
+    assert BANNER == "pavona version 0.1.0"
+    assert NEW_HELP.contains("--output string")
+    assert LIST_HELP.contains("list, ls")
+}

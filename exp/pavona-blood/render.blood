@@ -1,0 +1,303 @@
+// A renderer for the subset of Go's `text/template` that Pavona
+// templates use (the Go original renders with `missingkey=error`
+// and a `sanitize` function): `{{.field}}` substitution,
+// `{{.field | sanitize}}` and `{{sanitize .field}}` pipelines,
+// `{{ printf "%q" .field }}`, and the `{{-`/`-}}` whitespace
+// trim markers. Anything else is an error, as a Go template
+// parse/execute failure would be.
+namespace pavona
+
+/// The width in bytes of the UTF-8 scalar starting with byte
+/// `b` (1 for ASCII and for stray continuation bytes).
+priv fn scalar_width(b: u8) -> u64 {
+    if b < 128u8 {
+        1u64
+    } else if b < 224u8 {
+        2u64
+    } else if b < 240u8 {
+        3u64
+    } else {
+        4u64
+    }
+}
+
+/// Converts a string to a valid Go package name, as the Go
+/// original's `sanitize`: `-`/`_` become `_`, ASCII letters are
+/// lowercased, digits kept, other ASCII dropped. Non-ASCII
+/// scalars pass through unchanged (the Go original lowercases
+/// them too).
+pub fn sanitize(s: str) -> str {
+    let bs: [u8] = s
+    let n: u64 = bs.len()
+    let out: str = ""
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = bs[i]
+        if b == 45u8 || b == 95u8 {
+            out.push("_")
+            i += 1
+        } else if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+            i += 1
+        } else if (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) {
+            out.push_byte(b)
+            i += 1
+        } else if b >= 128u8 {
+            let w: u64 = scalar_width(b)
+            let end: u64 = if i + w <= n { i + w } else { n }
+            out.push(s[i..end].clone())
+            i = end
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+/// The two lowercase hex digits of a byte value.
+priv fn hex2(v: u64) -> str {
+    let d: str = "0123456789abcdef"
+    let hi: str = d[v / 16u64..v / 16u64 + 1].clone()
+    let lo: str = d[v % 16u64..v % 16u64 + 1].clone()
+    "$hi$lo"
+}
+
+/// Go's `%q` quoting of a string: double quotes around the
+/// value with Go escapes (`\"`, `\\`, `\n`, `\xNN`, …).
+/// Non-ASCII scalars pass through unchanged.
+pub fn go_quote(s: str) -> str {
+    let bs: [u8] = s
+    let n: u64 = bs.len()
+    let out: str = "\""
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = bs[i]
+        if b == 34u8 {
+            out.push("\\\"")
+            i += 1
+        } else if b == 92u8 {
+            out.push("\\\\")
+            i += 1
+        } else if b == 10u8 {
+            out.push("\\n")
+            i += 1
+        } else if b == 13u8 {
+            out.push("\\r")
+            i += 1
+        } else if b == 9u8 {
+            out.push("\\t")
+            i += 1
+        } else if b == 7u8 {
+            out.push("\\a")
+            i += 1
+        } else if b == 8u8 {
+            out.push("\\b")
+            i += 1
+        } else if b == 12u8 {
+            out.push("\\f")
+            i += 1
+        } else if b == 11u8 {
+            out.push("\\v")
+            i += 1
+        } else if b < 32u8 || b == 127u8 {
+            out.push("\\x${hex2(b.to_u64())}")
+            i += 1
+        } else if b >= 128u8 {
+            let w: u64 = scalar_width(b)
+            let end: u64 = if i + w <= n { i + w } else { n }
+            out.push(s[i..end].clone())
+            i = end
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// Whether `b` is template whitespace.
+priv fn is_blank(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+/// The index of the two-byte sequence `a` `b` in `s` at or
+/// after `from`, if any.
+priv fn find_pair(s: str, a: u8, b: u8, from: u64) -> Option<u64> {
+    let bs: [u8] = s
+    let n: u64 = bs.len()
+    let i: u64 = from
+    while i + 1 < n {
+        if bs[i] == a && bs[i + 1] == b { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Drops trailing blank bytes from `s` (the `{{-` trim).
+priv fn rtrim_blanks(s: str) -> str {
+    let bs: [u8] = s
+    let n: u64 = bs.len()
+    let end: u64 = n
+    while end > 0u64 && is_blank(bs[end - 1]) {
+        end -= 1
+    }
+    if end == n { s.clone() } else { s[0..end].clone() }
+}
+
+/// The variable value named `name`, with the Go
+/// `missingkey=error` wording on a miss.
+priv fn lookup_var(vars: Map<str, str>, name: str) -> Result<str, str> {
+    match vars.lookup(name) {
+        .Some(v) => .Ok(v.clone()),
+        .None => .Err("map has no entry for key \"${name}\"".clone()),
+    }
+}
+
+/// Evaluates one `{{…}}` action body (markers already
+/// stripped). `vars` is the whole template data context.
+priv fn eval_action(
+    inner: str, vars: Map<str, str>,
+) -> Result<str, str> {
+    let body: str = inner.trim().clone()
+    if body.is_empty() {
+        return .Err("unsupported template action \"\"")
+    }
+    if body.starts_with("printf ") || body.starts_with("printf\t") {
+        return eval_printf(body, vars)
+    }
+    if body.starts_with("sanitize ") || body.starts_with("sanitize\t") {
+        let arg: str = body[8..].trim().clone()
+        if arg.starts_with(".") {
+            let field: str = arg[1..].trim().clone()
+            return match lookup_var(vars, field) {
+                .Ok(v) => .Ok(sanitize(v)),
+                .Err(e) => .Err(e),
+            }
+        }
+        return .Err("unsupported template action \"${body}\"".clone())
+    }
+    if body.starts_with(".") {
+        // `{{.field}}`, optionally piped: `{{.field | sanitize}}`.
+        let after: str = body[1..].clone()
+        let parts: Vec<str> = after.split("|")
+        let field: str = parts[0].trim().clone()
+        if field.is_empty() || field.contains(" ") || field.contains("\t") {
+            // A bare `.` (the whole context) or a malformed
+            // action: Go would print the map; pavona templates
+            // never do this, so refuse it like a parse error.
+            return .Err("unsupported template action \"${body}\"".clone())
+        }
+        let value: str = match lookup_var(vars, field) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        let pi: u64 = 1
+        while pi < parts.len() {
+            let stage: str = parts[pi].trim().clone()
+            if stage == "sanitize" {
+                value = sanitize(value)
+            } else {
+                return .Err(
+                    "unsupported template action \"${body}\"".clone(),
+                )
+            }
+            pi += 1
+        }
+        return .Ok(value)
+    }
+    .Err("unsupported template action \"${body}\"".clone())
+}
+
+/// Evaluates `printf "%q" .field` actions (the only printf
+/// form pavona templates use).
+priv fn eval_printf(
+    body: str, vars: Map<str, str>,
+) -> Result<str, str> {
+    let rest: str = body[6..].trim().clone()
+    if !rest.starts_with("\"") {
+        return .Err("unsupported template action \"${body}\"".clone())
+    }
+    // Find the closing quote of the format literal.
+    let bs: [u8] = rest
+    let n: u64 = bs.len()
+    let close: u64 = 0
+    let i: u64 = 1
+    while i < n {
+        if bs[i] == 92u8 {
+            i += 1
+        } else if bs[i] == 34u8 {
+            close = i
+            i = n
+        }
+        i += 1
+    }
+    let fmt_lit: str = rest[0..close + 1].clone()
+    let arg: str = rest[close + 1..].trim().clone()
+    if fmt_lit != "\"%q\"" || !arg.starts_with(".") {
+        return .Err("unsupported template action \"${body}\"".clone())
+    }
+    let field: str = arg[1..].trim().clone()
+    match lookup_var(vars, field) {
+        .Ok(v) => .Ok(go_quote(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// Renders template `text` with variable values `vars`:
+/// the `text/template` subset described in the file header.
+/// Rendered paths go through the same renderer.
+pub fn render_template(
+    text: str, vars: Map<str, str>,
+) -> Result<str, str> {
+        let n: u64 = text.len()
+    let out: str = ""
+    let pos: u64 = 0
+    let trim_next_left: bool = false
+    while pos < n {
+        match find_pair(text, 123u8, 123u8, pos) {
+            .Some(open) => {
+                let literal: str = text[pos..open].clone()
+                if trim_next_left {
+                    literal = literal.trim_start().clone()
+                    trim_next_left = false
+                }
+                match find_pair(text, 125u8, 125u8, open + 2) {
+                    .Some(close) => {
+                        let inner: str = text[open + 2..close].clone()
+                        let trim_left: bool = inner.starts_with("-")
+                        if trim_left {
+                            inner = inner[1..].clone()
+                            literal = rtrim_blanks(literal)
+                        }
+                        out.push(literal)
+                        let trim_right: bool = inner.ends_with("-")
+                        let body: str = if trim_right {
+                            inner[0..inner.len() - 1].clone()
+                        } else {
+                            inner.clone()
+                        }
+                        match eval_action(body, vars) {
+                            .Ok(rendered) => out.push(rendered),
+                            .Err(e) => return .Err(e),
+                        }
+                        if trim_right { trim_next_left = true }
+                        pos = close + 2
+                    }
+                    .None => {
+                        return .Err("unclosed template action")
+                    }
+                }
+            }
+            .None => {
+                let tail: str = text[pos..n].clone()
+                if trim_next_left {
+                    tail = tail.trim_start().clone()
+                }
+                out.push(tail)
+                pos = n
+            }
+        }
+    }
+    .Ok(out)
+}

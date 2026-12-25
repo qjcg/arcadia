@@ -1,0 +1,199 @@
+namespace pavona
+
+fn write_file(path: str, content: str) -> bool needs { std.sys.Fs } {
+    let parent: str = try { std.path.parent(path)? } catch {
+        std.NotFound { .. } => "/",
+    }
+    let made: bool = try {
+        std.sys.Fs.make_dir_all(parent)?
+        std.sys.write_text(path, content)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    made
+}
+
+const CUSTOM_CUE: str = """
+package template
+
+name:        "custom"
+description: "A custom template for testing"
+
+variables: {
+\t// Project name
+\tproject_name: string
+
+\t// Greeting message
+\tmessage?: string | *"Hello, World!"
+}
+"""
+
+fn seed_custom_template() -> bool needs { std.sys.Fs } {
+    let ok: bool = true
+    ok = write_file("/tmpl/config.cue", CUSTOM_CUE) && ok
+    ok = write_file(
+        "/tmpl/main.go.tmpl",
+        "package {{.project_name | sanitize}}\n\n// {{.message}}\n",
+    ) && ok
+    ok = write_file(
+        "/tmpl/README.md", "static {{.message}} stays literal\n",
+    ) && ok
+    ok = write_file("/tmpl/sub/config.cue", "nested config kept\n") && ok
+    ok = write_file(
+        "/tmpl/{{.project_name}}/inner.txt.tmpl", "hi {{.message}}\n",
+    ) && ok
+    ok
+}
+
+test "hydrate.Hydrate.Custom template renders and copies" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+        assert seed_custom_template()
+        let vars = vars_of([
+            ("project_name", "My-Proj"), ("message", "Hello, World!"),
+        ])
+        let src: TemplateSource = match resolve_template("/tmpl") {
+            .Ok(s) => s,
+            .Err(_) => .Local(""),
+        }
+        match hydrate(move src, "/out", vars) {
+            .Ok(()) => (),
+            .Err(_) => assert false,
+        }
+        let main_go: str = std.sys.Fs.read_text("/out/main.go")?
+        assert main_go.contains("package my_proj")
+        assert main_go.contains("// Hello, World!")
+        let readme: str = std.sys.Fs.read_text("/out/README.md")?
+        assert readme == "static {{.message}} stays literal\n"
+        assert !std.sys.Fs.exists("/out/config.cue")?
+        let nested: str = std.sys.Fs.read_text("/out/sub/config.cue")?
+        assert nested == "nested config kept\n"
+        let inner: str = std.sys.Fs.read_text("/out/My-Proj/inner.txt")?
+        assert inner == "hi Hello, World!\n"
+        assert !std.sys.Fs.exists("/out/My-Proj/inner.txt.tmpl")?
+    }
+}
+
+test "hydrate.Hydrate.Binary files copy byte-for-byte" {
+    provide { std.sys.MemFs } {
+        assert write_file(
+            "/tmpl2/config.cue",
+            "package template\nname: \"b\"\ndescription: \"b\"\nvariables: {\n\t// Project name\n\tproject_name: string\n}\n",
+        )
+        std.sys.Fs.make_dir_all("/tmpl2")?
+        std.sys.Fs.write("/tmpl2/blob.bin", [0u8, 255u8, 10u8, 65u8])?
+        let vars = vars_of([("project_name", "p")])
+        match hydrate(.Local("/tmpl2"), "/binout", vars) {
+            .Ok(()) => (),
+            .Err(_) => assert false,
+        }
+        let back: Vec<u8> = std.sys.Fs.read("/binout/blob.bin")?
+        assert back.len() == 4u64
+        assert back[0] == 0u8 && back[1] == 255u8 && back[3] == 65u8
+    }
+}
+
+test "hydrate.Hydrate.Non-empty output is refused" {
+    provide { std.sys.MemFs } {
+        assert write_file("/busy/dummy.txt", "content")
+        let vars = vars_of([("project_name", "p")])
+        let r = hydrate(.Local("/tmpl2"), "/busy", vars)
+        assert r is .Err(_)
+        match r {
+            .Err(e) => assert e.contains("exists and is not empty"),
+            .Ok(()) => assert false,
+        }
+    }
+}
+
+test "hydrate.Hydrate.Missing template key fails" {
+    provide { std.sys.MemFs } {
+        assert write_file(
+            "/tmpl3/config.cue",
+            "package template\nname: \"b\"\ndescription: \"b\"\nvariables: {\n\t// Project name\n\tproject_name: string\n}\n",
+        )
+        assert write_file("/tmpl3/bad.txt.tmpl", "{{.nope}}")
+        let vars = vars_of([("project_name", "p")])
+        let r = hydrate(.Local("/tmpl3"), "/badout", vars)
+        assert r is .Err(_)
+        match r {
+            .Err(e) => assert e.contains("nope"),
+            .Ok(()) => assert false,
+        }
+    }
+}
+
+test "hydrate.Resolve.Built-in, path, missing and bare dir" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+        match resolve_template("tool") {
+            .Ok(.Builtin(t)) => assert t.name == "tool",
+            _ => assert false,
+        }
+        match resolve_template("nope-not-a-template") {
+            .Err(e) => assert e.contains("not found"),
+            .Ok(_) => assert false,
+        }
+        std.sys.Fs.make_dir_all("/bare")?
+        match resolve_template("/bare") {
+            .Err(e) => assert e.contains("has no config.cue"),
+            .Ok(_) => assert false,
+        }
+    }
+}
+
+test "hydrate.Resolve.XDG data directory" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Env.Fixed(
+            std.sys.EnvMap.from([("XDG_DATA_HOME", "/xdg")])?,
+        ),
+    } {
+        assert write_file(
+            "/xdg/pavona/templates/myt/config.cue", CUSTOM_CUE,
+        )
+        match resolve_template("myt") {
+            .Ok(.Local(dir)) => assert dir == "/xdg/pavona/templates/myt",
+            _ => assert false,
+        }
+        match resolve_template("absent") {
+            .Err(_) => (),
+            .Ok(_) => assert false,
+        }
+    }
+}
+
+test "hydrate.Hydrate.Built-in tool end to end" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+        let src: TemplateSource = match resolve_template("tool") {
+            .Ok(s) => s,
+            .Err(_) => .Local(""),
+        }
+        let cfg: TemplateConfig = match load_template_config(src) {
+            .Ok(c) => c,
+            .Err(_) => TemplateConfig {
+                name: "", description: "", variables: [],
+            },
+        }
+        apply_name_override(mut cfg, "my-cli")
+        let vars: Map<str, str> = quiet_values(cfg)
+        match hydrate(move src, "/toolout", vars) {
+            .Ok(()) => (),
+            .Err(_) => assert false,
+        }
+        assert std.sys.Fs.exists("/toolout/main.go")?
+        assert std.sys.Fs.exists("/toolout/go.mod")?
+        assert std.sys.Fs.exists("/toolout/Taskfile.yaml")?
+        assert !std.sys.Fs.exists("/toolout/config.cue")?
+        let gi: str = std.sys.Fs.read_text("/toolout/.gitignore")?
+        assert gi == "/my-cli\n"
+        let main_go: str = std.sys.Fs.read_text("/toolout/main.go")?
+        assert main_go.contains("my-cli")
+        assert std.sys.Fs.stat("/toolout/features")?.kind == std.sys.FileKind.Dir
+    }
+}
+
+test "hydrate.Absolutize.Absolute paths pass through" {
+    provide { std.sys.MemFs } {
+        assert absolutize("/some/where") == "/some/where"
+    }
+}

@@ -1,0 +1,116 @@
+namespace pavona
+
+fn var_named(cfg: TemplateConfig, name: str) -> Variable {
+    for v in cfg.variables.clone() {
+        if v.name == name { return v.clone() }
+    }
+    Variable {
+        name: "", prompt: "", kind: .Freeform,
+        default_value: "", required: false, choices: [],
+    }
+}
+
+test "prompt.Quiet.Quiet values are the defaults" {
+    let cfg = ok_config(move parse_config(TOOL_CUE))
+    let vals: Map<str, str> = quiet_values(cfg)
+    assert vals.lookup("description") == .Some("A CLI tool built with Pavona")
+    assert vals.lookup("version") == .Some("0.1.0")
+    assert vals.lookup("project_name") == .Some("")
+    let missing: Vec<str> = missing_required(cfg, vals)
+    assert missing.len() == 1u64
+    assert missing[0] == "Project name (e.g., gh-deploy)"
+}
+
+test "prompt.NameOverride.Prefills project_name default" {
+    let cfg0 = ok_config(move parse_config(TOOL_CUE))
+    let cfg = cfg0.clone()
+    apply_name_override(mut cfg, "my-cli")
+    assert var_named(cfg, "project_name").default_value == "my-cli"
+    let cfg2 = cfg0.clone()
+    apply_name_override(mut cfg2, "")
+    assert var_named(cfg2, "project_name").default_value == ""
+}
+
+test "prompt.Resolve.Freeform answers" {
+    let cfg = ok_config(move parse_config(TOOL_CUE))
+    let desc = var_named(cfg, "description")
+    assert resolve_answer(desc, "") == "A CLI tool built with Pavona"
+    assert resolve_answer(desc, "  custom words ") == "custom words"
+    let proj = var_named(cfg, "project_name")
+    assert resolve_answer(proj, "") == ""
+    assert resolve_answer(proj, "x") == "x"
+}
+
+test "prompt.Resolve.Choice answers" {
+    let text: str = "package template\nname: \"s\"\ndescription: \"d\"\nvariables: {\n\t// Content format\n\tformat?: *\"markdown\" | \"org\"\n\tmode: \"a\" | \"b\"\n}\n"
+    let cfg = ok_config(move parse_config(text))
+    let fmt = var_named(cfg, "format")
+    assert fmt.kind == .Choice
+    assert resolve_answer(fmt, "") == "markdown"
+    assert resolve_answer(fmt, "org") == "org"
+    assert resolve_answer(fmt, "2") == "org"
+    assert resolve_answer(fmt, "1") == "markdown"
+    let mode = var_named(cfg, "mode")
+    assert resolve_answer(mode, "") == "a"
+    assert resolve_answer(mode, "9") == "9"
+}
+
+test "prompt.Title.Required suffix" {
+    let cfg = ok_config(move parse_config(TOOL_CUE))
+    assert prompt_title(var_named(cfg, "project_name")) == "Project name (e.g., gh-deploy) (required)"
+    assert prompt_title(var_named(cfg, "version")) == "Initial version"
+}
+
+test "prompt.PromptVariables.Line answers in variable order" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("\nmyproj\n9.9\n")
+        let cfg = ok_config(move parse_config(TOOL_CUE))
+        let result = prompt_variables(cfg, mut new_line_reader())
+        match result {
+            .Ok(vals) => {
+                assert vals.lookup("project_name") == .Some("myproj")
+                assert vals.lookup("description") == .Some("A CLI tool built with Pavona")
+                assert vals.lookup("version") == .Some("9.9")
+                assert missing_required(cfg, vals).is_empty()
+            }
+            .Err(_) => assert false,
+        }
+        let err_text: str = std.sys.Stdio.Capture.stderr_text()?
+        assert err_text.contains("Project name (e.g., gh-deploy) (required)")
+        assert err_text.contains("[A CLI tool built with Pavona]")
+    }
+}
+
+test "prompt.PromptVariables.EOF takes defaults" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("")
+        let cfg = ok_config(move parse_config(TOOL_CUE))
+        let result = prompt_variables(cfg, mut new_line_reader())
+        match result {
+            .Ok(vals) => {
+                assert vals.lookup("description") == .Some("A CLI tool built with Pavona")
+                let missing: Vec<str> = missing_required(cfg, vals)
+                assert missing.len() == 1u64
+            }
+            .Err(_) => assert false,
+        }
+    }
+}
+
+test "prompt.PromptVariables.Invalid choice re-prompts" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("9\n2\n")
+        let text: str = "package template\nname: \"s\"\ndescription: \"d\"\nvariables: {\n\t// Content format\n\tformat?: *\"markdown\" | \"org\"\n}\n"
+        let cfg = ok_config(move parse_config(text))
+        let result = prompt_variables(cfg, mut new_line_reader())
+        match result {
+            .Ok(vals) => {
+                assert vals.lookup("format") == .Some("org")
+            }
+            .Err(_) => assert false,
+        }
+        let err_text: str = std.sys.Stdio.Capture.stderr_text()?
+        assert err_text.contains("1) markdown")
+        assert err_text.contains("2) org")
+    }
+}

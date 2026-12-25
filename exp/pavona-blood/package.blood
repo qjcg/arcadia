@@ -1,0 +1,13 @@
+/// `pavona-blood`: a port of the `exp/pavona` template engine to
+/// Blood. Template `config.cue` files are parsed with a small
+/// CUE-subset reader, `.tmpl` files are rendered with a
+/// `text/template` subset, and the built-in templates live in
+/// generated Blood source (`templates.blood`).
+Package {
+    name: "pavona"
+    version: "0.1.0"
+    src: "."
+    entry: "pavona.main"
+    ffi: Ffi {}
+    toolchain: "0.0.23"
+}

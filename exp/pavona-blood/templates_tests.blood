@@ -1,0 +1,87 @@
+namespace pavona
+
+test "builtin_templates.Registry.Order and descriptions" {
+    let all: Vec<BuiltinTemplate> = builtin_templates()
+    assert all.len() == 8u64
+    let names: Vec<str> = []
+    for t in all.clone() {
+        names.push(t.name.clone())
+        assert !t.description.is_empty()
+    }
+    assert names[0] == "tool" && names[1] == "lib" && names[2] == "site"
+    assert names[3] == "tui" && names[4] == "app" && names[5] == "agent"
+    assert names[6] == "pavona" && names[7] == "monorepo-go"
+    assert all[0].description == "A Go CLI tool with cobra subcommands and BDD tests"
+    assert all[4].description == "A full-stack web app with templ, SQLite, HTMX, Tailwind"
+}
+
+test "builtin_templates.Registry.Each config parses and names match" {
+    for t in builtin_templates() {
+        let found: bool = false
+        for f in t.files.clone() {
+            if f.path == "config.cue" {
+                found = true
+                let cfg = ok_config(move parse_config(f.content))
+                assert cfg.name == t.name
+            }
+            assert !f.path.ends_with(".gitkeep")
+        }
+        assert found
+    }
+}
+
+test "builtin_templates.Files.Tool and monorepo-go contents" {
+    let tool = find_builtin("tool") ?? BuiltinTemplate {
+        name: "", description: "",
+        files: [], extra_files: [], extra_dirs: [],
+    }
+    let paths: Vec<str> = []
+    for f in tool.files.clone() {
+        paths.push(f.path.clone())
+    }
+    assert paths.contains("main.go.tmpl")
+    assert paths.contains("go.mod.tmpl")
+    assert paths.contains("Taskfile.yaml.tmpl")
+    assert tool.extra_files.len() == 1u64
+    assert tool.extra_files[0].path == ".gitignore"
+    assert tool.extra_files[0].content == "/{{.project_name}}\n"
+    assert tool.extra_dirs.contains("features")
+    let mono = find_builtin("monorepo-go") ?? BuiltinTemplate {
+        name: "", description: "",
+        files: [], extra_files: [], extra_dirs: [],
+    }
+    let mpaths: Vec<str> = []
+    for f in mono.files.clone() {
+        mpaths.push(f.path.clone())
+    }
+    assert mpaths.contains(".editorconfig")
+    assert mpaths.contains(".github/workflows/sv-release.yml")
+    assert mpaths.contains(".github/CODEOWNERS")
+    assert mono.extra_dirs.contains("docs")
+}
+
+test "builtin_templates.Files.App extras and pavona starter" {
+    let app = find_builtin("app") ?? BuiltinTemplate {
+        name: "", description: "",
+        files: [], extra_files: [], extra_dirs: [],
+    }
+    assert app.extra_dirs.contains("handlers")
+    assert app.extra_dirs.contains("features/steps")
+    let paths: Vec<str> = []
+    for f in app.files.clone() {
+        paths.push(f.path.clone())
+    }
+    assert paths.contains("main.go.tmpl")
+    assert paths.contains("Dockerfile.tmpl")
+    assert paths.contains("sqlc.yaml.tmpl")
+    let pav = find_builtin("pavona") ?? BuiltinTemplate {
+        name: "", description: "",
+        files: [], extra_files: [], extra_dirs: [],
+    }
+    let ppaths: Vec<str> = []
+    for f in pav.files.clone() {
+        ppaths.push(f.path.clone())
+    }
+    assert ppaths.contains("config.cue")
+    assert ppaths.contains("config.cue.tmpl")
+}

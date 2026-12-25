@@ -1,0 +1,86 @@
+namespace pavona
+
+fn ok_config(move r: Result<TemplateConfig, str>) -> TemplateConfig {
+    match move r {
+        .Ok(c) => c,
+        .Err(_) => TemplateConfig { name: "", description: "", variables: [] },
+    }
+}
+
+const TOOL_CUE: str = """
+package template
+
+name:        "tool"
+description: "A Go CLI tool with cobra subcommands and BDD tests"
+
+variables: {
+\t// Project name (e.g., gh-deploy)
+\tproject_name: string
+
+\t// Short description
+\tdescription?: string | *"A CLI tool built with Pavona"
+
+\t// Initial version
+\tversion?: string | *"0.1.0"
+}
+"""
+
+test "parse_config.Config.Tool template variables" {
+    let cfg = ok_config(move parse_config(TOOL_CUE))
+    assert cfg.name == "tool"
+    assert cfg.description == "A Go CLI tool with cobra subcommands and BDD tests"
+    assert cfg.variables.len() == 3u64
+    // Sorted by name: description, project_name, version.
+    let d = cfg.variables[0].clone()
+    assert !d.required && d.kind == .Freeform
+    assert d.default_value == "A CLI tool built with Pavona"
+    assert d.prompt == "Short description"
+    let p = cfg.variables[1].clone()
+    assert p.required && p.kind == .Freeform
+    assert p.default_value == ""
+    assert p.prompt == "Project name (e.g., gh-deploy)"
+    let v = cfg.variables[2].clone()
+    assert !v.required && v.default_value == "0.1.0"
+}
+
+test "parse_config.Config.Choice with starred default" {
+    let text: str = "package template\nname: \"site\"\ndescription: \"A site\"\nvariables: {\n\t// Content format\n\tformat?: *\"markdown\" | \"org\"\n}\n"
+    let cfg = ok_config(move parse_config(text))
+    assert cfg.variables.len() == 1u64
+    let f = cfg.variables[0].clone()
+    assert !f.required && f.kind == .Choice
+    assert f.default_value == "markdown"
+    assert f.choices.len() == 2u64
+    assert f.choices[0] == "markdown" && f.choices[1] == "org"
+    assert f.prompt == "Content format"
+}
+
+test "parse_config.Config.Required choice, no default, no comment" {
+    let text: str = "package template\nname: \"x\"\ndescription: \"y\"\nvariables: {\n\tmode: \"a\" | \"b\"\n\tgo_version: *\"1.27.1\" | string\n}\n"
+    let cfg = ok_config(move parse_config(text))
+    assert cfg.variables.len() == 2u64
+    let g = cfg.variables[0].clone()
+    assert g.name == "go_version" && g.required
+    assert g.kind == .Freeform && g.default_value == "1.27.1"
+    assert g.prompt == "go_version"
+    let m = cfg.variables[1].clone()
+    assert m.name == "mode" && m.required && m.kind == .Choice
+    assert m.default_value == "" && m.choices.len() == 2u64
+}
+
+test "parse_config.Config.Missing fields are errors" {
+    assert parse_config("package template\ndescription: \"y\"\nvariables: {\n}\n") is .Err(_)
+    assert parse_config("package template\nname: \"x\"\nvariables: {\n}\n") is .Err(_)
+    assert parse_config("package template\nname: \"x\"\ndescription: \"y\"\n") is .Err(_)
+    assert parse_config("") is .Err(_)
+}
+
+test "parse_config.Config.Escaped literals and wrapped disjunction" {
+    let text: str = "package template\nname: \"x \\\"y\\\"\"\ndescription: \"d\"\nvariables: {\n\tgreeting?: string | *\"hi\\nthere\"\n\tmode?: \"a\" |\n\t\t\"b\"\n}\n"
+    let cfg = ok_config(move parse_config(text))
+    assert cfg.name == "x \"y\""
+    assert cfg.variables.len() == 2u64
+    assert cfg.variables[0].default_value == "hi\nthere"
+    let m = cfg.variables[1].clone()
+    assert m.kind == .Choice && m.choices.len() == 2u64 && m.choices[1] == "b"
+}

@@ -1,0 +1,70 @@
+namespace pavona
+
+fn vars_of(pairs: Vec<(str, str)>) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    for (k, v) in pairs {
+        m.insert(k.clone(), v.clone())
+    }
+    m
+}
+
+fn ok_render(move r: Result<str, str>) -> str {
+    match move r {
+        .Ok(s) => s,
+        .Err(_) => "",
+    }
+}
+
+test "render_template.Render.Field substitution" {
+    let vars = vars_of([("project_name", "my-cli"), ("message", "Hello, World!")])
+    assert ok_render(render_template("name={{.project_name}}!", vars)) == "name=my-cli!"
+    assert ok_render(render_template("{{.message}}", vars)) == "Hello, World!"
+    assert ok_render(render_template("no actions", vars)) == "no actions"
+    assert ok_render(render_template("{{ .project_name }}", vars)) == "my-cli"
+}
+
+test "render_template.Render.Missing key is an error" {
+    let vars = vars_of([("a", "1")])
+    let r = render_template("{{.missing}}", vars)
+    assert r is .Err(_)
+    match r {
+        .Err(e) => assert e.contains("missing"),
+        .Ok(_) => assert false,
+    }
+}
+
+test "render_template.Render.Sanitize pipeline and prefix forms" {
+    let vars = vars_of([("project_name", "Go-CSV_stream!")])
+    assert ok_render(render_template("{{.project_name | sanitize}}", vars)) == "go_csv_stream"
+    assert ok_render(render_template("{{sanitize .project_name}}", vars)) == "go_csv_stream"
+    assert sanitize("My-Proj_2 x") == "my_proj_2x"
+    assert sanitize("") == ""
+    assert sanitize("123") == "123"
+}
+
+test "render_template.Render.Printf %q" {
+    let vars = vars_of([("project_name", "my\"tpl"), ("description", "plain")])
+    assert ok_render(render_template("name: {{ printf \"%q\" .project_name }}", vars)) == "name: \"my\\\"tpl\""
+    assert ok_render(render_template("{{printf \"%q\" .description}}", vars)) == "\"plain\""
+    assert go_quote("a\tb\nc") == "\"a\\tb\\nc\""
+    assert go_quote("") == "\"\""
+}
+
+test "render_template.Render.Unsupported actions are errors" {
+    let vars = vars_of([("a", "1")])
+    assert render_template("{{ if .a }}x{{ end }}", vars) is .Err(_)
+    assert render_template("{{.a", vars) is .Err(_)
+    assert render_template("{{ range .a }}{{ end }}", vars) is .Err(_)
+    assert render_template("{{.a | upper}}", vars) is .Err(_)
+}
+
+test "render_template.Render.Trim markers" {
+    let vars = vars_of([("a", "X")])
+    assert ok_render(render_template("a  \n{{- .a -}}  \nb", vars)) == "aXb"
+}
+
+test "render_template.Render.Lone braces pass through" {
+    let vars = vars_of([("a", "1")])
+    assert ok_render(render_template("{ not an action } }", vars)) == "{ not an action } }"
+    assert ok_render(render_template("100% } done", vars)) == "100% } done"
+}

@@ -1,0 +1,248 @@
+// Variable collection, mirroring
+// `exp/pavona/internal/scaffold/prompt.go`: in quiet mode every
+// variable takes its default; interactively the Go original
+// uses a Huh form (freeform inputs and choice selects). The
+// Blood port prompts line-wise on stderr instead — one prompt
+// per variable, choices numbered — which also works with
+// piped stdin; EOF at a prompt takes the default, exactly as
+// the quiet path does, and required-value validation then
+// reports anything still missing.
+namespace pavona
+
+/// Pre-fills the `project_name` default when a name was given
+/// on the command line (positional or `-n`), as the Go CLI does.
+pub fn apply_name_override(mut cfg: TemplateConfig, name: str) {
+    if name.is_empty() { return }
+    for v in mut cfg.variables {
+        if v.name == "project_name" {
+            v.default_value = name.clone()
+        }
+    }
+}
+
+/// Quiet-mode values: every variable at its default.
+pub fn quiet_values(cfg: TemplateConfig) -> Map<str, str> {
+    let values: Map<str, str> = Map.new()
+    for v in cfg.variables {
+        values.insert(v.name.clone(), v.default_value.clone())
+    }
+    values
+}
+
+/// The prompts of required variables whose value is blank
+/// (whitespace-only counts as blank), in variable order.
+pub fn missing_required(
+    cfg: TemplateConfig, values: Map<str, str>,
+) -> Vec<str> {
+    let missing: Vec<str> = []
+    for v in cfg.variables {
+        if v.required {
+            let val: str = values.lookup(v.name.clone()) ?? ""
+            if val.trim().is_empty() {
+                missing.push(v.prompt.clone())
+            }
+        }
+    }
+    missing
+}
+
+/// The prompt title for `v`: its prompt text, suffixed with
+/// ` (required)` when the variable is required (the Huh form's
+/// wording).
+pub fn prompt_title(v: Variable) -> str {
+    if v.required {
+        "${v.prompt} (required)".clone()
+    } else {
+        v.prompt.clone()
+    }
+}
+
+/// Parses a decimal line number, if `s` is all digits.
+priv fn parse_index(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let bs: [u8] = s
+    let value: u64 = 0
+    for b in bs {
+        if b < 48u8 || b > 57u8 { return .None }
+        value = value * 10u64 + (b - 48u8).to_u64()
+    }
+    .Some(value)
+}
+
+/// The value a choice variable takes when the user just hits
+/// enter: its default, or (Huh-style) its first choice.
+priv fn choice_default(v: Variable) -> str {
+    if !v.default_value.is_empty() { return v.default_value.clone() }
+    if !v.choices.is_empty() { return v.choices[0].clone() }
+    ""
+}
+
+/// Folds one prompt answer into a value: blank takes the
+/// default (first choice for choice lists without one), a
+/// number selects that choice (1-based), anything else is
+/// taken as typed (trimmed).
+pub fn resolve_answer(v: Variable, input: str) -> str {
+    let t: str = input.trim().clone()
+    if v.kind == .Choice {
+        if t.is_empty() { return choice_default(v) }
+        for c in v.choices.clone() {
+            if c == t { return c.clone() }
+        }
+        match parse_index(t) {
+            .Some(n) => {
+                if n >= 1u64 && n <= v.choices.len() {
+                    return v.choices[n - 1].clone()
+                }
+                t
+            }
+            .None => t,
+        }
+    } else {
+        if t.is_empty() { v.default_value.clone() } else { t }
+    }
+}
+
+/// Buffered line reader over stdin for the prompts: remembers
+/// any bytes read past the current line.
+pub struct LineReader {
+    buf: std.bytes.Bytes,
+    start: u64,
+    eof: bool,
+}
+
+/// A fresh line reader with nothing buffered.
+pub fn new_line_reader() -> LineReader {
+    LineReader { buf: std.bytes.Bytes.new(), start: 0, eof: false }
+}
+
+/// The byte at `i` of the reader's buffer.
+priv fn buf_byte(r: LineReader, i: u64) -> u8 {
+    let view: [u8] = r.buf.view_of()
+    view[i]
+}
+
+/// The buffered bytes `a..b` as a string (lossy: invalid UTF-8
+/// reads as empty, which then falls back to defaults).
+priv fn buf_slice(r: LineReader, a: u64, b: u64) -> Option<str> {
+    let view: [u8] = r.buf.view_of()
+    let collected: std.bytes.Bytes = std.bytes.Bytes.new()
+    collected.push_bytes(view[a..b])
+    try { .Some(collected.to_str()?) } catch {
+        std.Malformed { .. } => .None,
+    }
+}
+
+/// Drops one trailing carriage return (CRLF answers).
+priv fn strip_cr(s: str) -> str {
+    if s.ends_with("\r") {
+        s[0..s.len() - 1].clone()
+    } else {
+        s.clone()
+    }
+}
+
+/// Reads the next line (without its newline), or `.None` at
+/// end of input with nothing buffered.
+pub fn LineReader.read_line(mut r: LineReader) -> Option<str>
+needs { std.sys.Stdio } fails { std.sys.IoError } {
+    while true {
+        let n: u64 = r.buf.len()
+        let i: u64 = r.start
+        while i < n {
+            if buf_byte(r, i) == 10u8 {
+                let line: str = strip_cr(buf_slice(r, r.start, i) ?? "")
+                r.start = i + 1
+                return .Some(line)
+            }
+            i += 1
+        }
+        if r.eof {
+            if r.start < n {
+                let line2: str = strip_cr(buf_slice(r, r.start, n) ?? "")
+                r.start = n
+                return .Some(line2)
+            }
+            return .None
+        }
+        let got: u64 = std.sys.Stdio.read_in(mut r.buf)?
+        if got == 0u64 { r.eof = true }
+    }
+    .None
+}
+
+
+/// One prompt line, io failures as plain messages.
+priv fn read_line_or(
+    mut r: LineReader,
+) -> Result<Option<str>, str> needs { std.sys.Stdio } {
+    try { .Ok(r.read_line()?) } catch {
+        std.sys.IoError { kind, path } => .Err(io_message(path, kind)),
+    }
+}
+
+/// Writes a prompt to stderr (no trailing newline).
+priv fn write_prompt(text: str) -> Result<(), str>
+needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_err_bytes(std.bytes.of_str(text))?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path } => .Err(io_message(path, kind)),
+    }
+}
+
+/// The stderr prompt text for one variable.
+priv fn prompt_text(v: Variable) -> str {
+    let title: str = prompt_title(v)
+    if v.kind == .Choice {
+        let out: str = "$title\n"
+        let idx: u64 = 0
+        for c in v.choices.clone() {
+            idx += 1
+            out.push("  $idx) $c\n")
+        }
+        out.push("Enter a number or value [${choice_default(v)}]: ")
+        out
+    } else if !v.default_value.is_empty() {
+        "$title [${v.default_value}]: ".clone()
+    } else {
+        "$title: ".clone()
+    }
+}
+
+/// Asks for every variable in order and collects the answers.
+/// EOF at a prompt takes the default (see the file header).
+pub fn prompt_variables(
+    cfg: TemplateConfig, mut reader: LineReader,
+) -> Result<Map<str, str>, str> needs { std.sys.Stdio } {
+    let values: Map<str, str> = Map.new()
+    for v in cfg.variables {
+        let owned: Variable = v.clone()
+        // Ask until the answer is usable: choice variables
+        // re-prompt on a value that is neither a listed choice
+        // nor an in-range number (EOF still takes the default).
+        let accepted: str = ""
+        while true {
+            match write_prompt(prompt_text(owned)) {
+                .Ok(()) => (),
+                .Err(e) => return .Err(e),
+            }
+            let line: Option<str> = match read_line_or(mut reader) {
+                .Ok(o) => o,
+                .Err(e) => return .Err(e),
+            }
+            let answer: str = match line {
+                .Some(s) => s,
+                .None => "",
+            }
+            let resolved: str = resolve_answer(owned, answer)
+            if v.kind == .Choice && !v.choices.contains(resolved.clone()) {
+                continue
+            }
+            accepted = resolved
+            break
+        }
+        values.insert(owned.name.clone(), accepted)
+    }
+    .Ok(values)
+}
