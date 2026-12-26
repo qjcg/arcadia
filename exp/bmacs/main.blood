@@ -84,7 +84,7 @@ pub fn parent_dir(path: str) -> str {
 /// (missing files start empty, like Emacs find-file).
 priv fn read_file_text(path: str) -> str needs { std.sys.Fs } {
     let r: Option<str> = try {
-        .Some(std.sys.Fs.read_text(path.clone())?)
+        .Some(std.sys.Fs.read_text(path)?)
     } catch {
         std.sys.IoError { .. } => .None,
         std.Malformed { .. } => .None,
@@ -99,8 +99,8 @@ priv fn read_file_text(path: str) -> str needs { std.sys.Fs } {
 /// directories. Returns false on any I/O failure.
 priv fn write_file_text(path: str, text: str) -> bool needs { std.sys.Fs } {
     let r: Option<bool> = try {
-        std.sys.Fs.make_dir_all(parent_dir(path.clone()))?
-        std.sys.Fs.write_atomic(path.clone(), text.clone())?
+        std.sys.Fs.make_dir_all(parent_dir(path))?
+        std.sys.Fs.write_atomic(path, text)?
         .Some(true)
     } catch {
         std.sys.IoError { .. } => .Some(false),
@@ -120,11 +120,11 @@ priv fn drain_effects(mut e: Editor) needs { std.sys.Fs } {
     while i < fx.len() {
         match fx[i].clone() {
             .LoadFile { buf, path } => {
-                let text: str = read_file_text(path.clone())
+                let text: str = read_file_text(path)
                 apply_loaded(mut e, buf, text)
             }
             .SaveFile { buf: _, path, text } => {
-                if !write_file_text(path.clone(), text.clone()) {
+                if !write_file_text(path, text) {
                     set_echo(mut e, "Write failed: ${path}")
                 }
             }
@@ -136,7 +136,7 @@ priv fn drain_effects(mut e: Editor) needs { std.sys.Fs } {
 /// Writes `text` to stdout, reporting failure as exit code 1.
 priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
     let r: Option<u8> = try {
-        std.sys.Stdio.write_out(text.clone())?
+        std.sys.Stdio.write_out(text)?
         .Some(0u8)
     } catch {
         std.sys.IoError { .. } => .Some(1u8),
@@ -154,10 +154,10 @@ needs {
     std.sys.Fs, std.sys.Stdio,
 } {
     let args: Vec<str> = std.os.args()
-    let cli: Cli = match parse_args(args.clone()) {
+    let cli: Cli = match parse_args(args) {
         .Ok(c) => c,
         .Err(msg) => {
-            std.sys.Stdio.eprintln(msg.clone())
+            std.sys.Stdio.eprintln(msg)
             std.sys.Stdio.eprintln(USAGE.clone())
             return 2u8
         }
@@ -172,11 +172,11 @@ needs {
         .Some(h) => h,
         .None => ".",
     }
-    let e: Editor = new_editor(home.clone())
+    let e: Editor = new_editor(home)
     let fi: u64 = 0
     while fi < cli.files.len() {
         let path: str = expand_home(e, cli.files[fi].clone())
-        let idx: u64 = open_path(mut e, path.clone())
+        let idx: u64 = open_path(mut e, path)
         if fi == 0u64 {
             e.windows[e.focused].buf = idx
         }

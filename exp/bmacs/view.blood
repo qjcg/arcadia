@@ -63,7 +63,7 @@ pub fn expand_tabs(line_text: str) -> str {
 pub fn disp_col_of(line_text: str, col: u64) -> u64 {
     let disp: u64 = 0
     let mut_col: u64 = 0
-    let target: u64 = clamp_col(line_text.clone(), col)
+    let target: u64 = clamp_col(line_text, col)
     while mut_col < target {
         let next: u64 = next_boundary(line_text, mut_col)
         let ch: str = line_text[mut_col..next].clone()
@@ -79,11 +79,11 @@ pub fn disp_col_of(line_text: str, col: u64) -> u64 {
 
 /// The char (as text) at byte `col`, or a space past EOL.
 pub fn char_at(line_text: str, col: u64) -> str {
-    let c: u64 = clamp_col(line_text.clone(), col)
+    let c: u64 = clamp_col(line_text, col)
     if c >= line_text.len() {
         return " "
     }
-    let next: u64 = next_boundary(line_text.clone(), c)
+    let next: u64 = next_boundary(line_text, c)
     line_text[c..next].clone()
 }
 
@@ -150,8 +150,8 @@ pub fn paint_window(mut e: Editor, mut g: terminal.Grid, r: LeafRect) {
             break
         }
         let raw: str = buf.lines[line_idx].clone()
-        let expanded: str = expand_tabs(raw.clone())
-        let visible: str = cells_slice(expanded.clone(), mut_left, mut_left + r.w)
+        let expanded: str = expand_tabs(raw)
+        let visible: str = cells_slice(expanded, mut_left, mut_left + r.w)
         let _ = terminal.put_str_clipped(
             mut g, r.x, r.y + row_i, r.w, visible, plain,
         )
@@ -170,20 +170,20 @@ pub fn paint_window(mut e: Editor, mut g: terminal.Grid, r: LeafRect) {
                 && point_cmp(sa, sb) != 0
             if has_sel {
                 let sd: u64 = if line_idx == sa.line {
-                    disp_col_of(raw.clone(), sa.col)
+                    disp_col_of(raw, sa.col)
                 } else {
                     0
                 }
                 let ed: u64 = if line_idx == sb.line {
-                    disp_col_of(raw.clone(), sb.col)
+                    disp_col_of(raw, sb.col)
                 } else {
-                    cells_len(expanded.clone())
+                    cells_len(expanded)
                 }
                 let lo: u64 = if sd > mut_left { sd } else { mut_left }
                 let hi: u64 = if ed < mut_left + r.w { ed } else { mut_left + r.w }
                 if hi > lo {
                     let seg: str =
-                        cells_slice(expanded.clone(), lo, hi)
+                        cells_slice(expanded, lo, hi)
                     let _ = terminal.put_str_clipped(
                         mut g, r.x + (lo - mut_left), r.y + row_i,
                         hi - lo, seg, sel_style,
@@ -194,9 +194,9 @@ pub fn paint_window(mut e: Editor, mut g: terminal.Grid, r: LeafRect) {
         if focused {
             let p: Point = clamp_point(buf, win.point)
             if p.line == line_idx {
-                let disp: u64 = disp_col_of(raw.clone(), p.col)
+                let disp: u64 = disp_col_of(raw, p.col)
                 if disp >= mut_left && disp < mut_left + r.w {
-                    let ch: str = char_at(raw.clone(), p.col)
+                    let ch: str = char_at(raw, p.col)
                     let code: u32 = match ch.len() {
                         1u64 => {
                             let b: [u8] = ch.clone()
@@ -262,14 +262,14 @@ pub fn paint(mut e: Editor, mut g: terminal.Grid) {
     match e.mini.clone() {
         .Some(m) => {
             let text: str = m.prompt.clone()
-            text.push(m.input.clone())
+            text.push(m.input)
             let _ = terminal.put_str_clipped(
-                mut g, 0u64, erow, cols, text.clone(), plain,
+                mut g, 0u64, erow, cols, text, plain,
             )
             let cur_cells: u64 =
-                cells_len(m.input[0..m.cur].clone()) + cells_len(m.prompt.clone())
+                cells_len(m.input[0..m.cur].clone()) + cells_len(m.prompt)
             if cur_cells < cols {
-                let ch: str = char_at(m.input.clone(), m.cur)
+                let ch: str = char_at(m.input, m.cur)
                 let code: u32 = match ch.len() {
                     1u64 => {
                         let b: [u8] = ch.clone()

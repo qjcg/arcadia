@@ -263,7 +263,7 @@ pub fn raw_delete(mut buf: Buffer, sl: u64, sc: u64, el: u64, ec: u64) -> str {
 priv fn apply_forward(mut buf: Buffer, edit: Edit) {
     match edit {
         .Ins { line, col, eline: _, ecol: _, text } =>
-            raw_insert(mut buf, line, col, text.clone()),
+            raw_insert(mut buf, line, col, text),
         .Del { line, col, eline, ecol, text: _ } => {
             let _ = raw_delete(mut buf, line, col, eline, ecol)
         }
@@ -277,7 +277,7 @@ pub fn apply_inverse(mut buf: Buffer, edit: Edit) {
             let _ = raw_delete(mut buf, line, col, eline, ecol)
         }
         .Del { line, col, eline: _, ecol: _, text } =>
-            raw_insert(mut buf, line, col, text.clone()),
+            raw_insert(mut buf, line, col, text),
     }
 }
 

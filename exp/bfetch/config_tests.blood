@@ -46,7 +46,7 @@ test "presets.Main.Filtered to supported" {
     let all: Vec<ModuleSpec> = preset_modules("all")
     assert !all.is_empty()
     for m in all {
-        assert is_supported(m.kind.clone())
+        assert is_supported(m.kind)
     }
     assert preset_modules("nosuchpreset").is_empty()
     let neo: Vec<ModuleSpec> = preset_modules("neofetch")

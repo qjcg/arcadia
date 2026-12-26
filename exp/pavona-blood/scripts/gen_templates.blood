@@ -122,21 +122,21 @@ needs { std.sys.Fs } {
     let r: Option<()> = try {
         let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
         let sorted_names: Vec<std.sys.DirEntry> = entries.clone()
-        sorted_names.sort_by { a, b => a.name.cmp(b.name.clone()) }
+        sorted_names.sort_by { a, b => a.name.cmp(b.name) }
         for e in sorted_names {
             let rel: str = if prefix.is_empty() {
                 e.name.clone()
             } else {
                 "$prefix/${e.name}"
             }
-            let child: str = std.path.join(dir, e.name.clone())
+            let child: str = std.path.join(dir, e.name)
             if e.kind == std.sys.FileKind.Dir {
                 collect(child, rel, mut out)
             } else if e.kind == std.sys.FileKind.File {
                 out.push(FileEntry {
-                    sort_key: parts_key(rel.clone()),
+                    sort_key: parts_key(rel),
                     rel: rel.clone(),
-                    content: read_or_empty(child.clone()),
+                    content: read_or_empty(child),
                 })
             }
         }
@@ -163,11 +163,11 @@ priv fn has_hidden_part(rel: str) -> bool {
 priv fn template_files(base: str, all_prefix: bool) -> Vec<FileEntry>
 needs { std.sys.Fs } {
     let files: Vec<FileEntry> = []
-    collect(base.clone(), "", mut files)
-    files.sort_by { a, b => a.sort_key.cmp(b.sort_key.clone()) }
+    collect(base, "", mut files)
+    files.sort_by { a, b => a.sort_key.cmp(b.sort_key) }
     let out: Vec<FileEntry> = []
     for f in files {
-        if !all_prefix && has_hidden_part(f.rel.clone()) { continue }
+        if !all_prefix && has_hidden_part(f.rel) { continue }
         out.push(f.clone())
     }
     out
@@ -184,7 +184,7 @@ priv fn join_with(parts: Vec<str>, sep: str) -> str {
     let first: bool = true
     for p in parts {
         if !first { out.push(sep) }
-        out.push(p.clone())
+        out.push(p)
         first = false
     }
     out
@@ -241,10 +241,10 @@ needs { std.sys.Fs, std.sys.Stdio } {
     let lines: Vec<str> = header_lines()
     let assembly: Vec<str> = []
     for reg in registry() {
-        let base: str = std.path.join(src, reg.name.clone())
+        let base: str = std.path.join(src, reg.name)
         let names: Vec<str> = []
         let listed: Option<Vec<str>> = try {
-            let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(base.clone())?
+            let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(base)?
             let ns: Vec<str> = []
             for e in entries.clone() { ns.push(e.name.clone()) }
             .Some(ns)
@@ -259,27 +259,27 @@ needs { std.sys.Fs, std.sys.Stdio } {
             let _ = print_out("gen_templates: $base/config.cue missing\n")
             return 1u8
         }
-        let files: Vec<FileEntry> = template_files(base.clone(), reg.all_prefix)
+        let files: Vec<FileEntry> = template_files(base, reg.all_prefix)
         lines.push("/// The embedded files of the `${reg.name}` template.")
-        lines.push("pub fn ${fn_name(reg.name.clone())}() -> Vec<TemplateFile> {")
+        lines.push("pub fn ${fn_name(reg.name)}() -> Vec<TemplateFile> {")
         lines.push("    [")
         for f in files {
-            lines.push("        TemplateFile { path: ${blood_str(f.rel.clone())}, content: ${blood_str(f.content.clone())} },")
+            lines.push("        TemplateFile { path: ${blood_str(f.rel)}, content: ${blood_str(f.content)} },")
         }
         lines.push("    ]")
         lines.push("}")
         lines.push("")
         let extra_sorted: Vec<(str, str)> = reg.extra_files.clone()
-        extra_sorted.sort_by { a, b => a.0.cmp(b.0.clone()) }
+        extra_sorted.sort_by { a, b => a.0.cmp(b.0) }
         let extra_lits: Vec<str> = []
         for (k, v) in extra_sorted {
-            extra_lits.push("TemplateFile { path: ${blood_str(k.clone())}, content: ${blood_str(v.clone())} }")
+            extra_lits.push("TemplateFile { path: ${blood_str(k)}, content: ${blood_str(v)} }")
         }
         let dirs_lits: Vec<str> = []
         for d in reg.extra_dirs.clone() {
-            dirs_lits.push(blood_str(d.clone()))
+            dirs_lits.push(blood_str(d))
         }
-        assembly.push("        BuiltinTemplate {\n            name: ${blood_str(reg.name.clone())}, description: ${blood_str(reg.description.clone())},\n            files: ${fn_name(reg.name.clone())}(), extra_files: [${join_with(extra_lits, ", ")}], extra_dirs: [${join_with(dirs_lits, ", ")}],\n        },")
+        assembly.push("        BuiltinTemplate {\n            name: ${blood_str(reg.name)}, description: ${blood_str(reg.description)},\n            files: ${fn_name(reg.name)}(), extra_files: [${join_with(extra_lits, ", ")}], extra_dirs: [${join_with(dirs_lits, ", ")}],\n        },")
     }
     lines.push("/// The built-in template registry, in `pavona list` order.")
     lines.push("pub fn builtin_templates() -> Vec<BuiltinTemplate> {")
@@ -291,7 +291,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
     lines.push("}")
     lines.push("")
     let text: str = join_with(lines, "\n")
-    let wr: Option<()> = try { std.sys.write_text("templates.blood", text.clone())?; .Some(()) } catch {
+    let wr: Option<()> = try { std.sys.write_text("templates.blood", text)?; .Some(()) } catch {
         std.sys.IoError { kind, path: p } => {
             let m: str = std.sys.IoKind.message(kind)
             let _ = print_out("gen_templates: $p: $m\n")

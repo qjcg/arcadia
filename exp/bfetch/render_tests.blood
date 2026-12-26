@@ -20,7 +20,7 @@ priv fn fake_info() -> SysInfo {
 
 test "apply_format.Main.Placeholders" {
     let pairs: Vec<(str, str)> = [("name", "foo"), ("id", "bar")]
-    assert apply_format("{name} [{id}] {unknown}", pairs.clone()) == "foo [bar] {unknown}"
+    assert apply_format("{name} [{id}] {unknown}", pairs) == "foo [bar] {unknown}"
     assert apply_format("plain", pairs) == "plain"
     assert apply_format("{name", pairs) == "{name"
 }
@@ -64,17 +64,17 @@ test "find_logo.Main.Aliases" {
 test "module_lines.Main.Fake host" {
     provide { std.sys.Host } {
         let info: SysInfo = fake_info()
-        let os_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "os", key: "", format: "", text: "" }, info.clone())
+        let os_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "os", key: "", format: "", text: "" }, info)
         assert os_lines.len() == 1
         assert os_lines[0].0 == "OS"
         assert os_lines[0].1 == "Test OS x86_64"
-        let mem_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "memory", key: "", format: "{used} / {total}", text: "" }, info.clone())
+        let mem_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "memory", key: "", format: "{used} / {total}", text: "" }, info)
         assert mem_lines[0].1 == "8.00 GiB / 16.00 GiB"
-        let cpu_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "cpu", key: "", format: "", text: "" }, info.clone())
+        let cpu_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "cpu", key: "", format: "", text: "" }, info)
         assert cpu_lines[0].1 == "Fake CPU 3000 (8) @ 3.00 GHz"
-        let swap_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "swap", key: "", format: "", text: "" }, info.clone())
+        let swap_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "swap", key: "", format: "", text: "" }, info)
         assert swap_lines[0].1 == "Disabled"
-        assert title_text(info.clone()) == "alice@testbox"
+        assert title_text(info) == "alice@testbox"
     }
 }
 
@@ -82,7 +82,7 @@ test "render_text.Main.Logo beside info" {
     provide { std.sys.Host } {
         let info: SysInfo = fake_info()
         let opts: RenderOpts = RenderOpts { color: false, key_color: "", title_color: "", separator: ": ", pad_left: 0, pad_right: 2, logo_pad_top: 0, logo_raw: false }
-        let text: str = render_text("AA\nBBBB", [], parse_structure("title:os"), info.clone(), opts)
+        let text: str = render_text("AA\nBBBB", [], parse_structure("title:os"), info, opts)
         let lines: Vec<str> = text.lines()
         assert lines.len() == 2
         assert lines[0] == "AA    alice@testbox"
@@ -94,7 +94,7 @@ test "render_text.Main.No logo and top padding" {
     provide { std.sys.Host } {
         let info: SysInfo = fake_info()
         let opts: RenderOpts = RenderOpts { color: false, key_color: "", title_color: "", separator: ": ", pad_left: 0, pad_right: 2, logo_pad_top: 1, logo_raw: false }
-        let text: str = render_text("X", [], parse_structure("os"), info.clone(), opts)
+        let text: str = render_text("X", [], parse_structure("os"), info, opts)
         assert text.contains("OS: Test OS x86_64")
         assert !text.starts_with("X")
     }
@@ -103,14 +103,14 @@ test "render_text.Main.No logo and top padding" {
 test "module_json.Main.Shapes" {
     provide { std.sys.Host } {
         let info: SysInfo = fake_info()
-        let os_json: str = module_json(ModuleSpec { kind: "os", key: "", format: "", text: "" }, info.clone())
+        let os_json: str = module_json(ModuleSpec { kind: "os", key: "", format: "", text: "" }, info)
         assert os_json.contains("\"OS\"")
         assert os_json.contains("\"testos\"")
-        let sep: str = module_json(ModuleSpec { kind: "separator", key: "", format: "", text: "" }, info.clone())
+        let sep: str = module_json(ModuleSpec { kind: "separator", key: "", format: "", text: "" }, info)
         assert sep.contains("Unsupported for JSON format")
-        let unk: str = module_json(ModuleSpec { kind: "nosuch", key: "", format: "", text: "" }, info.clone())
+        let unk: str = module_json(ModuleSpec { kind: "nosuch", key: "", format: "", text: "" }, info)
         assert unk.contains("Unknown module type")
-        let doc: str = render_json(parse_structure("os:memory"), info.clone())
+        let doc: str = render_json(parse_structure("os:memory"), info)
         assert doc.starts_with("[")
         assert doc.ends_with("]")
     }

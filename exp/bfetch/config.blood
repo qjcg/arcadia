@@ -235,7 +235,7 @@ priv fn find_key_value(text: str, key: str, from: u64) -> u64 {
 
 /// The string value of `key` within `span`, or empty.
 priv fn span_string(span: str, key: str) -> str {
-    let at: u64 = find_key_value(span.clone(), key, 0)
+    let at: u64 = find_key_value(span, key, 0)
     if at >= span.len() { return "" }
     let bs: [u8] = span
     let i: u64 = at
@@ -243,7 +243,7 @@ priv fn span_string(span: str, key: str) -> str {
         i += 1
     }
     if i < bs.len() && bs[i] == '"' {
-        let (val, _end) = read_json_string(span.clone(), i)
+        let (val, _end) = read_json_string(span, i)
         return val
     }
     ""
@@ -251,7 +251,7 @@ priv fn span_string(span: str, key: str) -> str {
 
 /// The unsigned number value of `key` within `span`, or 0.
 priv fn span_number(span: str, key: str) -> u64 {
-    let at: u64 = find_key_value(span.clone(), key, 0)
+    let at: u64 = find_key_value(span, key, 0)
     if at >= span.len() { return 0 }
     let bs: [u8] = span
     let i: u64 = at
@@ -301,7 +301,7 @@ priv fn balanced_span(text: str, open: u64) -> str {
 pub fn parse_config_modules(text: str) -> Vec<ModuleSpec> {
     let clean: str = strip_comments(text)
     let out: Vec<ModuleSpec> = []
-    let at: u64 = find_key_value(clean.clone(), "modules", 0)
+    let at: u64 = find_key_value(clean, "modules", 0)
     if at >= clean.len() { return out }
     let bs: [u8] = clean
     let i: u64 = at
@@ -322,10 +322,10 @@ pub fn parse_config_modules(text: str) -> Vec<ModuleSpec> {
         if b == '{' {
             let span: str = balanced_span(clean, i)
             out.push(ModuleSpec {
-                kind: lower_ascii(span_string(span.clone(), "type")),
-                key: span_string(span.clone(), "key"),
-                format: span_string(span.clone(), "format"),
-                text: span_string(span.clone(), "text"),
+                kind: lower_ascii(span_string(span, "type")),
+                key: span_string(span, "key"),
+                format: span_string(span, "format"),
+                text: span_string(span, "text"),
             })
             i += span.len()
             continue
@@ -339,37 +339,37 @@ pub fn parse_config_modules(text: str) -> Vec<ModuleSpec> {
 /// (type, source, padding-top).
 pub fn parse_config_logo(text: str) -> (str, str, u64) {
     let clean: str = strip_comments(text)
-    let at: u64 = find_key_value(clean.clone(), "logo", 0)
+    let at: u64 = find_key_value(clean, "logo", 0)
     if at >= clean.len() { return ("", "", 0) }
     let bs: [u8] = clean
     let i: u64 = at
     while i < bs.len() && bs[i] != '{' { i += 1 }
     if i >= bs.len() { return ("", "", 0) }
-    let span: str = balanced_span(clean.clone(), i)
-    let pad_at: u64 = find_key_value(span.clone(), "padding", 0)
+    let span: str = balanced_span(clean, i)
+    let pad_at: u64 = find_key_value(span, "padding", 0)
     let top: u64 = 0
     if pad_at < span.len() {
         let pbs: [u8] = span
         let j: u64 = pad_at
         while j < pbs.len() && pbs[j] != '{' { j += 1 }
         if j < pbs.len() {
-            let pspan: str = balanced_span(span.clone(), j)
-            top = span_number(pspan.clone(), "top")
+            let pspan: str = balanced_span(span, j)
+            top = span_number(pspan, "top")
         }
     }
-    (span_string(span.clone(), "type"), span_string(span.clone(), "source"), top)
+    (span_string(span, "type"), span_string(span, "source"), top)
 }
 
 /// The display `pipe` flag of a JSONC config (top-level).
 pub fn parse_config_pipe(text: str) -> bool {
     let clean: str = strip_comments(text)
-    let disp_at: u64 = find_key_value(clean.clone(), "display", 0)
+    let disp_at: u64 = find_key_value(clean, "display", 0)
     if disp_at >= clean.len() { return false }
     let bs: [u8] = clean
     let i: u64 = disp_at
     while i < bs.len() && bs[i] != '{' { i += 1 }
     if i >= bs.len() { return false }
-    let span: str = balanced_span(clean.clone(), i)
+    let span: str = balanced_span(clean, i)
     span.contains("\"pipe\": true") || span.contains("\"pipe\":true")
 }
 
@@ -377,8 +377,8 @@ pub fn parse_config_pipe(text: str) -> bool {
 priv fn specs_of_list(names: Vec<str>) -> Vec<ModuleSpec> {
     let out: Vec<ModuleSpec> = []
     for n in names {
-        let k: str = lower_ascii(n.clone())
-        if is_supported(k.clone()) {
+        let k: str = lower_ascii(n)
+        if is_supported(k) {
             out.push(ModuleSpec { kind: k, key: "", format: "", text: "" })
         }
     }
@@ -388,7 +388,7 @@ priv fn specs_of_list(names: Vec<str>) -> Vec<ModuleSpec> {
 /// Builtin presets (fastfetch's all/ci/neofetch, filtered to
 /// the modules bfetch implements; empty for unknown names).
 pub fn preset_modules(name: str) -> Vec<ModuleSpec> {
-    let n: str = lower_ascii(name.clone())
+    let n: str = lower_ascii(name)
     if n == "all" {
         specs_of_list([
             "title", "separator", "os", "host", "kernel",

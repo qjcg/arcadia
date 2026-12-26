@@ -87,7 +87,7 @@ priv fn apply_format(fmt: str, pairs: Vec<(str, str)>) -> str {
                     }
                 }
                 if hit {
-                    out.push(found_val.clone())
+                    out.push(found_val)
                 } else {
                     out.push(fmt[i..close + 1].clone())
                 }
@@ -131,7 +131,7 @@ pub fn color_ansi(spec: str) -> str {
         i += 1
     }
     if name == "default" { return "${prefix}\u{1b}[39m" }
-    match parse_u64_opt(name.clone()) {
+    match parse_u64_opt(name) {
         .Some(n) => {
             if n <= 255 { return "${prefix}\u{1b}[38;5;${n}m" }
             ""
@@ -242,7 +242,7 @@ pub fn find_logo(name: str) -> Option<Logo> {
     let want: str = lower_ascii(name.trim().clone())
     for logo in builtin_logos() {
         for n in logo.names {
-            if lower_ascii(n.clone()) == want {
+            if lower_ascii(n) == want {
                 return .Some(logo.clone())
             }
         }
@@ -253,7 +253,7 @@ pub fn find_logo(name: str) -> Option<Logo> {
 /// The auto logo: match the OS id against builtin names,
 /// else the generic Linux logo.
 pub fn auto_logo(os_id: str) -> Logo {
-    match find_logo(os_id.clone()) {
+    match find_logo(os_id) {
         .Some(l) => l,
         .None => match find_logo("linux") {
             .Some(l) => l,
@@ -399,25 +399,25 @@ needs { std.sys.Process } {
     let dkey: str = if !spec.key.is_empty() {
         spec.key.clone()
     } else {
-        default_key(k.clone())
+        default_key(k)
     }
     let fmt: str = spec.format.clone()
     if k == "os" {
-        let v: str = apply_or(fmt.clone(), os_display(info.os.clone(), info.arch.clone()), module_pairs(spec.clone(), info.clone()))
+        let v: str = apply_or(fmt, os_display(info.os, info.arch), module_pairs(spec, info))
         out.push((dkey, v))
     } else if k == "host" {
         if !info.host_name.is_empty() {
             let v: str = info.host_name.clone()
-            if !info.host_version.is_empty() && !contains_icase(v.clone(), info.host_version.clone()) {
+            if !info.host_version.is_empty() && !contains_icase(v, info.host_version) {
                 v.push(" (${info.host_version})")
             }
-            out.push((dkey, apply_or(fmt.clone(), v, module_pairs(spec.clone(), info.clone()))))
+            out.push((dkey, apply_or(fmt, v, module_pairs(spec, info))))
         }
     } else if k == "kernel" {
-        let v: str = apply_or(fmt.clone(), "${info.kernel_name} ${info.kernel_release}", module_pairs(spec.clone(), info.clone()))
+        let v: str = apply_or(fmt, "${info.kernel_name} ${info.kernel_release}", module_pairs(spec, info))
         out.push((dkey, v))
     } else if k == "uptime" {
-        out.push((dkey, apply_or(fmt.clone(), format_uptime(info.uptime_secs), module_pairs(spec.clone(), info.clone()))))
+        out.push((dkey, apply_or(fmt, format_uptime(info.uptime_secs), module_pairs(spec, info))))
     } else if k == "loadavg" {
         let parts: Vec<str> = []
         for v in info.loadavg { parts.push(fmt2(v)) }
@@ -440,7 +440,7 @@ needs { std.sys.Process } {
         if !info.shell_name.is_empty() {
             let v: str = info.shell_name.clone()
             if !info.shell_version.is_empty() { v.push(" ${info.shell_version}") }
-            out.push((dkey, apply_or(fmt.clone(), v, module_pairs(spec.clone(), info.clone()))))
+            out.push((dkey, apply_or(fmt, v, module_pairs(spec, info))))
         }
     } else if k == "editor" {
         if !info.editor_name.is_empty() { out.push((dkey, info.editor_name.clone())) }
@@ -457,7 +457,7 @@ needs { std.sys.Process } {
             } else {
                 "Display $idx"
             }
-            let (w, h) = split_mode(d.mode.clone())
+            let (w, h) = split_mode(d.mode)
             let pairs: Vec<(str, str)> = [
                 ("name", d.name.clone()), ("width", w.clone()),
                 ("height", h.clone()), ("refresh-rate", ""),
@@ -495,7 +495,7 @@ needs { std.sys.Process } {
         }
     } else if k == "font" {
         if !info.font_name.is_empty() {
-            out.push((dkey, font_display(info.font_name.clone())))
+            out.push((dkey, font_display(info.font_name)))
         } else if !info.theme_name.is_empty() {
             out.push((dkey, "${info.theme_name} Sans (11pt) [GTK2/3/4]"))
         }
@@ -508,7 +508,7 @@ needs { std.sys.Process } {
         }
     } else if k == "terminal" {
         if !info.terminal_name.is_empty() {
-            out.push((dkey, apply_or(fmt.clone(), info.terminal_name.clone(), module_pairs(spec.clone(), info.clone()))))
+            out.push((dkey, apply_or(fmt, info.terminal_name, module_pairs(spec, info))))
         }
     } else if k == "terminalsize" {
         // handled by caller via env; see module_lines_env
@@ -519,7 +519,7 @@ needs { std.sys.Process } {
             if info.cpu.max_mhz > 0 {
                 v.push(" @ ${fmt2(info.cpu.max_mhz.to_f64() / 1000.0)} GHz")
             }
-            out.push((dkey, apply_or(fmt.clone(), v, module_pairs(spec.clone(), info.clone()))))
+            out.push((dkey, apply_or(fmt, v, module_pairs(spec, info))))
         }
     } else if k == "gpu" {
         let idx: u64 = 0
@@ -542,9 +542,9 @@ needs { std.sys.Process } {
     } else if k == "memory" {
         let m: MemInfo = info.mem.clone()
         if m.total > 0 {
-            let v: str = apply_or(fmt.clone(),
+            let v: str = apply_or(fmt,
                 "${format_bytes(m.used)} / ${format_bytes(m.total)} (${percent_of(m.used, m.total)}%)",
-                module_pairs(spec.clone(), info.clone()),
+                module_pairs(spec, info),
             )
             out.push((dkey, v))
         }
@@ -627,7 +627,7 @@ needs { std.sys.Process } {
             out.push((dkey.clone(), v))
         }
     } else if k == "dns" {
-        if !info.dns.is_empty() { out.push((dkey, join_nonempty(info.dns.clone(), ", "))) }
+        if !info.dns.is_empty() { out.push((dkey, join_nonempty(info.dns, ", "))) }
     } else if k == "initsystem" {
         if !info.init_name.is_empty() { out.push((dkey, info.init_name.clone())) }
     } else if k == "version" {
@@ -639,7 +639,7 @@ needs { std.sys.Process } {
 
 /// gsettings font "Adwaita Sans 11" -> "Adwaita Sans (11pt) [GTK2/3/4]".
 priv fn font_display(font: str) -> str {
-    let f: Vec<str> = fields_of(font.clone())
+    let f: Vec<str> = fields_of(font)
     if f.len() >= 2 {
         let last: str = f[f.len() - 1].clone()
         let is_num: bool = true
@@ -712,7 +712,7 @@ needs { std.sys.Process, std.sys.Env } {
             let shown: str = if spec.format.is_empty() {
                 title.clone()
             } else {
-                apply_format(spec.format.clone(), module_pairs(spec.clone(), info))
+                apply_format(spec.format, module_pairs(spec, info))
             }
             if opts.color && !spec.key.is_empty() {
                 out.push(shown)
@@ -751,16 +751,16 @@ needs { std.sys.Process, std.sys.Env } {
             if spec.key.is_empty() {
                 out.push(value)
             } else {
-                out.push(format_kv(spec.key.clone(), value, opts))
+                out.push(format_kv(spec.key, value, opts))
             }
             continue
         }
         if k == "command" {
-            let value: str = run_command_module(spec.text.clone())
+            let value: str = run_command_module(spec.text)
             if spec.key.is_empty() {
                 out.push(value)
             } else {
-                out.push(format_kv(spec.key.clone(), value, opts))
+                out.push(format_kv(spec.key, value, opts))
             }
             continue
         }
@@ -772,8 +772,8 @@ needs { std.sys.Process, std.sys.Env } {
             }
             continue
         }
-        if !is_supported(k.clone()) { continue }
-        for (key, value) in module_lines(spec.clone(), info) {
+        if !is_supported(k) { continue }
+        for (key, value) in module_lines(spec, info) {
             out.push(format_kv(key, value, opts))
         }
     }
@@ -824,7 +824,7 @@ pub fn render_text(logo_art: str, logo_colors: Vec<str>,
                  modules: Vec<ModuleSpec>, info: SysInfo,
                  opts: RenderOpts) -> str
 needs { std.sys.Process, std.sys.Env } {
-    let infos: Vec<str> = info_lines(modules, info.clone(), opts.clone())
+    let infos: Vec<str> = info_lines(modules, info, opts)
     let logo_lines: Vec<str> = []
     let pad_i: u64 = 0
     while pad_i < opts.logo_pad_top {
@@ -838,7 +838,7 @@ needs { std.sys.Process, std.sys.Env } {
     }
     let width: u64 = 0
     for line in logo_lines.clone() {
-        let w: u64 = logo_plain_width(line.clone())
+        let w: u64 = logo_plain_width(line)
         if w > width { width = w }
     }
     let rows: u64 = if logo_lines.len() > infos.len() {
@@ -868,16 +868,16 @@ needs { std.sys.Process, std.sys.Env } {
             } else {
                 ""
             }
-            let painted: str = if opts.logo_raw { art_line.clone() } else { paint_logo_line(art_line.clone(), logo_colors, opts.color) }
+            let painted: str = if opts.logo_raw { art_line.clone() } else { paint_logo_line(art_line, logo_colors, opts.color) }
             line_out.push(painted)
-            let w: u64 = logo_plain_width(art_line.clone())
+            let w: u64 = logo_plain_width(art_line)
             let pad: u64 = 0
             while pad + w < width {
                 line_out.push(" ")
                 pad += 1
             }
             if r < infos.len() {
-                line_out.push(gap.clone())
+                line_out.push(gap)
                 line_out.push(infos[r].clone())
             }
         } else if r < infos.len() {
@@ -900,7 +900,7 @@ priv fn json_fields(parts: Vec<str>) -> str {
 pub fn module_json(spec: ModuleSpec, info: SysInfo) -> str
 needs { std.sys.Process, std.sys.Env } {
     let k: str = spec.kind.clone()
-    let disp: str = module_display_name(k.clone())
+    let disp: str = module_display_name(k)
     if disp.is_empty() {
         let shown: str = if spec.kind.is_empty() { "" } else { spec.kind.clone() }
         return "{\n      \"type\": ${json_str(shown)},\n      \"error\": \"Unknown module type\"\n    }"
@@ -908,9 +908,9 @@ needs { std.sys.Process, std.sys.Env } {
     if k == "separator" || k == "break" || k == "colors" {
         return "{\n      \"type\": ${json_str(disp)},\n      \"error\": \"Unsupported for JSON format\"\n    }"
     }
-    match module_json_result(spec.clone(), info.clone()) {
+    match module_json_result(spec, info) {
         .Some(result) => "{\n      \"type\": ${json_str(disp)},\n      \"result\": $result\n    }",
-        .None => "{\n      \"type\": ${json_str(disp)},\n      \"error\": ${json_str(module_error(spec.clone(), info.clone()))}\n    }",
+        .None => "{\n      \"type\": ${json_str(disp)},\n      \"error\": ${json_str(module_error(spec, info))}\n    }",
     }
 }
 
@@ -959,14 +959,14 @@ needs { std.sys.Process, std.sys.Env } {
         if k == "title" {
         let fields: Vec<str> = [
             "\"userId\": ${info.user_id}",
-            json_field("userName", info.user.clone()),
-            json_field("fullUserName", info.full_user.clone()),
-            json_field("hostName", info.hostname.clone()),
-            json_field("homeDir", with_slash(info.home.clone())),
-            json_field("exePath", info.exe_path.clone()),
-            json_field("userShell", info.user_shell.clone()),
+            json_field("userName", info.user),
+            json_field("fullUserName", info.full_user),
+            json_field("hostName", info.hostname),
+            json_field("homeDir", with_slash(info.home)),
+            json_field("exePath", info.exe_path),
+            json_field("userShell", info.user_shell),
             "\"pid\": ${info.pid}",
-            json_field("cwd", with_slash(info.cwd.clone())),
+            json_field("cwd", with_slash(info.cwd)),
         ]
         out = .Some("{\n        ${json_fields(fields)}\n      }")
     } else if k == "os" {
@@ -974,25 +974,25 @@ needs { std.sys.Process, std.sys.Env } {
             out = .None
         } else {
             let fields: Vec<str> = [
-                json_field("buildID", info.os.build_id.clone()),
-                json_field("codename", info.os.codename.clone()),
-                json_field("id", info.os.id.clone()),
-                json_field("idLike", info.os.id_like.clone()),
-                json_field("name", info.os.name.clone()),
-                json_field("prettyName", info.os.pretty_name.clone()),
-                json_field("variant", info.os.variant.clone()),
-                json_field("variantID", info.os.variant_id.clone()),
-                json_field("version", info.os.version.clone()),
-                json_field("versionID", info.os.version_id.clone()),
+                json_field("buildID", info.os.build_id),
+                json_field("codename", info.os.codename),
+                json_field("id", info.os.id),
+                json_field("idLike", info.os.id_like),
+                json_field("name", info.os.name),
+                json_field("prettyName", info.os.pretty_name),
+                json_field("variant", info.os.variant),
+                json_field("variantID", info.os.variant_id),
+                json_field("version", info.os.version),
+                json_field("versionID", info.os.version_id),
             ]
             out = .Some("{\n        ${json_fields(fields)}\n      }")
         }
     } else if k == "kernel" {
         let fields: Vec<str> = [
-            json_field("architecture", info.arch.clone()),
-            json_field("name", info.kernel_name.clone()),
-            json_field("release", info.kernel_release.clone()),
-            json_field("version", info.kernel_version.clone()),
+            json_field("architecture", info.arch),
+            json_field("name", info.kernel_name),
+            json_field("release", info.kernel_release),
+            json_field("version", info.kernel_version),
             "\"pageSize\": ${info.page_size}",
         ]
         out = .Some("{\n        ${json_fields(fields)}\n      }")
@@ -1001,20 +1001,20 @@ needs { std.sys.Process, std.sys.Env } {
             out = .None
         } else {
             let fields: Vec<str> = [
-                json_field("family", info.host_family.clone()),
-                json_field("name", info.host_name.clone()),
-                json_field("version", info.host_version.clone()),
-                json_field("sku", info.host_sku.clone()),
-                json_field("vendor", info.host_vendor.clone()),
-                json_field("serial", info.host_serial.clone()),
-                json_field("uuid", info.host_uuid.clone()),
+                json_field("family", info.host_family),
+                json_field("name", info.host_name),
+                json_field("version", info.host_version),
+                json_field("sku", info.host_sku),
+                json_field("vendor", info.host_vendor),
+                json_field("serial", info.host_serial),
+                json_field("uuid", info.host_uuid),
             ]
             out = .Some("{\n        ${json_fields(fields)}\n      }")
         }
     } else if k == "uptime" {
         let fields: Vec<str> = [
             "\"uptime\": ${info.uptime_secs * 1000}",
-            json_field("bootTime", info.boot_rfc3339.clone()),
+            json_field("bootTime", info.boot_rfc3339),
         ]
         out = .Some("{\n        ${json_fields(fields)}\n      }")
     } else if k == "loadavg" {
@@ -1034,21 +1034,21 @@ needs { std.sys.Process, std.sys.Env } {
             fields.push("\"$nm\": $cnt")
             all += cnt
         }
-        out = .Some("{\n        ${json_fields(packages_json_fields(info.clone()))}\n      }")
+        out = .Some("{\n        ${json_fields(packages_json_fields(info))}\n      }")
     }
     if k == "shell" {
         if info.shell_name.is_empty() {
             out = .None
         } else {
             let fields: Vec<str> = [
-                json_field("exe", info.shell_exe.clone()),
-                json_field("exeName", info.shell_name.clone()),
-                json_field("exePath", info.shell_exe.clone()),
+                json_field("exe", info.shell_exe),
+                json_field("exeName", info.shell_name),
+                json_field("exePath", info.shell_exe),
                 "\"pid\": 0",
                 "\"ppid\": 0",
-                json_field("processName", info.shell_name.clone()),
-                json_field("prettyName", info.shell_name.clone()),
-                json_field("version", info.shell_version.clone()),
+                json_field("processName", info.shell_name),
+                json_field("prettyName", info.shell_name),
+                json_field("version", info.shell_version),
                 "\"tty\": null",
             ]
             out = .Some("{\n        ${json_fields(fields)}\n      }")
@@ -1057,7 +1057,7 @@ needs { std.sys.Process, std.sys.Env } {
         if info.editor_name.is_empty() {
             out = .None
         } else {
-            out = .Some(json_str(info.editor_name.clone()))
+            out = .Some(json_str(info.editor_name))
         }
     } else if k == "display" {
         if info.displays.is_empty() {
@@ -1065,11 +1065,11 @@ needs { std.sys.Process, std.sys.Env } {
         } else {
             let items: Vec<str> = []
             for d in info.displays {
-                let (w, h) = split_mode(d.mode.clone())
-                let wn: u64 = parse_u64_or(w.clone())
-                let hn: u64 = parse_u64_or(h.clone())
+                let (w, h) = split_mode(d.mode)
+                let wn: u64 = parse_u64_or(w)
+                let hn: u64 = parse_u64_or(h)
                 let typ: str = if d.builtin { "Builtin" } else { "External" }
-                items.push("{\n          \"name\": ${json_str(d.name.clone())},\n          \"output\": { \"width\": $wn, \"height\": $hn },\n          \"type\": ${json_str(typ)}\n        }")
+                items.push("{\n          \"name\": ${json_str(d.name)},\n          \"output\": { \"width\": $wn, \"height\": $hn },\n          \"type\": ${json_str(typ)}\n        }")
             }
             out = .Some("[\n        ${join_nonempty(items, ",\n        ")}\n      ]")
         }
@@ -1079,8 +1079,8 @@ needs { std.sys.Process, std.sys.Env } {
         } else {
             let fields: Vec<str> = [
                 "\"processName\": \"\"",
-                json_field("prettyName", info.de_name.clone()),
-                json_field("version", info.de_version.clone()),
+                json_field("prettyName", info.de_name),
+                json_field("version", info.de_version),
             ]
             out = .Some("{\n        ${json_fields(fields)}\n      }")
         }
@@ -1090,8 +1090,8 @@ needs { std.sys.Process, std.sys.Env } {
         } else {
             let fields: Vec<str> = [
                 "\"processName\": \"\"",
-                json_field("prettyName", info.wm_name.clone()),
-                json_field("protocolName", info.wm_protocol.clone()),
+                json_field("prettyName", info.wm_name),
+                json_field("protocolName", info.wm_protocol),
                 "\"pluginName\": \"\"",
                 "\"version\": \"\"",
             ]
@@ -1117,13 +1117,13 @@ needs { std.sys.Process, std.sys.Env } {
             out = .None
         } else {
             let fields: Vec<str> = [
-                json_field("processName", info.terminal_name.clone()),
-                json_field("exe", info.terminal_name.clone()),
-                json_field("exeName", info.terminal_name.clone()),
+                json_field("processName", info.terminal_name),
+                json_field("exe", info.terminal_name),
+                json_field("exeName", info.terminal_name),
                 json_field("exePath", ""),
                 "\"pid\": 0",
                 "\"ppid\": 0",
-                json_field("prettyName", info.terminal_name.clone()),
+                json_field("prettyName", info.terminal_name),
                 "\"version\": \"\"",
                 "\"tty\": \"\"",
             ]
@@ -1136,8 +1136,8 @@ needs { std.sys.Process, std.sys.Env } {
             out = .None
         } else {
             let fields: Vec<str> = [
-                "\"width\": ${parse_u64_or(cols.clone())}",
-                "\"height\": ${parse_u64_or(rows.clone())}",
+                "\"width\": ${parse_u64_or(cols)}",
+                "\"height\": ${parse_u64_or(rows)}",
             ]
             out = .Some("{ ${json_fields(fields)} }")
         }
@@ -1156,8 +1156,8 @@ needs { std.sys.Process, std.sys.Env } {
                 "\"max\": ${info.cpu.max_mhz}",
             ]
             let fields: Vec<str> = [
-                json_field("cpu", info.cpu.name.clone()),
-                json_field("vendor", info.cpu.vendor.clone()),
+                json_field("cpu", info.cpu.name),
+                json_field("vendor", info.cpu.vendor),
                 "\"packages\": ${info.cpu.packages}",
                 "\"cores\": { ${json_fields(cores)} }",
                 "\"frequency\": { ${json_fields(freq)} }",
@@ -1172,9 +1172,9 @@ needs { std.sys.Process, std.sys.Env } {
             let items: Vec<str> = []
             for g in info.gpus {
                 let fields: Vec<str> = [
-                    json_field("name", g.name.clone()),
-                    json_field("vendor", g.vendor.clone()),
-                    json_field("type", g.kind.clone()),
+                    json_field("name", g.name),
+                    json_field("vendor", g.vendor),
+                    json_field("type", g.kind),
                 ]
                 items.push("{ ${json_fields(fields)} }")
             }
@@ -1205,9 +1205,9 @@ needs { std.sys.Process, std.sys.Env } {
             for d in info.disks {
                 let fields: Vec<str> = [
                     "\"bytes\": { \"free\": ${d.free}, \"total\": ${d.total} }",
-                    json_field("filesystem", d.fstype.clone()),
-                    json_field("mountpoint", d.mountpoint.clone()),
-                    json_field("mountFrom", d.filesystem.clone()),
+                    json_field("filesystem", d.fstype),
+                    json_field("mountpoint", d.mountpoint),
+                    json_field("mountFrom", d.filesystem),
                     "\"name\": \"\"",
                 ]
                 items.push("{ ${json_fields(fields)} }")
@@ -1227,7 +1227,7 @@ needs { std.sys.Process, std.sys.Env } {
                 }
                 let field_name: str = if ip.is_v6 { "ipv6" } else { "ipv4" }
                 let fields: Vec<str> = [
-                    json_field("name", ip.name.clone()),
+                    json_field("name", ip.name),
                     json_field(field_name, cidr),
                 ]
                 items.push("{ ${json_fields(fields)} }")
@@ -1243,15 +1243,15 @@ needs { std.sys.Process, std.sys.Env } {
                 let secs: u64 = b.minutes * 60
                 let fields: Vec<str> = [
                     "\"capacity\": ${b.percent}.0",
-                    json_field("manufacturer", b.manufacturer.clone()),
+                    json_field("manufacturer", b.manufacturer),
                     "\"manufactureDate\": \"\"",
-                    json_field("modelName", b.model.clone()),
-                    json_field("technology", b.technology.clone()),
+                    json_field("modelName", b.model),
+                    json_field("technology", b.technology),
                     json_field("serial", ""),
                     "\"temperature\": null",
                     "\"cycleCount\": 0",
                     "\"timeRemaining\": $secs",
-                    "\"status\": [${json_str(b.status.clone())}]",
+                    "\"status\": [${json_str(b.status)}]",
                 ]
                 items.push("{ ${json_fields(fields)} }")
             }
@@ -1259,12 +1259,12 @@ needs { std.sys.Process, std.sys.Env } {
         }
     } else if k == "poweradapter" {
         let items: Vec<str> = []
-        for a in info.adapters { items.push(json_str(a.clone())) }
+        for a in info.adapters { items.push(json_str(a)) }
         out = .Some("[${join_nonempty(items, ", ")}]")
     } else if k == "locale" {
-        if info.locale.is_empty() { out = .None } else { out = .Some(json_str(info.locale.clone())) }
+        if info.locale.is_empty() { out = .None } else { out = .Some(json_str(info.locale)) }
     } else if k == "datetime" {
-        if info.datetime_rfc3339.is_empty() { out = .None } else { out = .Some(json_str(info.datetime_rfc3339.clone())) }
+        if info.datetime_rfc3339.is_empty() { out = .None } else { out = .Some(json_str(info.datetime_rfc3339)) }
     } else if k == "users" {
         if info.users.is_empty() {
             out = .None
@@ -1272,11 +1272,11 @@ needs { std.sys.Process, std.sys.Env } {
             let items: Vec<str> = []
             for u in info.users {
                 let fields: Vec<str> = [
-                    json_field("name", u.name.clone()),
+                    json_field("name", u.name),
                     json_field("hostName", ""),
-                    json_field("sessionName", u.session.clone()),
+                    json_field("sessionName", u.session),
                     json_field("clientIp", ""),
-                    json_field("loginTime", u.login_time.clone()),
+                    json_field("loginTime", u.login_time),
                 ]
                 items.push("{ ${json_fields(fields)} }")
             }
@@ -1287,7 +1287,7 @@ needs { std.sys.Process, std.sys.Env } {
             out = .None
         } else {
             let items: Vec<str> = []
-            for d in info.dns { items.push(json_str(d.clone())) }
+            for d in info.dns { items.push(json_str(d)) }
             out = .Some("[${join_nonempty(items, ", ")}]")
         }
     } else if k == "initsystem" {
@@ -1295,8 +1295,8 @@ needs { std.sys.Process, std.sys.Env } {
             out = .None
         } else {
             let fields: Vec<str> = [
-                json_field("name", info.init_name.clone()),
-                json_field("exe", info.init_exe.clone()),
+                json_field("name", info.init_name),
+                json_field("exe", info.init_exe),
                 "\"version\": \"\"",
                 "\"pid\": 1",
             ]
@@ -1306,7 +1306,7 @@ needs { std.sys.Process, std.sys.Env } {
         let fields: Vec<str> = [
             json_field("projectName", "bfetch"),
             json_field("sysName", "Linux"),
-            json_field("architecture", info.arch.clone()),
+            json_field("architecture", info.arch),
             json_field("version", "0.1.0"),
             "\"versionGit\": \"\"",
             "\"debugMode\": false",
@@ -1316,7 +1316,7 @@ needs { std.sys.Process, std.sys.Env } {
         let value: str = if !spec.format.is_empty() { spec.format.clone() } else { spec.text.clone() }
         out = .Some(json_str(value))
     } else if k == "command" {
-        out = .Some(json_str(run_command_module(spec.text.clone())))
+        out = .Some(json_str(run_command_module(spec.text)))
     }
     out
 }
@@ -1326,7 +1326,7 @@ pub fn render_json(modules: Vec<ModuleSpec>, info: SysInfo) -> str
 needs { std.sys.Process, std.sys.Env } {
     let items: Vec<str> = []
     for spec in modules {
-        items.push(module_json(spec.clone(), info))
+        items.push(module_json(spec, info))
     }
     "[\n    ${join_nonempty(items, ",\n    ")}\n  ]"
 }

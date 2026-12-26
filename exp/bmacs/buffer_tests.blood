@@ -33,13 +33,13 @@ test "char_text encodes 1 to 4 byte scalars" {
 
 test "boundaries walk multibyte characters" {
     let s: str = "aé€b"
-    assert next_boundary(s.clone(), 0) == 1u64
-    assert next_boundary(s.clone(), 1) == 3u64
-    assert next_boundary(s.clone(), 3) == 6u64
-    assert prev_boundary(s.clone(), 6) == 3u64
-    assert prev_boundary(s.clone(), 3) == 1u64
-    assert clamp_col(s.clone(), 2) == 1u64
-    assert clamp_col(s.clone(), 99) == 7u64
+    assert next_boundary(s, 0) == 1u64
+    assert next_boundary(s, 1) == 3u64
+    assert next_boundary(s, 3) == 6u64
+    assert prev_boundary(s, 6) == 3u64
+    assert prev_boundary(s, 3) == 1u64
+    assert clamp_col(s, 2) == 1u64
+    assert clamp_col(s, 99) == 7u64
 }
 
 test "raw insert and delete round-trip through Edit" {
@@ -59,16 +59,16 @@ test "apply_inverse undoes apply_forward for Ins and Del" {
     let ins: Edit = .Ins {
         line: 0, col: 3, eline: 0, ecol: 6, text: "def",
     }
-    apply_forward(mut b, ins.clone())
+    apply_forward(mut b, ins)
     assert b.lines[0] == "abcdef"
-    apply_inverse(mut b, ins.clone())
+    apply_inverse(mut b, ins)
     assert b.lines[0] == "abc"
     let del: Edit = .Del {
         line: 0, col: 1, eline: 0, ecol: 3, text: "bc",
     }
-    apply_forward(mut b, del.clone())
+    apply_forward(mut b, del)
     assert b.lines[0] == "a"
-    apply_inverse(mut b, del.clone())
+    apply_inverse(mut b, del)
     assert b.lines[0] == "abc"
 }
 

@@ -119,7 +119,7 @@ priv fn list_names(path: str) -> Vec<str> needs { std.sys.Fs } {
 priv fn run_capture(program: str, args: Vec<str>) -> str
 needs { std.sys.Process } {
     let cmd = std.sys.command(program)
-    for a in args { std.sys.arg(mut cmd, a.clone()) }
+    for a in args { std.sys.arg(mut cmd, a) }
     std.sys.timeout(mut cmd, 2000000000)
     let r: Option<str> = try {
         let out: std.sys.Output = std.sys.Process.run_status(cmd)?
@@ -178,7 +178,7 @@ priv fn extract_version(text: str) -> str {
                 ci += 1
             }
             if cut < tok.len() { tok = tok[0..cut].clone() }
-            if looks_version(tok.clone()) { return tok }
+            if looks_version(tok) { return tok }
             i += 1
         }
         // only the first line carries the banner
@@ -198,7 +198,7 @@ priv fn probe_version(exe: str) -> str needs { std.sys.Process } {
 priv fn ancestor_names() -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let self_stat: str = read_or_empty("/proc/self/stat")
-    let pid: u64 = parse_stat_ppid(self_stat.clone())
+    let pid: u64 = parse_stat_ppid(self_stat)
     let depth: u64 = 0
     while pid > 1 && depth < 8 {
         let comm: str = read_trim("/proc/$pid/comm")
@@ -224,14 +224,14 @@ priv fn is_shell_name(name: str) -> bool {
 priv fn detect_shell(ancestors: Vec<str>) -> (str, str)
 needs { std.sys.Env } {
     for a in ancestors {
-        if is_shell_name(a.clone()) {
+        if is_shell_name(a) {
             let exe: str = std.sys.Env.var("SHELL") ?? a.clone()
             return (a.clone(), exe)
         }
     }
     let from_env: str = std.sys.Env.var("SHELL") ?? ""
     if from_env.is_empty() { return ("", "") }
-    (leaf_of(from_env.clone()), from_env)
+    (leaf_of(from_env), from_env)
 }
 
 /// The last path component (`/bin/bash` -> `bash`).
@@ -257,7 +257,7 @@ needs { std.sys.Env } {
     let tp: str = std.sys.Env.var("TERM_PROGRAM") ?? ""
     if !tp.is_empty() { return tp }
     for a in ancestors {
-        if is_shell_name(a.clone()) { continue }
+        if is_shell_name(a) { continue }
         match a.clone() {
             "systemd" | "init" | "gnome-session" | "gnome-session-binary"
             | "klaunch" | "dbus-daemon" | "" => continue,
@@ -352,7 +352,7 @@ needs { std.sys.Fs } {
                 read_trim("$base/time_to_full_now")
             }
             if mins_text.is_empty() {
-                mins_text = battery_minutes_from_charge(base.clone(), status.clone())
+                mins_text = battery_minutes_from_charge(base, status)
             }
             bats.push(parse_battery(
                 read_trim("$base/capacity"), status,
@@ -424,7 +424,7 @@ priv fn detect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
         let vendor_id: str = read_trim("$base/vendor")
         let device_id: str = read_trim("$base/device")
         if vendor_id.is_empty() { continue }
-        let vendor: str = gpu_vendor(vendor_id.clone())
+        let vendor: str = gpu_vendor(vendor_id)
         let dev_hex: str = if device_id.starts_with("0x") {
             device_id[2..].clone()
         } else {
@@ -435,14 +435,14 @@ priv fn detect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
         } else {
             vendor_id.clone()
         }
-        let pname: str = pci_lookup(pci, ven_hex, lower_ascii(dev_hex.clone()))
+        let pname: str = pci_lookup(pci, ven_hex, lower_ascii(dev_hex))
         if pname.is_empty() {
             pname = pci_lookup(pci, ven_hex, dev_hex)
         }
         if pname.is_empty() {
             pname = "$vendor GPU"
         }
-        pname = gpu_clean_name(pname.clone())
+        pname = gpu_clean_name(pname)
         let kind: str = if vendor == "NVIDIA" {
             "Discrete"
         } else if vendor == "AMD" || vendor == "Intel" {
@@ -471,7 +471,7 @@ priv fn detect_displays() -> Vec<DisplayInfo> needs { std.sys.Fs } {
                 break
             }
         }
-        let conn: str = after_char(name.clone(), '-')
+        let conn: str = after_char(name, '-')
         let builtin: bool = conn.starts_with("eDP") || conn.starts_with("DSI")
         let dname: str = if builtin {
             "Built-in display"
@@ -488,7 +488,7 @@ priv fn detect_users() -> Vec<UserInfo>
 needs { std.sys.Process } {
     let out: Vec<UserInfo> = []
     for line in run_capture("who", []).lines() {
-        let f: Vec<str> = fields_of(line.clone())
+        let f: Vec<str> = fields_of(line)
         if f.len() >= 3 {
             // who: user tty date time [..]
             let login: str = if f.len() >= 4 {
@@ -509,7 +509,7 @@ needs { std.sys.Process } {
 priv fn detect_dns() -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     for line in read_or_empty("/etc/resolv.conf").lines() {
-        let f: Vec<str> = fields_of(line.clone())
+        let f: Vec<str> = fields_of(line)
         if f.len() >= 2 && f[0] == "nameserver" {
             if !out.contains(f[1].clone()) { out.push(f[1].clone()) }
         }
@@ -524,7 +524,7 @@ priv fn detect_de_wm() -> (str, str, str, str) needs { std.sys.Env } {
     let de: str = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
     if de.is_empty() { de = std.sys.Env.var("DESKTOP_SESSION") ?? "" }
     if de.contains(":") {
-        de = before_char(de.clone(), ':')
+        de = before_char(de, ':')
     }
     let pretty: str = de.clone()
     let wm: str = ""
@@ -603,7 +603,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let nproc: u64 = 0
     let thread_total: u64 = 0
     for pname in procs {
-        if is_all_digits(pname.clone()) {
+        if is_all_digits(pname) {
             // kernel threads have an empty cmdline; fastfetch
             // counts user processes only
             let cmdline: str = read_or_empty("/proc/$pname/cmdline")
@@ -641,19 +641,19 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     }
     info.exe_path = exe_res ?? ""
     let ancestors: Vec<str> = ancestor_names()
-    let (sname, sexe) = detect_shell(ancestors.clone())
+    let (sname, sexe) = detect_shell(ancestors)
     info.shell_name = sname
     info.shell_exe = sexe.clone()
-    info.shell_version = probe_version(sexe.clone())
+    info.shell_version = probe_version(sexe)
     if info.shell_name.is_empty() && !info.user_shell.is_empty() {
         info.shell_name = leaf_of(info.user_shell.clone())
     }
-    info.terminal_name = detect_terminal(ancestors.clone())
+    info.terminal_name = detect_terminal(ancestors)
     let editor_env: str = std.sys.Env.var("VISUAL") ?? (std.sys.Env.var("EDITOR") ?? "")
     info.editor_name = if editor_env.is_empty() {
         ""
     } else {
-        leaf_of(editor_env.clone())
+        leaf_of(editor_env)
     }
     let (de_pretty, _de_raw, wm, proto) = detect_de_wm()
     info.de_name = de_pretty
@@ -778,11 +778,11 @@ priv fn parse_threads_total(text: str) -> u64 {
 priv fn detect_gsettings() -> (str, str, str, str, u64)
 needs { std.sys.Process } {
     let schema: str = "org.gnome.desktop.interface"
-    let theme: str = unquote(gsettings_get(schema.clone(), "gtk-theme"))
-    let icons: str = unquote(gsettings_get(schema.clone(), "icon-theme"))
-    let font: str = unquote(gsettings_get(schema.clone(), "font-name"))
-    let cursor: str = unquote(gsettings_get(schema.clone(), "cursor-theme"))
-    let csize: u64 = parse_u64_or(gsettings_get(schema.clone(), "cursor-size"))
+    let theme: str = unquote(gsettings_get(schema, "gtk-theme"))
+    let icons: str = unquote(gsettings_get(schema, "icon-theme"))
+    let font: str = unquote(gsettings_get(schema, "font-name"))
+    let cursor: str = unquote(gsettings_get(schema, "cursor-theme"))
+    let csize: u64 = parse_u64_or(gsettings_get(schema, "cursor-size"))
     (theme, icons, font, cursor, csize)
 }
 

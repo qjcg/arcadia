@@ -7,7 +7,7 @@ test "parse_os_release.Main.KV pairs" {
     assert os.id == "testos"
     assert os.version_id == "1.0"
     assert os.build_id == "b1"
-    assert os_display(os.clone(), "x86_64") == "Test OS 1.0 x86_64"
+    assert os_display(os, "x86_64") == "Test OS 1.0 x86_64"
 }
 
 test "parse_meminfo.Main.Totals and used" {
@@ -85,9 +85,9 @@ test "parse_battery.Main.Fields" {
 
 test "pci_lookup.Main.Vendor sections" {
     let text: str = "10de  NVIDIA Corporation\n\t1f05  GeForce RTX 2070\n\t1f06  GeForce RTX 2080\n1002  AMD\n\t15e7  Vega\n"
-    assert pci_lookup(text.clone(), "10de", "1f05") == "GeForce RTX 2070"
-    assert pci_lookup(text.clone(), "1002", "15e7") == "Vega"
-    assert pci_lookup(text.clone(), "8086", "1234") == ""
+    assert pci_lookup(text, "10de", "1f05") == "GeForce RTX 2070"
+    assert pci_lookup(text, "1002", "15e7") == "Vega"
+    assert pci_lookup(text, "8086", "1234") == ""
     assert gpu_vendor("0x10de") == "NVIDIA"
     assert gpu_vendor("0x1002") == "AMD"
 }
@@ -122,5 +122,5 @@ test "text_helpers.Main.Fields lower unquote" {
 
 test "os_display.Main.Variant and codename" {
     let os: OsInfo = parse_os_release("NAME=Foo\nPRETTY_NAME=Foo 2\nID=foo\nVERSION_CODENAME=jammy\nVARIANT=Server\n")
-    assert os_display(os.clone(), "") == "Foo 2 jammy (Server)"
+    assert os_display(os, "") == "Foo 2 jammy (Server)"
 }

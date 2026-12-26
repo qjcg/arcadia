@@ -214,11 +214,11 @@ pub fn buffer_by_path(e: Editor, path: str) -> Option<u64> {
 /// buffer index. A fresh buffer starts empty and unmodified;
 /// `apply_loaded` replaces its text when the load lands.
 pub fn open_path(mut e: Editor, path: str) -> u64 {
-    match buffer_by_path(e, path.clone()) {
+    match buffer_by_path(e, path) {
         .Some(i) => i,
         .None => {
             let idx: u64 = add_buffer(
-                mut e, base_name(path.clone()), .Some(path.clone()), "",
+                mut e, base_name(path), .Some(path.clone()), "",
             )
             e.effects.push(.LoadFile { buf: idx, path: path.clone() })
             idx
@@ -229,7 +229,7 @@ pub fn open_path(mut e: Editor, path: str) -> u64 {
 /// Installs loaded text into a buffer, clearing its undo
 /// history and modified flag.
 pub fn apply_loaded(mut e: Editor, buf: u64, text: str) {
-    e.buffers[buf].lines = normalize_text(text.clone())
+    e.buffers[buf].lines = normalize_text(text)
     e.buffers[buf].hist = []
     e.buffers[buf].hpos = 0
     e.buffers[buf].dirty = false
@@ -270,7 +270,7 @@ pub fn ring_push(mut e: Editor, text: str) {
         return
     }
     if e.last_kill && !e.kill_ring.is_empty() {
-        e.kill_ring[0].push(text.clone())
+        e.kill_ring[0].push(text)
     } else {
         let ring: Vec<str> = []
         ring.push(text.clone())
@@ -353,8 +353,8 @@ pub fn break_group(mut e: Editor) {
 pub fn insert_at_point(mut e: Editor, text: str, group: GroupKind) {
     let bi: u64 = e.windows[e.focused].buf
     let p: Point = e.windows[e.focused].point
-    let (el, ec): (u64, u64) = span_after(p.line, p.col, text.clone())
-    raw_insert(mut e.buffers[bi], p.line, p.col, text.clone())
+    let (el, ec): (u64, u64) = span_after(p.line, p.col, text)
+    raw_insert(mut e.buffers[bi], p.line, p.col, text)
     let edit: Edit = .Ins {
         line: p.line, col: p.col, eline: el, ecol: ec, text: text.clone(),
     }
@@ -443,7 +443,7 @@ pub fn cmd_kill_line(mut e: Editor) {
         return
     }
     let text: str = region_text(e.buffers[bi].clone(), p, end)
-    ring_push(mut e, text.clone())
+    ring_push(mut e, text)
     delete_span(mut e, p, end, .None)
     e.last_kill = true
 }
@@ -845,7 +845,7 @@ pub fn do_search(mut e: Editor, query: str, forward: bool) -> bool {
         true
     } else {
         let msg: str = "Search failed: \""
-        msg.push(query.clone())
+        msg.push(query)
         msg.push("\"")
         set_echo(mut e, msg)
         false
@@ -1134,9 +1134,9 @@ pub fn open_special(mut e: Editor, name: str, text: str) -> u64 {
         i += 1u64
     }
     if !found {
-        idx = add_buffer(mut e, name.clone(), .None, text.clone())
+        idx = add_buffer(mut e, name, .None, text)
     } else {
-        e.buffers[idx].lines = normalize_text(text.clone())
+        e.buffers[idx].lines = normalize_text(text)
         e.buffers[idx].hist = []
         e.buffers[idx].hpos = 0
         e.buffers[idx].dirty = false
@@ -1192,7 +1192,7 @@ pub fn cmd_save(mut e: Editor) {
             })
             e.buffers[bi].dirty = false
             let msg: str = "Wrote "
-            msg.push(p.clone())
+            msg.push(p)
             set_echo(mut e, msg)
             let _ = name
         }
@@ -1255,7 +1255,7 @@ pub fn cmd_buffer_list(mut e: Editor) {
         }
         i += 1u64
     }
-    let idx: u64 = open_special(mut e, "*Buffer List*", text.clone())
+    let idx: u64 = open_special(mut e, "*Buffer List*", text)
     let _ = idx
     set_echo(mut e, "")
 }
@@ -1294,7 +1294,7 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
         e.mini = .None
         match kind {
             .FindFile => {
-                let path: str = expand_home(e, input.clone())
+                let path: str = expand_home(e, input)
                 let idx: u64 = open_path(mut e, path.clone())
                 e.windows[e.focused].buf = idx
                 e.windows[e.focused].point = Point { line: 0, col: 0 }
@@ -1304,16 +1304,16 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
                 set_echo(mut e, path.clone())
             }
             .SaveAs { buf } => {
-                let path: str = expand_home(e, input.clone())
+                let path: str = expand_home(e, input)
                 e.buffers[buf].path = .Some(path.clone())
-                e.buffers[buf].name = base_name(path.clone())
+                e.buffers[buf].name = base_name(path)
                 let text: str = buffer_to_text(e.buffers[buf].lines.clone())
                 e.effects.push(.SaveFile {
                     buf: buf, path: path.clone(), text: text,
                 })
                 e.buffers[buf].dirty = false
                 let msg: str = "Wrote "
-                msg.push(path.clone())
+                msg.push(path)
                 set_echo(mut e, msg)
             }
             .SwitchBuffer => {
@@ -1374,7 +1374,7 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
     }
     if k.code == terminal.KEY_BACKSPACE || (k.code == 127u32 && !k.meta) {
         if cur > 0 {
-            let prev: u64 = prev_boundary(input.clone(), cur)
+            let prev: u64 = prev_boundary(input, cur)
             let ni: str = input[0..prev].clone()
             ni.push(input[cur..].clone())
             e.mini = .Some(Mini {
@@ -1390,7 +1390,7 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
     if k.code >= 32u32 && k.code != 127u32 {
         let ch: str = char_text(k.code)
         let ni: str = input[0..cur].clone()
-        ni.push(ch.clone())
+        ni.push(ch)
         ni.push(input[cur..].clone())
         e.mini = .Some(Mini {
             prompt: m.prompt.clone(), input: ni,

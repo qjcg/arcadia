@@ -74,7 +74,7 @@ priv fn find_from(text: str, pat: str, from: u64) -> Option<u64> {
 
 /// Whether `text` contains `pat` at or after `from`.
 priv fn contains_from(text: str, pat: str, from: u64) -> bool {
-    match find_from(text.clone(), pat, from) {
+    match find_from(text, pat, from) {
         .Some(_) => true,
         .None => false,
     }
@@ -173,7 +173,7 @@ priv fn quoted_strings(span: str) -> Vec<str> {
 /// The first `{...}` span after `marker` in `block`
 /// (text up to the matching `}`), or empty.
 priv fn brace_span(block: str, marker: str) -> str {
-    match find_from(block.clone(), marker, 0) {
+    match find_from(block, marker, 0) {
         .Some(at) => {
             let bs: [u8] = block
             let i: u64 = at + marker.len()
@@ -222,7 +222,7 @@ priv fn parse_colors(span: str) -> Vec<str> {
                     let j: u64 = at + 14
                     while j < bs.len() && is_macro_byte(bs[j]) { j += 1 }
                     let token: str = span[at..j].clone()
-                    out.push(color_for(token.clone()))
+                    out.push(color_for(token))
                     i = j
                     continue
                 }
@@ -257,8 +257,8 @@ priv fn find_entry(text: str, key: str) -> Option<IncEntry> {
                 let end0: u64 = if at + 1200 < bs.len() { at + 1200 } else { bs.len() }
                 let end: u64 = text.floor_char_boundary(end0)
                 let block: str = text[at..end].clone()
-                let names_span: str = brace_span(block.clone(), ".names")
-                let colors_span: str = brace_span(block.clone(), ".colors")
+                let names_span: str = brace_span(block, ".names")
+                let colors_span: str = brace_span(block, ".colors")
                 return .Some(IncEntry {
                     names: quoted_strings(names_span),
                     colors: parse_colors(colors_span),
@@ -290,16 +290,16 @@ needs { std.sys.Fs } {
     let want: str = "${lower_ascii(key)}.txt"
     let stem: str = lower_ascii(key)
     let fallback: str = ""
-    for dir_name in list_names(ascii_dir.clone()) {
-        let dir_path: str = std.path.join(ascii_dir, dir_name.clone())
-        for fname in list_names(dir_path.clone()) {
+    for dir_name in list_names(ascii_dir) {
+        let dir_path: str = std.path.join(ascii_dir, dir_name)
+        for fname in list_names(dir_path) {
             if fname.clone() == want {
-                return .Some(std.path.join(dir_path.clone(), fname.clone()))
+                return .Some(std.path.join(dir_path, fname))
             }
             if fallback.is_empty() && fname.ends_with(".txt") {
                 let fstem: str = fname[0..fname.len() - 4].clone()
                 if fstem == stem {
-                    fallback = std.path.join(dir_path, fname.clone())
+                    fallback = std.path.join(dir_path, fname)
                 }
             }
         }
@@ -313,7 +313,7 @@ priv fn join_with(parts: Vec<str>, sep: str) -> str {
     let first: bool = true
     for p in parts {
         if !first { out.push(sep) }
-        out.push(p.clone())
+        out.push(p)
         first = false
     }
     out
@@ -323,9 +323,9 @@ priv fn join_with(parts: Vec<str>, sep: str) -> str {
 priv fn combined_inc(ascii_dir: str) -> str
 needs { std.sys.Fs } {
     let out: str = ""
-    for fname in list_names(ascii_dir.clone()) {
+    for fname in list_names(ascii_dir) {
         if fname.ends_with(".inc") {
-            let path: str = std.path.join(ascii_dir, fname.clone())
+            let path: str = std.path.join(ascii_dir, fname)
             out.push(read_or_empty(path))
             out.push("\n")
         }
@@ -365,15 +365,15 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     } else {
         std.sys.Env.var("FASTFETCH_SRC") ?? "~/.cache/fastfetch"
     }
-    src = expand_home(src.clone())
-    let ascii_dir: str = std.path.join(std.path.join(src.clone(), "src/logo"), "ascii")
-    let probe: str = read_or_empty(std.path.join(ascii_dir.clone(), "a.inc"))
+    src = expand_home(src)
+    let ascii_dir: str = std.path.join(std.path.join(src, "src/logo"), "ascii")
+    let probe: str = read_or_empty(std.path.join(ascii_dir, "a.inc"))
     if probe.is_empty() {
         let msg: str = "gen_logos: fastfetch checkout not found at $src (set FASTFETCH_SRC or pass its path)\n"
         let _ = print_out(msg)
         return 1u8
     }
-    let inc_text: str = combined_inc(ascii_dir.clone())
+    let inc_text: str = combined_inc(ascii_dir)
     let keys: Vec<str> = selected()
     let total: u64 = keys.len()
     let missing: Vec<str> = []
@@ -397,18 +397,18 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         "    let out: Vec<Logo> = [",
     ]
     for key in keys {
-        let art_path: Option<str> = find_art(ascii_dir, key.clone())
-        let entry: Option<IncEntry> = find_entry(inc_text, key.clone())
+        let art_path: Option<str> = find_art(ascii_dir, key)
+        let entry: Option<IncEntry> = find_entry(inc_text, key)
         match (art_path, entry) {
             (.Some(ap), .Some(en)) => {
                 let art: str = read_or_empty(ap)
                 let names_lit: Vec<str> = []
                 for n in en.names {
-                    names_lit.push("\"${esc(n.clone())}\"")
+                    names_lit.push("\"${esc(n)}\"")
                 }
                 let colors_lit: Vec<str> = []
                 for c in en.colors {
-                    colors_lit.push("\"${esc(c.clone())}\"")
+                    colors_lit.push("\"${esc(c)}\"")
                 }
                 lines_out.push("        Logo { names: [${join_with(names_lit, ", ")}], colors: [${join_with(colors_lit, ", ")}], art: \"${esc(art)}\" },")
                 ok_count += 1
