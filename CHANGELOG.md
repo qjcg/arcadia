@@ -5,14 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.62.1] - 2026-12-26
+
+### Changed
+- 6dbe117 - nest gui/web in exp/ workspace
+- a077cbe - move clang-filter wrapper to core package
+- f2f04fd - add headless frontend tests
+
+### Fixed
+- 4a24eac - vendor pkg/ui with asm-free deplibs header
+
 ## [v0.62.0] - 2026-12-26
 
 ### Added
-- cdab834 - build via BLOOD_CC filter wrapper
-- 1811793 - add browser/Wasm frontend; fix gui focus
-- 1a1dc79 - add desktop GUI frontend on pkg/ui
-- 58a0698 - add terminal frontend on pkg/terminal
-- 5d83a29 - add pure editor core with buffers, splits, undo
+- cdab8348 - build via BLOOD_CC filter wrapper
+- 1811793d - add browser/Wasm frontend; fix gui focus
+- 1a1dc798 - add desktop GUI frontend on pkg/ui
+- 58a06981 - add terminal frontend on pkg/terminal
+- 5d83a292 - add pure editor core with buffers, splits, undo
 
 ## [v0.61.0] - 2026-12-26
 
