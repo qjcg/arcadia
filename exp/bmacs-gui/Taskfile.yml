@@ -11,10 +11,12 @@ tasks:
   default: [{ task: build }]
 
   build:
-    desc: Build the GUI binary with blood (needs pkg/ui system deps)
+    desc: >-
+      Build the GUI binary with blood (BLOOD_CC filter wrapper;
+      needs system wgpu-native v29 + pkg/ui dev deps — see README)
     cmds:
       - mkdir -p {{.BIN_DIR}}
-      - "{{.BLOOD}} build bmacsui.main -o {{.BIN}}"
+      - 'BLOOD_CC="{{.TASKFILE_DIR}}/scripts/clang-filter" "{{.BLOOD}}" build bmacsui.main -o {{.BIN}}'
     generates:
       - "{{.BIN}}"
 

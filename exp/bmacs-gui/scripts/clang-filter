@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""BLOOD_CC filter for building bmacs-gui on Blood 0.0.23.
+
+Blood compiles external C with -fno-gnu-inline-asm (its
+native-probe sandbox), but pkg/ui at the pinned 0.0.23 emits
+ELF .deplibs via __asm__ in linux/ui_linux.h, which that flag
+rejects ("GNU-style inline assembly is disabled"). Upstream
+dev already fixed this by emitting a .blood.deplibs data
+section instead; when a release with the fix is pinned,
+delete this wrapper (see the package README).
+
+Also defines UI_LINUX_HAS_WGPU=1 so wgpu_linux.c builds the
+real renderer instead of the exit-2 stub. The wgpu-native v29
+headers and library are expected in system paths (AUR
+`wgpu-native` on Arch, or an install under /usr/local).
+"""
+
+import os
+import shutil
+import sys
+
+STRIP = {"-fno-gnu-inline-asm", "-fno-asm-blocks"}
+
+
+def main() -> int:
+    args = [a for a in sys.argv[1:] if a not in STRIP]
+    clang = os.environ.get("BLOOD_REAL_CLANG") or shutil.which("clang")
+    if not clang:
+        print(
+            "clang-filter: no clang found on PATH "
+            "(or set BLOOD_REAL_CLANG)",
+            file=sys.stderr,
+        )
+        return 127
+    os.execv(clang, [clang, "-DUI_LINUX_HAS_WGPU=1", *args])
+    return 127
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -13,20 +13,30 @@ implemented (long lines clip; up/down follow the cursor).
 
 ## Build
 
+Linux prerequisites: Clang 19+, a Vulkan driver,
+wgpu-native v29 with headers and library in system paths
+(the AUR `wgpu-native` package on Arch, or an install
+under `/usr/local`), and the Wayland/XCB/xkbcommon/
+FreeType/HarfBuzz/Fontconfig development packages (see
+the `pkg/ui` README). Without wgpu-native the build
+succeeds but the binary exits 2 at startup (stub renderer).
+
 ```sh
-task build   # blood build bmacsui.main -o bin/bmacs-gui
+task build   # BLOOD_CC=scripts/clang-filter blood build ...
 ```
 
-Linux needs Clang 19+, a Vulkan driver, wgpu-native v29,
-and the Wayland/XCB/xkbcommon/FreeType/HarfBuzz/Fontconfig
-development packages (see the `pkg/ui` README). Point
-`BLOOD_CC` at a wrapper such as the documented `wgpu-cc`
-script when wgpu-native lives outside the system paths.
+The Taskfile builds through `scripts/clang-filter`, a
+`BLOOD_CC` wrapper needed on Blood 0.0.23: Blood compiles
+external C with `-fno-gnu-inline-asm`, but `pkg/ui` at
+0.0.23 emits ELF `.deplibs` via `__asm__` in
+`linux/ui_linux.h`, which that flag rejects. The wrapper
+strips the flag and defines `UI_LINUX_HAS_WGPU=1`. A bare
+`blood build bmacsui.main` without the wrapper fails at
+that C compile step; use `task build`.
 
-Known issue in this environment: Blood 0.0.23's native-link
-compile of `pkg/ui`'s Linux shell C uses strict C23, which
-rejects the file-scope GNU `__asm__` in `ui_linux.h`
-("GNU-style inline assembly is disabled", Clang 23). The
-package typechecks (`blood check` passes); the link failure
-is in that C compile step, before any bmacs code. Rebuild
-once the toolchain pairing is fixed upstream.
+TODO (toolchain upgrade): upstream dev already fixed
+`ui_linux.h` to emit a `.blood.deplibs` data section
+instead of asm. When a Blood release containing the fix
+ships: bump the workspace toolchain pin, re-run
+`blood pkg lock`, retest all members, then delete
+`scripts/clang-filter` and the Taskfile `BLOOD_CC`.
