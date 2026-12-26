@@ -45,15 +45,9 @@ supported yet.
 
 ## Tests
 
-`task test` (or a bare `blood test`) runs the workspace
-suites. `pkg/ui` is vendored under `exp/vendor-ui/` with
-an asm-free `.deplibs` header (see that README), so the
-headless tests link without any compiler wrapper —
-native test binaries do link `pkg/ui`'s Linux shell C,
-but that needs no wgpu/window-system packages beyond
-the usual dev headers. The shipped Wasm artifact itself
-has zero native dependencies. The web tests drive the
-`ui.web` Surface headlessly (down/key steps) and
-exercise the
+`task test` runs the workspace suites through the gui
+package's `BLOOD_CC` filter wrapper (the tests link
+`pkg/ui` C sources). The web tests drive the `ui.web`
+Surface headlessly (down/key steps) and exercise the
 frame exports the glue uses: open/close, file injection,
 and the effect-bridge save round-trip.

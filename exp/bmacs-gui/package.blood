@@ -5,18 +5,11 @@ Package {
     version: "0.1.0"
     src: "."
     entry: "bmacsui.main"
-    ffi: Ffi {
-        // The 0.0.23 linker does not read asm-free .blood.deplibs
-        // sections, so declare ui's optional Linux libs explicitly
-        // for the GUI binary (system dev packages required).
-        linux: Link {
-            libs: ["wayland-client", "xkbcommon", "xcb", "xcb-randr", "wgpu_native", "harfbuzz", "fontconfig", "freetype", "dbus-1"],
-        },
-    }
+    ffi: Ffi {}
     deps: [
         Dep { name: "bmacs", source: .Path { path: "../bmacs" }, caps: [.Env] },
-        Dep { name: "ui", allow_ffi: true },
-        Dep { name: "ui.app", allow_ffi: true },
-        Dep { name: "terminal", caps: [.Env], allow_ffi: true },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
     ]
 }

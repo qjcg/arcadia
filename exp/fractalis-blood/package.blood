@@ -8,5 +8,5 @@ Package {
     src: "."
     entry: "fractalis.main"
     ffi: Ffi {}
-    deps: [Dep { name: "terminal", caps: [.Env], allow_ffi: true }]
+    deps: [Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }]
 }

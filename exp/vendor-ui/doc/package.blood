@@ -1,8 +1,0 @@
-/// A committed UTF-8 document shared by independent editor sessions.
-Package {
-    name: "ui.doc"
-    caps: []
-    batches: [
-        Batch { name: "ui.doc", include: ["exp/vendor-ui/doc/*.blood"] }
-    ]
-}

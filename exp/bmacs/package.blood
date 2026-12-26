@@ -10,6 +10,6 @@ Package {
     entry: "bmacs.main"
     ffi: Ffi {}
     deps: [
-        Dep { name: "terminal", caps: [.Env], allow_ffi: true },
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
     ]
 }
