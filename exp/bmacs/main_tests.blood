@@ -1,0 +1,36 @@
+// Seam: command-line parsing for the terminal frontend.
+namespace bmacs
+
+test "parse_args collects files and flags" {
+    let cli: Cli = match parse_args(["a.txt".clone(), "--print".clone(), "b.txt".clone()]) {
+        .Ok(c) => c,
+        .Err(_) => Cli { files: [], print: false, version: false, help: false },
+    }
+    assert cli.print
+    assert cli.files.len() == 2u64
+    assert cli.files[0] == "a.txt"
+    assert cli.files[1] == "b.txt"
+}
+
+test "parse_args rejects unknown flags" {
+    match parse_args(["--frobnicate".clone()]) {
+        .Ok(_) => assert false,
+        .Err(m) => assert m.contains("frobnicate"),
+    }
+}
+
+test "parse_args honors the -- terminator" {
+    let cli: Cli = match parse_args(["--".clone(), "--print".clone()]) {
+        .Ok(c) => c,
+        .Err(_) => Cli { files: [], print: false, version: false, help: false },
+    }
+    assert !cli.print
+    assert cli.files.len() == 1u64
+    assert cli.files[0] == "--print"
+}
+
+test "parent_dir finds the directory part" {
+    assert parent_dir("/a/b/c.txt".clone()) == "/a/b"
+    assert parent_dir("c.txt".clone()) == "."
+    assert parent_dir("/c.txt".clone()) == "/"
+}

@@ -1,0 +1,57 @@
+# https://taskfile.dev
+
+version: "3"
+
+vars:
+  BLOOD: '{{default "blood" .BLOOD_BIN}}'
+  BIN_DIR: bin
+  BIN: '{{.BIN_DIR}}/bmacs'
+
+tasks:
+  default: [{ task: build }]
+
+  build:
+    desc: Build the terminal binary with blood
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - "{{.BLOOD}} build -o {{.BIN}} ."
+    generates:
+      - "{{.BIN}}"
+
+  test:
+    desc: Run the blood test suites
+    cmds:
+      - "{{.BLOOD}} test"
+
+  check:
+    desc: Type-check (and ownership-check) the workspace
+    cmds:
+      - "{{.BLOOD}} check"
+
+  lint:
+    desc: Lint the workspace
+    cmds:
+      - "{{.BLOOD}} lint"
+
+  run:
+    desc: Run the terminal editor (args after -- pass through)
+    deps: [build]
+    cmds:
+      - ./{{.BIN}} {{.CLI_ARGS}}
+
+  print:
+    desc: Print the first buffer's text (args after -- pass through)
+    deps: [build]
+    cmds:
+      - ./{{.BIN}} --print {{.CLI_ARGS}}
+
+  smoke:
+    desc: PTY smoke test (edit, split, save, quit)
+    deps: [build]
+    cmds:
+      - python3 scripts/pty_smoke.py
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - rm -rf {{.BIN_DIR}} ./.blood

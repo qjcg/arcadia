@@ -1,0 +1,58 @@
+// Seam: terminal paint helpers and a headless paint smoke
+// test (content is exercised end-to-end by the PTY script).
+namespace bmacs
+
+test "expand_tabs and disp_col_of agree" {
+    assert expand_tabs("a\tb".clone()) == "a       b"
+    assert expand_tabs("\tx".clone()) == "        x"
+    assert disp_col_of("a\tb".clone(), 2) == 8u64
+    assert disp_col_of("ab\tc".clone(), 3) == 8u64
+    assert disp_col_of("abc".clone(), 2) == 2u64
+}
+
+test "cells_slice picks character cells" {
+    assert cells_slice("abcdef".clone(), 2, 4) == "cd"
+    assert cells_slice("abcdef".clone(), 0, 6) == "abcdef"
+    assert cells_slice("aé€b".clone(), 1, 3).len() == 5u64
+}
+
+test "painting a fresh editor does not crash" {
+    let e: Editor = new_editor("/home/test".clone())
+    let g = terminal.new_grid(40u64, 10u64)
+    paint(mut e, mut g)
+    assert g.cols == 40u64
+    assert g.rows == 10u64
+}
+
+test "painting splits and a mark does not crash" {
+    let e: Editor = new_editor("/home/test".clone())
+    exec_key(mut e, KeyChord { code: 104u32, ctrl: true, meta: false, shift: false })
+    let _ = e
+    let e2: Editor = new_editor("/home/test".clone())
+    type_it(mut e2, "hello world")
+    exec_key(mut e2, ckey2(97u32))
+    exec_key(mut e2, ckey2(32u32))
+    exec_key(mut e2, KeyChord { code: 50u32, ctrl: true, meta: false, shift: false })
+    exec_key(mut e2, key2(50u32))
+    let g = terminal.new_grid(40u64, 10u64)
+    paint(mut e2, mut g)
+    assert g.cols == 40u64
+}
+
+/// Types ASCII text (local copy to keep test files additive).
+priv fn type_it(mut e: Editor, text: str) {
+    let b: [u8] = text
+    let i: u64 = 0
+    while i < b.len() {
+        exec_key(mut e, key2(b[i].to_u32()))
+        i += 1u64
+    }
+}
+
+priv fn key2(code: u32) -> KeyChord {
+    KeyChord { code: code, ctrl: false, meta: false, shift: false }
+}
+
+priv fn ckey2(code: u32) -> KeyChord {
+    KeyChord { code: code, ctrl: true, meta: false, shift: false }
+}

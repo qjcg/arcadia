@@ -11,6 +11,5 @@ Package {
     ffi: Ffi {}
     deps: [
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
-        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true },
     ]
 }

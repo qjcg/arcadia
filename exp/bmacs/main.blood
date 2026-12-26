@@ -1,10 +1,267 @@
-/// `bmacs` entry point (Phase 0 spike placeholder).
+// Command line and program entry for the terminal frontend:
+// flags, file arguments opened as buffers, effect draining
+// against the real file system, and the pkg/terminal loop
+// (pattern proven by exp/fractalis-blood).
 namespace bmacs
 
 /// The release version, as `--version` prints it.
 pub const VERSION: str = "0.1.0"
 
-/// The program entry.
+/// The one-line version banner.
+pub const BANNER: str = "bmacs ${VERSION}"
+
+/// Usage text for `--help` and flag errors.
+pub const USAGE: str = """
+bmacs — Emacs-like editor (Blood)
+
+Usage:
+  bmacs [options] [file...]
+
+Options:
+  --print      Print the first buffer's text and exit
+  --help       Show this help
+  --version    Show version
+
+Each file argument opens as a buffer (missing files start
+empty). With no files, bmacs opens an empty *scratch* buffer.
+Keys are Emacs-style: C-x C-f find file, C-x 2/3 split,
+C-x C-s save, C-x C-c quit, C-h ? help.
+"""
+
+/// A parsed command line.
+pub struct Cli {
+    pub files: Vec<str>,
+    pub print: bool,
+    pub version: bool,
+    pub help: bool,
+}
+
+/// Parses command-line arguments (without the program name, as
+/// `std.os.args()` returns them).
+pub fn parse_args(args: Vec<str>) -> Result<Cli, str> {
+    let cli: Cli = Cli {
+        files: [], print: false, version: false, help: false,
+    }
+    let end_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg: str = args[i].clone()
+        if !end_flags && arg == "--" {
+            end_flags = true
+        } else if !end_flags && (arg == "--help" || arg == "-h") {
+            cli.help = true
+        } else if !end_flags && (arg == "--version" || arg == "-v") {
+            cli.version = true
+        } else if !end_flags && arg == "--print" {
+            cli.print = true
+        } else if !end_flags && arg.starts_with("-") && arg.len() > 1u64 {
+            return .Err("flag provided but not defined: ${arg}".clone())
+        } else {
+            cli.files.push(arg.clone())
+        }
+        i += 1u64
+    }
+    .Ok(cli)
+}
+
+/// The parent directory of `path`, or "." when there is none.
+pub fn parent_dir(path: str) -> str {
+    let b: [u8] = path.clone()
+    let mut_i: u64 = b.len()
+    while mut_i > 0 {
+        mut_i -= 1u64
+        if b[mut_i] == 47u8 {
+            if mut_i == 0 {
+                return "/".clone()
+            }
+            return path[0..mut_i].clone()
+        }
+    }
+    ".".clone()
+}
+
+/// Reads a file's text; any failure reads as an empty buffer
+/// (missing files start empty, like Emacs find-file).
+priv fn read_file_text(path: str) -> str needs { std.sys.Fs } {
+    let r: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path.clone())?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    match r {
+        .Some(s) => s,
+        .None => "".clone(),
+    }
+}
+
+/// Writes `text` to `path` atomically, creating parent
+/// directories. Returns false on any I/O failure.
+priv fn write_file_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let r: Option<bool> = try {
+        std.sys.Fs.make_dir_all(parent_dir(path.clone()))?
+        std.sys.Fs.write_atomic(path.clone(), text.clone())?
+        .Some(true)
+    } catch {
+        std.sys.IoError { .. } => .Some(false),
+    }
+    match r {
+        .Some(ok) => ok,
+        .None => false,
+    }
+}
+
+/// Executes queued effects against the real file system:
+/// loads land via `apply_loaded`, saves write atomically.
+priv fn drain_effects(mut e: Editor) needs { std.sys.Fs } {
+    let fx: Vec<Effect> = e.effects.clone()
+    e.effects = []
+    let i: u64 = 0
+    while i < fx.len() {
+        match fx[i].clone() {
+            .LoadFile { buf, path } => {
+                let text: str = read_file_text(path.clone())
+                apply_loaded(mut e, buf, text)
+            }
+            .SaveFile { buf: _, path, text } => {
+                if !write_file_text(path.clone(), text.clone()) {
+                    set_echo(mut e, "Write failed: ${path}".clone())
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// Writes `text` to stdout, reporting failure as exit code 1.
+priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
+    let r: Option<u8> = try {
+        std.sys.Stdio.write_out(text.clone())?
+        .Some(0u8)
+    } catch {
+        std.sys.IoError { .. } => .Some(1u8),
+    }
+    match r {
+        .Some(c) => c,
+        .None => 1u8,
+    }
+}
+
+/// The program body inside the host layers.
+priv fn run_main() -> u8
+needs {
+    std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+    std.sys.Fs, std.sys.Stdio,
+} {
+    let args: Vec<str> = std.os.args()
+    let cli: Cli = match parse_args(args.clone()) {
+        .Ok(c) => c,
+        .Err(msg) => {
+            std.sys.Stdio.eprintln(msg.clone())
+            std.sys.Stdio.eprintln(USAGE.clone())
+            return 2u8
+        }
+    }
+    if cli.help {
+        return write_stdout("${USAGE}\n".clone())
+    }
+    if cli.version {
+        return write_stdout("${BANNER}\n".clone())
+    }
+    let home: str = match std.sys.Env.var("HOME".clone()) {
+        .Some(h) => h,
+        .None => ".".clone(),
+    }
+    let e: Editor = new_editor(home.clone())
+    let fi: u64 = 0
+    while fi < cli.files.len() {
+        let path: str = expand_home(e, cli.files[fi].clone())
+        let idx: u64 = open_path(mut e, path.clone())
+        if fi == 0u64 {
+            e.windows[e.focused].buf = idx
+        }
+        fi += 1u64
+    }
+    drain_effects(mut e)
+    if cli.print {
+        let text: str = buffer_to_text(e.buffers[cur_buf(e)].lines.clone())
+        return write_stdout(text)
+    }
+    let host = terminal.Host.open()
+    if !host.is_tty() {
+        let _ = terminal.Host.close(move host)
+        let text: str = buffer_to_text(e.buffers[cur_buf(e)].lines.clone())
+        return write_stdout(text)
+    }
+    let ws = host.size()
+    let cols: u16 = if ws.ws_col > 0u16 { ws.ws_col } else { 80u16 }
+    let rows: u16 = if ws.ws_row > 0u16 { ws.ws_row } else { 24u16 }
+    let screen = terminal.Screen.from_caps(
+        terminal.caps_from_env(), ui.tokens.Theme.Dark, cols, rows,
+    )
+    let scratch: [u8; 4096] = [0; 4096]
+    let rev: u64 = 0
+    while !e.quit {
+        let ws2 = host.size()
+        if ws2.ws_col > 0u16 && ws2.ws_row > 0u16
+            && (ws2.ws_col != screen.cols || ws2.ws_row != screen.rows) {
+            screen = terminal.Screen.from_caps(
+                terminal.caps_from_env(), ui.tokens.Theme.Dark,
+                ws2.ws_col, ws2.ws_row,
+            )
+        }
+        paint(mut e, mut screen.grid)
+        rev += 1u64
+        let bytes: u64 = screen.present(rev)
+        if !host.show(mut screen, bytes) {
+            break
+        }
+        let deadline: u64 = screen.wait_deadline(0u64)
+        host.sync_input_deadline(deadline)
+        let n: i64 = host.read(deadline, mut scratch)
+        if n < 0 {
+            break
+        }
+        if n > 0 {
+            screen.keys_from_host(host)
+            let count: u64 = n.to_u64()
+            loop {
+                let ev = screen.read_event(scratch[0..count])
+                match ev {
+                    .Key { code, mods, kind, .. } => {
+                        if kind != terminal.KEY_RELEASE {
+                            let chord: KeyChord = KeyChord {
+                                code: code,
+                                ctrl: (mods & terminal.MOD_CTRL) != 0u8,
+                                meta: (mods & terminal.MOD_ALT) != 0u8,
+                                shift: (mods & terminal.MOD_SHIFT) != 0u8,
+                            }
+                            exec_key(mut e, chord)
+                            drain_effects(mut e)
+                        }
+                        if e.quit {
+                            break
+                        }
+                    }
+                    _ => {}
+                }
+                if ev is terminal.Event.None {
+                    break
+                }
+            }
+        }
+    }
+    let code: i32 = terminal.Host.close(move host)
+    if code == 0 { 0u8 } else { 1u8 }
+}
+
+/// The program entry: wire the host layers the terminal and
+/// file services need, then run.
 pub fn main() -> u8 {
-    0
+    provide {
+        std.sys.Host, std.os.Libc, std.os.ExitCleanup,
+        terminal.HostSys,
+    } {
+        run_main()
+    }
 }

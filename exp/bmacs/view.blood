@@ -1,0 +1,298 @@
+// Terminal view: paints the editor into a pkg/terminal grid.
+// Pure over (Editor, Grid) apart from scroll adjustments, so
+// tests paint headlessly. The GUI/web frontends render the
+// same layout through pkg/ui instead.
+namespace bmacs
+
+/// The number of cells in `s` (one per character; tabs are
+/// expanded before this is used for display math).
+pub fn cells_len(s: str) -> u64 {
+    let n: u64 = 0
+    for _c in s.chars() {
+        n += 1u64
+    }
+    n
+}
+
+/// The substring of `s` covering cells `a`..`b` (one cell per
+/// character).
+pub fn cells_slice(s: str, a: u64, b: u64) -> str {
+    let out: str = ""
+    let idx: u64 = 0
+    let start: u64 = 0
+    for c in s.chars() {
+        let code: u32 = c
+        if idx >= a && idx < b {
+            out.push(char_text(code))
+            if start == 0 && idx == a {
+                start = 1
+            }
+        }
+        idx += 1u64
+    }
+    out
+}
+
+/// Expands tabs in `line_text` to multiples of 8 cells.
+pub fn expand_tabs(line_text: str) -> str {
+    let out: str = ""
+    let disp: u64 = 0
+    let mut_col: u64 = 0
+    let n: u64 = line_text.len()
+    while mut_col < n {
+        let next: u64 = next_boundary(line_text.clone(), mut_col)
+        let ch: str = line_text[mut_col..next].clone()
+        if ch == "\t" {
+            let spaces: u64 = 8u64 - (disp % 8u64)
+            let i: u64 = 0
+            while i < spaces {
+                out.push(" ")
+                i += 1u64
+            }
+            disp += spaces
+        } else {
+            out.push(ch)
+            disp += 1u64
+        }
+        mut_col = next
+    }
+    out
+}
+
+/// The display column (after tab expansion) of byte `col`.
+pub fn disp_col_of(line_text: str, col: u64) -> u64 {
+    let disp: u64 = 0
+    let mut_col: u64 = 0
+    let target: u64 = clamp_col(line_text.clone(), col)
+    while mut_col < target {
+        let next: u64 = next_boundary(line_text.clone(), mut_col)
+        let ch: str = line_text[mut_col..next].clone()
+        if ch == "\t" {
+            disp += 8u64 - (disp % 8u64)
+        } else {
+            disp += 1u64
+        }
+        mut_col = next
+    }
+    disp
+}
+
+/// The char (as text) at byte `col`, or a space past EOL.
+pub fn char_at(line_text: str, col: u64) -> str {
+    let c: u64 = clamp_col(line_text.clone(), col)
+    if c >= line_text.len() {
+        return " ".clone()
+    }
+    let next: u64 = next_boundary(line_text.clone(), c)
+    line_text[c..next].clone()
+}
+
+/// The modeline text for a window.
+pub fn modeline_text(e: Editor, win: u64) -> str {
+    let bi: u64 = e.windows[win].buf
+    let p: Point = e.windows[win].point
+    let buf: Buffer = e.buffers[bi].clone()
+    let ind: str = if buf.dirty { "**" } else { "--" }
+    let ch_col: u64 = cells_len(buf.lines[p.line][0..p.col].clone())
+    let out: str = "${ind} ${buf.name}  L${p.line + 1u64}  C${ch_col + 1u64}"
+    match buf.path.clone() {
+        .Some(path) => {
+            out.push("  ")
+            out.push(path)
+        }
+        .None => {}
+    }
+    out
+}
+
+/// Paints one window (body + modeline) into `g`.
+pub fn paint_window(mut e: Editor, mut g: terminal.Grid, r: LeafRect) {
+    if r.w == 0u64 || r.h == 0u64 {
+        return
+    }
+    let focused: bool = r.win == e.focused
+    let plain = terminal.Style {
+        fg: terminal.Color.Default, bg: terminal.Color.Default,
+        attr: terminal.ATTR_NONE,
+    }
+    let cursor_style = terminal.Style {
+        fg: terminal.Color.Default, bg: terminal.Color.Default,
+        attr: terminal.ATTR_REVERSE,
+    }
+    let sel_style = terminal.Style {
+        fg: terminal.Color.Default, bg: terminal.palette(240u8),
+        attr: terminal.ATTR_NONE,
+    }
+    let win: Window = e.windows[r.win].clone()
+    let buf: Buffer = e.buffers[win.buf].clone()
+    let body_h: u64 = r.h - 1u64
+    // Horizontal scroll follows the cursor (focused window).
+    let mut_left: u64 = win.left
+    if focused && body_h > 0u64 {
+        let p: Point = clamp_point(buf.clone(), win.point)
+        let disp: u64 = disp_col_of(buf.lines[p.line].clone(), p.col)
+        if disp < mut_left {
+            mut_left = disp
+        } else if disp >= mut_left + r.w {
+            mut_left = disp - r.w + 1u64
+        }
+        e.windows[r.win].left = mut_left
+    }
+    // Region span for this window's mark, if any.
+    let has_mark: bool = match win.mark.clone() {
+        .Some(_) => true,
+        .None => false,
+    }
+    let row_i: u64 = 0
+    while row_i < body_h {
+        let line_idx: u64 = win.top + row_i
+        if line_idx >= buf.lines.len() {
+            break
+        }
+        let raw: str = buf.lines[line_idx].clone()
+        let expanded: str = expand_tabs(raw.clone())
+        let visible: str = cells_slice(expanded.clone(), mut_left, mut_left + r.w)
+        let _ = terminal.put_str_clipped(
+            mut g, r.x, r.y + row_i, r.w, visible, plain,
+        )
+        if has_mark {
+            let m: Point = match win.mark.clone() {
+                .Some(m) => m,
+                .None => win.point,
+            }
+            let p: Point = clamp_point(buf.clone(), win.point)
+            let (sa, sb): (Point, Point) = if point_cmp(m, p) <= 0 {
+                (m, p)
+            } else {
+                (p, m)
+            }
+            let has_sel: bool = line_idx >= sa.line && line_idx <= sb.line
+                && point_cmp(sa, sb) != 0
+            if has_sel {
+                let sd: u64 = if line_idx == sa.line {
+                    disp_col_of(raw.clone(), sa.col)
+                } else {
+                    0
+                }
+                let ed: u64 = if line_idx == sb.line {
+                    disp_col_of(raw.clone(), sb.col)
+                } else {
+                    cells_len(expanded.clone())
+                }
+                let lo: u64 = if sd > mut_left { sd } else { mut_left }
+                let hi: u64 = if ed < mut_left + r.w { ed } else { mut_left + r.w }
+                if hi > lo {
+                    let seg: str =
+                        cells_slice(expanded.clone(), lo, hi)
+                    let _ = terminal.put_str_clipped(
+                        mut g, r.x + (lo - mut_left), r.y + row_i,
+                        hi - lo, seg, sel_style,
+                    )
+                }
+            }
+        }
+        if focused {
+            let p: Point = clamp_point(buf.clone(), win.point)
+            if p.line == line_idx {
+                let disp: u64 = disp_col_of(raw.clone(), p.col)
+                if disp >= mut_left && disp < mut_left + r.w {
+                    let ch: str = char_at(raw.clone(), p.col)
+                    let code: u32 = match ch.len() {
+                        1u64 => {
+                            let b: [u8] = ch.clone()
+                            b[0].to_u32()
+                        }
+                        _ => 32u32,
+                    }
+                    terminal.put_char(
+                        mut g, r.x + (disp - mut_left), r.y + row_i,
+                        std.text.Char(code), cursor_style,
+                    )
+                }
+            }
+        }
+        row_i += 1u64
+    }
+    // Modeline.
+    let bar = if focused {
+        terminal.Style {
+            fg: terminal.ansi(0u8), bg: terminal.ansi(7u8),
+            attr: terminal.ATTR_BOLD,
+        }
+    } else {
+        terminal.Style {
+            fg: terminal.palette(240u8), bg: terminal.Color.Default,
+            attr: terminal.ATTR_NONE,
+        }
+    }
+    let mrow: u64 = r.y + r.h - 1u64
+    terminal.clear_rect(mut g, terminal.rect(r.x, mrow, r.w, 1u64), bar)
+    let _ = terminal.put_str_clipped(
+        mut g, r.x, mrow, r.w, modeline_text(e, r.win), bar,
+    )
+}
+
+/// Paints the whole editor: windows over their rects and the
+/// echo/minibuffer row at the bottom.
+pub fn paint(mut e: Editor, mut g: terminal.Grid) {
+    let cols: u64 = g.cols
+    let rows: u64 = g.rows
+    terminal.clear(mut g)
+    if rows == 0u64 || cols == 0u64 {
+        return
+    }
+    let body_rows: u64 = if rows > 1u64 { rows - 1u64 } else { 1u64 }
+    e.view_w = cols
+    e.view_h = body_rows
+    let rects: Vec<LeafRect> = layout(e, cols, body_rows)
+    let i: u64 = 0
+    while i < rects.len() {
+        paint_window(mut e, mut g, rects[i].clone())
+        i += 1u64
+    }
+    let plain = terminal.Style {
+        fg: terminal.Color.Default, bg: terminal.Color.Default,
+        attr: terminal.ATTR_NONE,
+    }
+    let cursor_style = terminal.Style {
+        fg: terminal.Color.Default, bg: terminal.Color.Default,
+        attr: terminal.ATTR_REVERSE,
+    }
+    let erow: u64 = rows - 1u64
+    match e.mini.clone() {
+        .Some(m) => {
+            let text: str = m.prompt.clone()
+            text.push(m.input.clone())
+            let _ = terminal.put_str_clipped(
+                mut g, 0u64, erow, cols, text.clone(), plain,
+            )
+            let cur_cells: u64 =
+                cells_len(m.input[0..m.cur].clone()) + cells_len(m.prompt.clone())
+            if cur_cells < cols {
+                let ch: str = char_at(m.input.clone(), m.cur)
+                let code: u32 = match ch.len() {
+                    1u64 => {
+                        let b: [u8] = ch.clone()
+                        b[0].to_u32()
+                    }
+                    _ => 32u32,
+                }
+                terminal.put_char(
+                    mut g, cur_cells, erow, std.text.Char(code),
+                    cursor_style,
+                )
+            }
+        }
+        .None => {
+            let mut_text: str = e.echo.clone()
+            if e.pending == .CtrlX {
+                mut_text = "C-x-".clone()
+            } else if e.pending == .Help {
+                mut_text = "C-h-".clone()
+            }
+            let _ = terminal.put_str_clipped(
+                mut g, 0u64, erow, cols, mut_text, plain,
+            )
+        }
+    }
+}
