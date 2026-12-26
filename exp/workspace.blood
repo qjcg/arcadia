@@ -1,0 +1,13 @@
+/// Nested workspace for the bmacs frontends that link
+/// pkg/ui C. Keeping them out of the root workspace means
+/// a bare `blood test` at the repo root never compiles
+/// ui's Linux shell C (which Blood 0.0.23's
+/// -fno-gnu-inline-asm rejects; see exp/bmacs/README.md).
+/// Run gui/web tests from here via their Taskfiles.
+Workspace {
+    members: [
+        "bmacs"
+        "bmacs-gui"
+        "bmacs-web"
+    ]
+}

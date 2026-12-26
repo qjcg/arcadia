@@ -45,9 +45,16 @@ supported yet.
 
 ## Tests
 
-`task test` runs the workspace suites through the gui
-package's `BLOOD_CC` filter wrapper (the tests link
-`pkg/ui` C sources). The web tests drive the `ui.web`
+`task test` runs the nested `exp/` workspace suites
+(this package is not in the root workspace, so a bare
+`blood test` at the repo root never links `pkg/ui` C).
+From this directory, a bare `blood test` needs
+`BLOOD_CC=../bmacs/scripts/clang-filter`: native test
+binaries link `pkg/ui`'s Linux shell C, which Blood
+0.0.23's `-fno-gnu-inline-asm` rejects (see
+`exp/bmacs-gui/README.md`). The shipped Wasm artifact
+itself has zero native dependencies. The web tests
+drive the `ui.web`
 Surface headlessly (down/key steps) and exercise the
 frame exports the glue uses: open/close, file injection,
 and the effect-bridge save round-trip.

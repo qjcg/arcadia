@@ -5,8 +5,6 @@ Workspace {
         "exp/fractalis-blood"
         "exp/pavona-blood"
         "exp/bmacs"
-        "exp/bmacs-gui"
-        "exp/bmacs-web"
     ]
     toolchain: "0.0.23"
 }

@@ -13,13 +13,16 @@ implemented (long lines clip; up/down follow the cursor).
 
 ## Tests
 
-`task test` runs the workspace suites through the same
-`BLOOD_CC` filter wrapper as the build (the tests link
-`pkg/ui` C sources). A bare `blood test` needs
-`BLOOD_CC=exp/bmacs-gui/scripts/clang-filter` in the
-environment for the same reason. Tests drive the draw/on
-pair through a headless `ui.Scene` (`FakeShell`): pointer
-focus, key insertion, splits, and the minibuffer draw.
+`task test` runs the nested `exp/` workspace suites
+(this package is not in the root workspace, so a bare
+`blood test` at the repo root never links `pkg/ui` C).
+From this directory, a bare `blood test` needs
+`BLOOD_CC=../bmacs/scripts/clang-filter` (the tests link
+`pkg/ui` C sources, which Blood 0.0.23's
+`-fno-gnu-inline-asm` rejects without the filter).
+Tests drive the draw/on pair through a headless
+`ui.Scene` (`FakeShell`): pointer focus, key insertion,
+splits, and the minibuffer draw.
 
 ## Build
 
