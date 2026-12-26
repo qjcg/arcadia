@@ -1,0 +1,675 @@
+// Command line: `blue` mirrors the `cue` tool's core
+// commands — `eval`, `export`, `def`, `fmt`, and `vet` —
+// plus `version`. Inputs are `.cue` files (or a directory
+// of them, or stdin via `-`/no arguments); multiple files
+// are evaluated as one unified document.
+namespace blue
+
+/// The release version, as `blue version` prints it.
+pub const VERSION: str = "0.1.0"
+
+/// One command run: exit code plus captured output.
+pub struct Outcome {
+    pub code: u8,
+    pub out: str,
+    pub err: str,
+}
+
+/// A successful outcome.
+priv fn ok_out(move out: str) -> Outcome {
+    Outcome { code: 0u8, out, err: "" }
+}
+
+/// A failed outcome with `code` and a stderr message.
+priv fn err_out(code: u8, move err: str) -> Outcome {
+    Outcome { code, out: "", err }
+}
+
+/// Root help text.
+priv fn root_help() -> str {
+    """
+blue ${VERSION} - a Blood port of the `cue` tool (subset)
+
+Usage: blue <command> [inputs...]
+
+Commands:
+  eval     evaluate and print a configuration
+  export   output finalized data as JSON, YAML, or CUE
+  def      print consolidated definitions (like eval)
+  fmt      format CUE files in place (or stdin to stdout)
+  vet      validate that inputs unify without errors
+  version  print the version
+
+Inputs are .cue files, directories of .cue files, or
+`-` for stdin. With no inputs, stdin is read.
+"""
+}
+
+/// Per-command help text, or "" for an unknown command.
+priv fn help_for(cmd: str) -> str {
+    if cmd == "eval" {
+        """
+blue eval - evaluate and print a configuration
+
+Usage: blue eval [flags] [inputs...]
+
+Flags:
+  -e, --expression <expr>  evaluate an expression in the
+                           configuration (repeatable)
+  -a, --all                accepted; hidden fields are
+                           still omitted by blue
+"""
+    } else if cmd == "export" {
+        """
+blue export - output finalized data
+
+Usage: blue export [flags] [inputs...]
+
+Flags:
+  --out <format>   json (default), yaml, or cue
+"""
+    } else if cmd == "def" {
+        """
+blue def - print consolidated definitions
+
+Usage: blue def [inputs...]
+
+Definitions (#name) are kept; unresolved types and
+disjunctions print as-is, like `blue eval`.
+"""
+    } else if cmd == "fmt" {
+        """
+blue fmt - format CUE configuration files
+
+Usage: blue fmt [--check] [inputs...]
+
+Files are rewritten in place; with no files (or `-`) the
+formatted text goes to stdout. Comments are dropped (a
+documented difference from `cue fmt`).
+  --check   exit 1 and list files needing formatting
+"""
+    } else if cmd == "vet" {
+        """
+blue vet - validate data
+
+Usage: blue vet [inputs...]
+
+Succeeds when the inputs unify without errors. Incomplete
+schemas (types, unresolved disjunctions) are accepted; no
+separate data file is needed.
+"""
+    } else if cmd == "version" {
+        "blue version - print the version\n"
+    } else {
+        ""
+    }
+}
+
+/// Whether `a` is a help flag.
+priv fn is_help_flag(a: str) -> bool {
+    a == "--help" || a == "-h" || a == "help"
+}
+
+/// Reads all of stdin as text.
+priv fn read_stdin_text() -> Result<str, str> needs { std.sys.Stdio } {
+    let got: Result<Vec<u8>, str> = try {
+        let b: std.bytes.Bytes =
+            std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+        .Ok(std.bytes.Bytes.into_vec(move b))
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            let m: str = std.sys.IoKind.message(kind)
+            .Err("$p: $m")
+        }
+    }
+    match got {
+        .Ok(b) => .Ok(std.text.from_utf8_lossy(b.view_of())),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// Reads one input file (or stdin for `-`) as text.
+priv fn read_input_text(path: str) -> Result<str, str>
+needs { std.sys.Fs, std.sys.Stdio } {
+    if path == "-" {
+        return read_stdin_text()
+    }
+    let got: Result<str, str> = try {
+        .Ok(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            let m: str = std.sys.IoKind.message(kind)
+            .Err("$p: $m")
+        }
+        std.Malformed { .. } => .Err("$path: invalid UTF-8"),
+    }
+    got
+}
+
+/// Writes text to `path`, mapping io failures to messages.
+priv fn write_input_text(
+    path: str, text: str,
+) -> Result<(), str> needs { std.sys.Fs } {
+    let got: Result<(), str> = try {
+        std.sys.write_text(path, text)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            let m: str = std.sys.IoKind.message(kind)
+            .Err("$p: $m")
+        }
+    }
+    got
+}
+
+/// Whether `path` names a directory, false on any error.
+priv fn input_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let isd: bool = try {
+        std.sys.Fs.stat(path)?.kind == std.sys.FileKind.Dir
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    isd
+}
+
+/// Sorts strings by simple insertion sort (file lists are
+/// short).
+priv fn sort_strings(move xs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = xs
+    let i: u64 = 0
+    while i < out.len() {
+        let j: u64 = i
+        while j > 0u64 && out[j - 1u64].clone() > out[j].clone() {
+            let tmp: str = out[j - 1u64].clone()
+            out[j - 1u64] = out[j].clone()
+            out[j] = tmp
+            j -= 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Expands one input path to the files it denotes: itself,
+/// or the sorted `.cue` files of a directory.
+priv fn expand_input(
+    path: str,
+) -> Result<Vec<str>, str> needs { std.sys.Fs } {
+    if path == "-" || !input_is_dir(path) {
+        return .Ok([path.clone()])
+    }
+    let got: Result<Vec<std.sys.DirEntry>, str> = try {
+        .Ok(std.sys.Fs.list(path)?)
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            let m: str = std.sys.IoKind.message(kind)
+            .Err("$p: $m")
+        }
+    }
+    match got {
+        .Ok(entries) => {
+            let names: Vec<str> = []
+            let i: u64 = 0
+            while i < entries.len() {
+                let e: std.sys.DirEntry = entries[i].clone()
+                if !e.hidden && e.name.ends_with(".cue")
+                    && e.kind == std.sys.FileKind.File {
+                    names.push(e.name.clone())
+                }
+                i += 1u64
+            }
+            let sorted: Vec<str> = sort_strings(names)
+            let paths: Vec<str> = []
+            let j: u64 = 0
+            while j < sorted.len() {
+                paths.push(std.path.join(
+                    path, sorted[j].clone(),
+                ))
+                j += 1u64
+            }
+            .Ok(paths)
+        }
+        .Err(e) => .Err(e),
+    }
+}
+
+/// Loads and parses every input (stdin when the list is
+/// empty), naming files in parse errors.
+priv fn load_files(
+    inputs: Vec<str>,
+) -> Result<Vec<CueFile>, str> needs { std.sys.Fs, std.sys.Stdio } {
+    let files: Vec<CueFile> = []
+    let effective: Vec<str> = if inputs.is_empty() {
+        ["-"]
+    } else {
+        inputs.clone()
+    }
+    let i: u64 = 0
+    while i < effective.len() {
+        let expanded: Vec<str> =
+            match expand_input(effective[i].clone()) {
+                .Ok(xs) => xs,
+                .Err(e) => return .Err(e),
+            }
+        let j: u64 = 0
+        while j < expanded.len() {
+            let path: str = expanded[j].clone()
+            let text: str = match read_input_text(path) {
+                .Ok(t) => t,
+                .Err(e) => return .Err(e),
+            }
+            match parse_cue_file(text) {
+                .Ok(f) => files.push(f),
+                .Err(e) => {
+                    let shown: str = if path == "-" {
+                        "<stdin>"
+                    } else {
+                        path.clone()
+                    }
+                    return .Err("$shown: $e")
+                }
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    .Ok(files)
+}
+
+/// Evaluates parsed files as one unified document:
+/// declarations from all files form a single root struct.
+priv fn eval_files(files: Vec<CueFile>) -> Value {
+    let decls: Vec<Decl> = []
+    let i: u64 = 0
+    while i < files.len() {
+        match files[i].root.clone() {
+            .StructE(ds) => {
+                let j: u64 = 0
+                while j < ds.len() {
+                    decls.push(ds[j].clone())
+                    j += 1u64
+                }
+            }
+            other => {
+                decls.push(Decl {
+                    label: "",
+                    pattern: .None,
+                    value: other,
+                    optional: false,
+                    required: false,
+                    embed: true,
+                    is_let: false,
+                })
+            }
+        }
+        i += 1u64
+    }
+    eval_expr(Expr.StructE(decls), [])
+}
+
+/// The value after a `--flag` at `args[i]`, if present.
+priv fn flag_value(
+    args: Vec<str>, i: u64,
+) -> Result<str, str> {
+    if i + 1u64 < args.len() {
+        .Ok(args[i + 1u64].clone())
+    } else {
+        let a: str = args[i].clone()
+        .Err("flag '$a' needs a value")
+    }
+}
+
+/// Whether `a` starts with `prefix`; returns the remainder.
+priv fn flag_prefix(a: str, prefix: str) -> Option<str> {
+    if a.starts_with(prefix) {
+        .Some(a[prefix.len()..].clone())
+    } else {
+        .None
+    }
+}
+
+/// `blue eval` (also backs `blue def`).
+priv fn cmd_eval(
+    args: Vec<str>, command: str,
+) -> Outcome needs { std.sys.Fs, std.sys.Stdio } {
+    let inputs: Vec<str> = []
+    let exprs: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if is_help_flag(a) {
+            return ok_out(help_for(command))
+        } else if a == "-e" || a == "--expression" {
+            match flag_value(args, i) {
+                .Ok(v) => {
+                    exprs.push(v)
+                    i += 1u64
+                }
+                .Err(e) => {
+                    return err_out(
+                        1u8, "blue $command: $e\n",
+                    )
+                }
+            }
+        } else if a == "-a" || a == "--all" {
+            // Accepted for compatibility; blue still omits
+            // hidden fields (documented in the README).
+        } else {
+            match flag_prefix(a, "--expression=") {
+                .Some(v) => exprs.push(v),
+                .None => {
+                    if a.starts_with("-") && a != "-" {
+                        return err_out(
+                            1u8,
+                            "blue $command: unknown flag '$a'\n",
+                        )
+                    }
+                    inputs.push(a.clone())
+                }
+            }
+        }
+        i += 1u64
+    }
+    let files: Vec<CueFile> = match load_files(inputs) {
+        .Ok(fs) => fs,
+        .Err(e) => return err_out(1u8, "blue $command: $e\n"),
+    }
+    let v: Value = eval_files(files)
+    let hit: str = bottom_at(v, "")
+    if !hit.is_empty() {
+        return err_out(1u8, "blue $command: $hit\n")
+    }
+    if exprs.is_empty() {
+        return ok_out(cue_str_root(v, true))
+    }
+    let frame: Vec<FieldVal> = match v.clone() {
+        .Struct(fs, _, _) => fs,
+        _ => [mk_field("root", v, false, true, false)],
+    }
+    let frames: Vec<Vec<FieldVal>> = [frame]
+    let out: str = ""
+    let k: u64 = 0
+    while k < exprs.len() {
+        let text: str = exprs[k].clone()
+        let e: Expr = match parse_cue_expr(text) {
+            .Ok(x) => x,
+            .Err(m) => {
+                return err_out(
+                    1u8, "blue $command: expression: $m\n",
+                )
+            }
+        }
+        let got: Value = eval_expr(e, frames)
+        let hit2: str = bottom_at(got, text)
+        if !hit2.is_empty() {
+            return err_out(1u8, "blue $command: $hit2\n")
+        }
+        out.push(cue_str_value(got, 0u64, true))
+        out.push("\n")
+        k += 1u64
+    }
+    ok_out(out)
+}
+
+/// `blue export`.
+priv fn cmd_export(
+    args: Vec<str>,
+) -> Outcome needs { std.sys.Fs, std.sys.Stdio } {
+    let inputs: Vec<str> = []
+    let fmt: str = "json"
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if is_help_flag(a) {
+            return ok_out(help_for("export"))
+        } else if a == "--out" || a == "-o" {
+            match flag_value(args, i) {
+                .Ok(v) => {
+                    fmt = v
+                    i += 1u64
+                }
+                .Err(e) => {
+                    return err_out(1u8, "blue export: $e\n")
+                }
+            }
+        } else {
+            match flag_prefix(a, "--out=") {
+                .Some(v) => fmt = v,
+                .None => {
+                    if a.starts_with("-") && a != "-" {
+                        return err_out(
+                            1u8,
+                            "blue export: unknown flag '$a'\n",
+                        )
+                    }
+                    inputs.push(a.clone())
+                }
+            }
+        }
+        i += 1u64
+    }
+    if fmt != "json" && fmt != "yaml" && fmt != "cue" {
+        return err_out(
+            1u8,
+            "blue export: unsupported output format '$fmt' (expected json, yaml, or cue)\n",
+        )
+    }
+    let files: Vec<CueFile> = match load_files(inputs) {
+        .Ok(fs) => fs,
+        .Err(e) => return err_out(1u8, "blue export: $e\n"),
+    }
+    let v: Value = eval_files(files)
+    let hit: str = bottom_at(v, "")
+    if !hit.is_empty() {
+        return err_out(1u8, "blue export: $hit\n")
+    }
+    let fv: Value = match finalize_value(move v, "") {
+        .Ok(x) => x,
+        .Err(e) => return err_out(1u8, "blue export: $e\n"),
+    }
+    if fmt == "json" {
+        ok_out("${json_str_value(fv, 0u64)}\n")
+    } else if fmt == "yaml" {
+        ok_out("${yaml_str_value(fv, 0u64)}\n")
+    } else {
+        ok_out(cue_str_root(fv, false))
+    }
+}
+
+/// `blue vet`.
+priv fn cmd_vet(
+    args: Vec<str>,
+) -> Outcome needs { std.sys.Fs, std.sys.Stdio } {
+    let inputs: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if is_help_flag(a) {
+            return ok_out(help_for("vet"))
+        }
+        if a.starts_with("-") && a != "-" {
+            return err_out(
+                1u8, "blue vet: unknown flag '$a'\n",
+            )
+        }
+        inputs.push(a.clone())
+        i += 1u64
+    }
+    let files: Vec<CueFile> = match load_files(inputs) {
+        .Ok(fs) => fs,
+        .Err(e) => return err_out(1u8, "blue vet: $e\n"),
+    }
+    let v: Value = eval_files(files)
+    let hit: str = bottom_at(v, "")
+    if !hit.is_empty() {
+        return err_out(1u8, "blue vet: $hit\n")
+    }
+    ok_out("")
+}
+
+/// `blue fmt`.
+priv fn cmd_fmt(
+    args: Vec<str>,
+) -> Outcome needs { std.sys.Fs, std.sys.Stdio } {
+    let inputs: Vec<str> = []
+    let check: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if is_help_flag(a) {
+            return ok_out(help_for("fmt"))
+        } else if a == "--check" {
+            check = true
+        } else if a.starts_with("-") && a != "-" {
+            return err_out(
+                1u8, "blue fmt: unknown flag '$a'\n",
+            )
+        } else {
+            inputs.push(a.clone())
+        }
+        i += 1u64
+    }
+    if inputs.is_empty() || inputs.len() == 1u64 && inputs[0] == "-" {
+        let text: str = match read_stdin_text() {
+            .Ok(t) => t,
+            .Err(e) => return err_out(1u8, "blue fmt: $e\n"),
+        }
+        let f: CueFile = match parse_cue_file(text) {
+            .Ok(x) => x,
+            .Err(e) => {
+                return err_out(1u8, "blue fmt: <stdin>: $e\n")
+            }
+        }
+        let formatted: str = fmt_cue_file(f)
+        if check {
+            if formatted == text {
+                ok_out("")
+            } else {
+                err_out(1u8, "<stdin>: needs formatting\n")
+            }
+        } else {
+            ok_out(formatted)
+        }
+    } else {
+        let unformatted: Vec<str> = []
+        let j: u64 = 0
+        while j < inputs.len() {
+            let path: str = inputs[j].clone()
+            let text: str = match read_input_text(path) {
+                .Ok(t) => t,
+                .Err(e) => {
+                    return err_out(1u8, "blue fmt: $e\n")
+                }
+            }
+            let f: CueFile = match parse_cue_file(text) {
+                .Ok(x) => x,
+                .Err(e) => {
+                    return err_out(
+                        1u8, "blue fmt: $path: $e\n",
+                    )
+                }
+            }
+            let formatted: str = fmt_cue_file(f)
+            if check {
+                if formatted != text {
+                    unformatted.push(path.clone())
+                }
+            } else if formatted != text {
+                match write_input_text(path, formatted) {
+                    .Ok(()) => {}
+                    .Err(e) => {
+                        return err_out(
+                            1u8, "blue fmt: $e\n",
+                        )
+                    }
+                }
+            }
+            j += 1u64
+        }
+        if check && !unformatted.is_empty() {
+            let listed: str = join_with(unformatted, "\n")
+            err_out(1u8, "$listed\nneeds formatting\n")
+        } else {
+            ok_out("")
+        }
+    }
+}
+
+/// Emits an outcome to stdout/stderr; returns its code.
+priv fn emit(o: Outcome) -> u8 needs { std.sys.Stdio } {
+    if !o.err.is_empty() {
+        std.sys.Stdio.eprintln(o.err.trim())
+    }
+    let r: Option<u8> = try {
+        std.sys.Stdio.write_out(std.bytes.of_str(o.out))?
+        .Some(o.code)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match r {
+        .Some(c) => c,
+        .None => 1u8,
+    }
+}
+
+/// The command dispatcher (pure apart from file/stdin io).
+priv fn run_cli(
+    args: Vec<str>,
+) -> Outcome needs { std.sys.Fs, std.sys.Stdio } {
+    if args.is_empty() {
+        return cmd_eval([], "eval")
+    }
+    let first: str = args[0].clone()
+    let tail: Vec<str> = args.slice(1, args.len())
+    if first == "--version" || first == "-V"
+        || first == "version" {
+        return ok_out(
+            "blue ${VERSION}\n(a Blood port of the `cue` tool; see `blue help`)\n",
+        )
+    }
+    if first == "--help" || first == "-h" || first == "help" {
+        if tail.is_empty() {
+            return ok_out(root_help())
+        }
+        let topic: str = tail[0].clone()
+        let text: str = help_for(topic)
+        if text.is_empty() {
+            return err_out(
+                1u8, "blue: unknown help topic '$topic'\n",
+            )
+        }
+        return ok_out(text)
+    }
+    if first == "eval" {
+        return cmd_eval(tail, "eval")
+    }
+    if first == "def" {
+        return cmd_eval(tail, "def")
+    }
+    if first == "export" {
+        return cmd_export(tail)
+    }
+    if first == "vet" {
+        return cmd_vet(tail)
+    }
+    if first == "fmt" {
+        return cmd_fmt(tail)
+    }
+    err_out(
+        1u8,
+        "blue: unknown command '$first'\nRun `blue help` for the available commands.\n",
+    )
+}
+
+/// The program body inside the host layers.
+priv fn run_main() -> u8
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    emit(run_cli(std.os.args()))
+}
+
+/// The program entry: wire the host layers, then run.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_main()
+    }
+}

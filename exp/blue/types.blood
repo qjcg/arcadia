@@ -1,0 +1,95 @@
+// Lexer tokens, the AST, and evaluated values. `blue`
+// evaluates CUE by unification: `Value` is the domain the
+// evaluator produces (concrete data, type constraints such as
+// `int & >0`, disjunctions carrying a default mark, and a
+// `Bottom` error value, mirroring CUE's `_|_`).
+namespace blue
+
+/// One lexer token.
+pub enum Tok {
+    Ident(str),
+    StrTok(str),
+    BytesTok(str),
+    IntTok(i64),
+    FloatTok(f64),
+    Sym(str),
+    Eof,
+}
+
+/// One struct declaration: a labelled field, a pattern field
+/// (`[string]: ...`), an embedded expression, or a `let`.
+pub struct Decl {
+    pub label: str,
+    pub pattern: Option<Expr>,
+    pub value: Expr,
+    pub optional: bool,
+    pub required: bool,
+    pub embed: bool,
+    pub is_let: bool,
+}
+
+/// A parsed CUE expression.
+pub enum Expr {
+    TopE,
+    BottomE,
+    NullE,
+    BoolE(bool),
+    IntE(i64),
+    FloatE(f64),
+    StrE(str),
+    BytesE(str),
+    IdentE(str),
+    StructE(Vec<Decl>),
+    ListE(Vec<Expr>, bool),
+    BinE(str, Expr, Expr),
+    UnE(str, Expr),
+    DisjE(Vec<Expr>, i64),
+    GetE(Expr, str),
+    IndexE(Expr, Expr),
+    CallE(str, Vec<Expr>),
+}
+
+/// A parsed CUE file: optional package clause, raw import
+/// lines kept for the formatter, and the root struct.
+pub struct CueFile {
+    pub package: str,
+    pub imports: Vec<str>,
+    pub root: Expr,
+}
+
+/// One bound of a ranged constraint (`>0`, `<=10`, ...).
+pub struct Bound {
+    pub op: str,
+    pub val: Value,
+}
+
+/// Pattern constraints of a struct are (label, value) pairs:
+/// `[string]: int` stores (`string` type, `int` type).
+///
+/// One field of an evaluated struct. `present` records that a
+/// required (non-optional) declaration was seen, which is
+/// what makes an optional field appear in exported output.
+pub struct FieldVal {
+    pub name: str,
+    pub val: Value,
+    pub optional: bool,
+    pub present: bool,
+    pub is_let: bool,
+}
+
+/// An evaluated CUE value.
+pub enum Value {
+    Bottom(str),
+    Top,
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(str),
+    Bytes(str),
+    Type(str),
+    Ranged(str, Vec<Bound>),
+    Disj(Vec<Value>, i64),
+    List(Vec<Value>, bool),
+    Struct(Vec<FieldVal>, Vec<(Value, Value)>, bool),
+}

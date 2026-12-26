@@ -1,0 +1,802 @@
+// Renderers: CUE text for evaluated values (`eval`), JSON
+// and YAML for finalized values (`export`), and the
+// source-to-source printer behind `blue fmt`.
+namespace blue
+
+/// The hex digit for a nibble value.
+priv fn hex_digit(d: u64) -> u8 {
+    let digits: [u8] = "0123456789abcdef"
+    digits[d]
+}
+
+/// Quotes a string as a CUE/JSON double-quoted literal.
+priv fn cue_quote(s: str) -> str {
+    let bs: [u8] = s
+    let out: Vec<u8> = []
+    out.push(34u8)
+    let i: u64 = 0
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        if b == 34u8 {
+            out.push(92u8)
+            out.push(34u8)
+        } else if b == 92u8 {
+            out.push(92u8)
+            out.push(92u8)
+        } else if b == 10u8 {
+            out.push(92u8)
+            out.push(110u8)
+        } else if b == 13u8 {
+            out.push(92u8)
+            out.push(114u8)
+        } else if b == 9u8 {
+            out.push(92u8)
+            out.push(116u8)
+        } else if b < 32u8 {
+            out.push(92u8)
+            out.push(117u8)
+            out.push(48u8)
+            out.push(48u8)
+            out.push(hex_digit((b.to_u64() / 16u64)))
+            out.push(hex_digit((b.to_u64() % 16u64)))
+        } else {
+            out.push(b)
+        }
+        i += 1u64
+    }
+    out.push(34u8)
+    str_of(out)
+}
+
+/// Formats a float like CUE (`2.0`, `3.5`, `1.0e+3` forms
+/// are approximated with Blood's shortest rendering plus a
+/// mandatory fractional part).
+priv fn fmt_float(x: f64) -> str {
+    let s: str = ""
+    std.text.push_f64_shortest(mut s, x)
+    let bs: [u8] = s
+    let fancy: bool = false
+    let i: u64 = 0
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        if b == 46u8 || b == 101u8 || b == 69u8 {
+            fancy = true
+            break
+        }
+        i += 1u64
+    }
+    if fancy || s.is_empty() {
+        s
+    } else {
+        "$s.0"
+    }
+}
+
+/// `n` tab characters.
+priv fn indent_str(n: u64) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < n {
+        out.push("\t")
+        i += 1u64
+    }
+    out
+}
+
+/// `n * 2` spaces (JSON/YAML indentation).
+priv fn pad2(n: u64) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < n {
+        out.push("  ")
+        i += 1u64
+    }
+    out
+}
+
+/// Whether `name` prints unquoted as a CUE label.
+priv fn is_label_name(name: str) -> bool {
+    let bs: [u8] = name
+    if bs.is_empty() {
+        return false
+    }
+    let first: u8 = bs[0]
+    let ok_first: bool = (first >= 97u8 && first <= 122u8)
+        || (first >= 65u8 && first <= 90u8) || first == 95u8
+        || first == 35u8
+    if !ok_first {
+        return false
+    }
+    let i: u64 = 1
+    while i < bs.len() {
+        if !is_ident_cont(bs[i]) {
+            return false
+        }
+        i += 1u64
+    }
+    name != "true" && name != "false" && name != "null"
+}
+
+/// A CUE field label, quoted when it is not a plain name.
+priv fn cue_label(name: str) -> str {
+    if is_label_name(name) {
+        name
+    } else {
+        cue_quote(name)
+    }
+}
+
+/// Whether a field is shown by the CUE value printer.
+priv fn field_shown(
+    f: FieldVal, include_defs: bool,
+) -> bool {
+    !f.is_let
+        && !is_hidden_name(f.name)
+        && (include_defs || !is_def_name(f.name))
+        && !(f.optional && !f.present)
+}
+
+/// Renders a value as CUE source at the given indent depth.
+priv fn cue_str_value(
+    v: Value, indent: u64, include_defs: bool,
+) -> str {
+    match v {
+        .Bottom(_) => "_|_",
+        .Top => "_",
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Int(x) => "$x",
+        .Float(x) => fmt_float(x),
+        .Str(x) => cue_quote(x),
+        .Bytes(x) => "b${cue_quote(x)}",
+        .Type(t) => t.clone(),
+        .Ranged(base, bs) => {
+            let parts: Vec<str> = []
+            if !base.is_empty() {
+                parts.push(base.clone())
+            }
+            let i: u64 = 0
+            while i < bs.len() {
+                let bv: str = cue_str_value(
+                    bs[i].val.clone(), indent, include_defs,
+                )
+                parts.push("${bs[i].op}$bv")
+                i += 1u64
+            }
+            join_with(parts, " & ")
+        }
+        .Disj(xs, def) => {
+            if def >= 0i64 {
+                return cue_str_value(
+                    xs[def.to_u64()].clone(), indent, include_defs,
+                )
+            }
+            let parts: Vec<str> = []
+            let i: u64 = 0
+            while i < xs.len() {
+                let mark: str =
+                    if i.to_i64() == def { "*" } else { "" }
+                let one: str = cue_str_value(
+                    xs[i].clone(), indent, include_defs,
+                )
+                parts.push("$mark$one")
+                i += 1u64
+            }
+            join_with(parts, " | ")
+        }
+        .List(xs, open) => {
+            if xs.is_empty() && !open {
+                "[]"
+            } else {
+                let parts: Vec<str> = []
+                let i: u64 = 0
+                while i < xs.len() {
+                    parts.push(cue_str_value(
+                        xs[i].clone(), indent, include_defs,
+                    ))
+                    i += 1u64
+                }
+                if open {
+                    parts.push("...")
+                }
+                "[${join_with(parts, ", ")}]"
+            }
+        }
+        .Struct(fs, _, _) => {
+            let shown: Vec<FieldVal> = []
+            let i: u64 = 0
+            while i < fs.len() {
+                if field_shown(fs[i].clone(), include_defs) {
+                    shown.push(fs[i].clone())
+                }
+                i += 1u64
+            }
+            if shown.is_empty() {
+                "{}"
+            } else {
+                let out: str = "{\n"
+                let j: u64 = 0
+                while j < shown.len() {
+                    let f: FieldVal = shown[j].clone()
+                    let opt: str =
+                        if f.optional { "?" } else { "" }
+                    let lab: str = cue_label(f.name)
+                    let val: str = cue_str_value(
+                        f.val, indent + 1u64, include_defs,
+                    )
+                    out.push(
+                        "${indent_str(indent + 1u64)}$lab$opt: $val\n",
+                    )
+                    j += 1u64
+                }
+                out.push("${indent_str(indent)}")
+                out.push("}")
+                out
+            }
+        }
+    }
+}
+
+/// Renders an evaluated root value for `eval`/`def`.
+priv fn cue_str_root(v: Value, include_defs: bool) -> str {
+    match v {
+        .Struct(fs, _, _) => {
+            let out: str = ""
+            let shown: u64 = 0
+            let i: u64 = 0
+            while i < fs.len() {
+                let f: FieldVal = fs[i].clone()
+                if field_shown(f, include_defs) {
+                    let opt: str =
+                        if f.optional { "?" } else { "" }
+                    let lab: str = cue_label(f.name)
+                    let val: str = cue_str_value(
+                        f.val, 0u64, include_defs,
+                    )
+                    out.push("$lab$opt: $val\n")
+                    shown += 1u64
+                }
+                i += 1u64
+            }
+            if shown == 0u64 { "{}\n" } else { out }
+        }
+        other => "${cue_str_value(other, 0u64, include_defs)}\n",
+    }
+}
+
+/// Base64-encodes raw bytes (for JSON/YAML `bytes`).
+priv fn base64_of(s: str) -> str {
+    let bs: [u8] = s
+    let alpha: [u8] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < bs.len() {
+        let remain: u64 = bs.len() - i
+        let b0: u64 = (bs[i]).to_u64()
+        let b1: u64 = if remain > 1u64 {
+            (bs[i + 1u64]).to_u64()
+        } else {
+            0u64
+        }
+        let b2: u64 = if remain > 2u64 {
+            (bs[i + 2u64]).to_u64()
+        } else {
+            0u64
+        }
+        out.push(alpha[b0 / 4u64])
+        out.push(alpha[(b0 % 4u64) * 16u64 + b1 / 16u64])
+        if remain > 1u64 {
+            out.push(alpha[(b1 % 16u64) * 4u64 + b2 / 64u64])
+        } else {
+            out.push(61u8)
+        }
+        if remain > 2u64 {
+            out.push(alpha[b2 % 64u64])
+        } else {
+            out.push(61u8)
+        }
+        i += 3u64
+    }
+    str_of(out)
+}
+
+/// Renders a finalized value as JSON (two-space indent).
+priv fn json_str_value(v: Value, indent: u64) -> str {
+    match v {
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Int(x) => "$x",
+        .Float(x) => fmt_float(x),
+        .Str(x) => cue_quote(x),
+        .Bytes(x) => cue_quote(base64_of(x)),
+        .List(xs, _) => {
+            if xs.is_empty() {
+                "[]"
+            } else {
+                let out: str = "[\n"
+                let i: u64 = 0
+                while i < xs.len() {
+                    let one: str = json_str_value(
+                        xs[i].clone(), indent + 1u64,
+                    )
+                    out.push("${pad2(indent + 1u64)}$one")
+                    if i + 1u64 < xs.len() {
+                        out.push(",")
+                    }
+                    out.push("\n")
+                    i += 1u64
+                }
+                out.push("${pad2(indent)}]")
+                out
+            }
+        }
+        .Struct(fs, _, _) => {
+            // Fields arrive finalized (no lets/defs/hidden).
+            let shown: Vec<FieldVal> = []
+            let i: u64 = 0
+            while i < fs.len() {
+                if !fs[i].is_let {
+                    shown.push(fs[i].clone())
+                }
+                i += 1u64
+            }
+            if shown.is_empty() {
+                "{}"
+            } else {
+                let out: str = "{\n"
+                let j: u64 = 0
+                while j < shown.len() {
+                    let f: FieldVal = shown[j].clone()
+                    let key: str = cue_quote(f.name)
+                    let val: str = json_str_value(
+                        f.val, indent + 1u64,
+                    )
+                    out.push("${pad2(indent + 1u64)}$key: $val")
+                    if j + 1u64 < shown.len() {
+                        out.push(",")
+                    }
+                    out.push("\n")
+                    j += 1u64
+                }
+                out.push("${pad2(indent)}}")
+                out
+            }
+        }
+        .Top => "null",
+        .Bottom(_) => "null",
+        .Type(_) => "null",
+        .Ranged(_, _) => "null",
+        .Disj(_, _) => "null",
+    }
+}
+
+/// Whether a string needs quoting in YAML output.
+priv fn yaml_needs_quote(s: str) -> bool {
+    if s.is_empty() {
+        return true
+    }
+    let bs: [u8] = s
+    let first: u8 = bs[0]
+    if first == 32u8 || first == 9u8
+        || bs[bs.len() - 1u64] == 32u8
+        || bs[bs.len() - 1u64] == 9u8 {
+        return true
+    }
+    let indicators: str = "-?:,[]{}#&*!|>'%@`"
+    if first == 34u8 {
+        return true
+    }
+    let ib: [u8] = indicators
+    let i: u64 = 0
+    while i < ib.len() {
+        if first == ib[i] {
+            return true
+        }
+        i += 1u64
+    }
+    let j: u64 = 0
+    while j < bs.len() {
+        let b: u8 = bs[j]
+        if b == 10u8 || b == 13u8 || b < 32u8 {
+            return true
+        }
+        if b == 58u8 && j + 1u64 < bs.len()
+            && bs[j + 1u64] == 32u8 {
+            return true
+        }
+        if b == 35u8 && j > 0u64 && bs[j - 1u64] == 32u8 {
+            return true
+        }
+        j += 1u64
+    }
+    s == "true" || s == "false" || s == "null" || s == "~"
+        || s == "True" || s == "False" || s == "Null"
+        || lex_parse_i64(s).is_some()
+        || lex_parse_f64(s).is_some()
+}
+
+/// A YAML scalar for a string-like value.
+priv fn yaml_str(s: str) -> str {
+    if yaml_needs_quote(s) {
+        cue_quote(s)
+    } else {
+        s
+    }
+}
+
+/// A YAML scalar rendering of a non-collection value.
+priv fn yaml_scalar(v: Value) -> str {
+    match v {
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Int(x) => "$x",
+        .Float(x) => fmt_float(x),
+        .Str(x) => yaml_str(x),
+        .Bytes(x) => cue_quote(base64_of(x)),
+        .Top => "null",
+        .Bottom(_) => "null",
+        .Type(_) => "null",
+        .Ranged(_, _) => "null",
+        .Disj(_, _) => "null",
+        .List(_, _) => "null",
+        .Struct(_, _, _) => "null",
+    }
+}
+
+/// Whether a value renders as a one-line YAML scalar.
+priv fn yaml_is_scalar(v: Value) -> bool {
+    match v {
+        .List(_, _) => false,
+        .Struct(_, _, _) => false,
+        _ => true,
+    }
+}
+
+/// Renders a finalized value as a YAML block at `indent`.
+priv fn yaml_str_value(v: Value, indent: u64) -> str {
+    match v {
+        .Struct(fs, _, _) => {
+            let shown: Vec<FieldVal> = []
+            let i: u64 = 0
+            while i < fs.len() {
+                if !fs[i].is_let {
+                    shown.push(fs[i].clone())
+                }
+                i += 1u64
+            }
+            if shown.is_empty() {
+                "{}"
+            } else {
+                let out: str = ""
+                let j: u64 = 0
+                while j < shown.len() {
+                    let f: FieldVal = shown[j].clone()
+                    let key: str = yaml_str(f.name)
+                    let pad: str = pad2(indent)
+                    if yaml_is_scalar(f.val) {
+                        let sc: str = yaml_scalar(f.val)
+                        out.push("$pad$key: $sc")
+                    } else {
+                        let child: str = yaml_str_value(
+                            f.val, indent + 1u64,
+                        )
+                        let empty_coll: bool =
+                            (matches_empty_struct(f.val)
+                                || matches_empty_list(f.val))
+                        if empty_coll {
+                            out.push("$pad$key: $child")
+                        } else {
+                            out.push("$pad$key:\n$child")
+                        }
+                    }
+                    if j + 1u64 < shown.len() {
+                        out.push("\n")
+                    }
+                    j += 1u64
+                }
+                out
+            }
+        }
+        .List(xs, _) => {
+            if xs.is_empty() {
+                "[]"
+            } else {
+                let out: str = ""
+                let i: u64 = 0
+                while i < xs.len() {
+                    let pad: str = pad2(indent)
+                    let item: Value = xs[i].clone()
+                    if yaml_is_scalar(item) {
+                        out.push("$pad- ${yaml_scalar(item)}")
+                    } else {
+                        let child: str = yaml_str_value(
+                            item, indent + 1u64,
+                        )
+                        let cpad_len: u64 =
+                            (indent + 1u64) * 2u64
+                        let tail: str =
+                            child[cpad_len..].clone()
+                        out.push("$pad- $tail")
+                    }
+                    if i + 1u64 < xs.len() {
+                        out.push("\n")
+                    }
+                    i += 1u64
+                }
+                out
+            }
+        }
+        other => yaml_scalar(other),
+    }
+}
+
+/// Whether a value is an empty struct.
+priv fn matches_empty_struct(v: Value) -> bool {
+    match v {
+        .Struct(fs, _, _) => fs.is_empty(),
+        _ => false,
+    }
+}
+
+/// Whether a value is an empty list.
+priv fn matches_empty_list(v: Value) -> bool {
+    match v {
+        .List(xs, _) => xs.is_empty(),
+        _ => false,
+    }
+}
+
+/// Whether an expression prints on one line (no braces or
+/// brackets holding declarations).
+priv fn expr_is_flat(e: Expr) -> bool {
+    match e {
+        .StructE(ds) => ds.is_empty(),
+        .ListE(_, _) => false,
+        _ => true,
+    }
+}
+
+/// Renders an operand, parenthesized when it is a compound
+/// binary/disjunction/unary expression.
+priv fn fmt_operand(e: Expr, indent: u64) -> str {
+    match e {
+        .BinE(_, _, _) => "(${fmt_expr(e, indent)})",
+        .DisjE(_, _) => "(${fmt_expr(e, indent)})",
+        _ => fmt_expr(e, indent),
+    }
+}
+
+/// Renders a declaration without its leading indentation
+/// (used for implicit struct chains).
+priv fn fmt_decl_inline(d: Decl, indent: u64) -> str {
+    let body: str = fmt_decl_body(d, indent)
+    let pad: str = indent_str(indent)
+    if body.starts_with(pad) && !pad.is_empty() {
+        body[pad.len()..].clone()
+    } else {
+        body
+    }
+}
+
+/// Renders one declaration at `indent` (no trailing newline).
+priv fn fmt_decl(d: Decl, indent: u64) -> str {
+    fmt_decl_body(d, indent)
+}
+
+/// The body of `fmt_decl`.
+priv fn fmt_decl_body(d: Decl, indent: u64) -> str {
+    let pad: str = indent_str(indent)
+    if d.is_let {
+        let v: str = fmt_expr(d.value, indent)
+        return "${pad}let ${d.label} = $v"
+    }
+    match d.pattern.clone() {
+        .Some(pat) => {
+            let p: str = fmt_expr(pat, indent)
+            let mark: str = if d.optional {
+                "?"
+            } else if d.required {
+                "!"
+            } else {
+                ""
+            }
+            let v: str = fmt_field_value(d.value, indent)
+            "${pad}[$p]$mark: $v"
+        }
+        .None => {
+            if d.embed {
+                "${pad}${fmt_expr(d.value, indent)}"
+            } else {
+                let mark: str = if d.optional {
+                    "?"
+                } else if d.required {
+                    "!"
+                } else {
+                    ""
+                }
+                let lab: str = cue_label(d.label)
+                let v: str =
+                    fmt_field_value(d.value, indent)
+                "${pad}$lab$mark: $v"
+            }
+        }
+    }
+}
+
+/// Renders a field value, collapsing a single ordinary
+/// field struct to CUE's implicit form (`a: b: 1`).
+priv fn fmt_field_value(e: Expr, indent: u64) -> str {
+    match e {
+        .StructE(ds) => {
+            if ds.len() == 1u64 {
+                let d: Decl = ds[0].clone()
+                if !d.embed && !d.is_let
+                    && !decl_is_pattern(d) {
+                    return fmt_decl_inline(d, indent)
+                }
+            }
+            fmt_expr(e, indent)
+        }
+        _ => fmt_expr(e, indent),
+    }
+}
+
+/// Renders an expression as CUE source (the `fmt` printer).
+priv fn fmt_expr(e: Expr, indent: u64) -> str {
+    match e {
+        .TopE => "_",
+        .BottomE => "_|_",
+        .NullE => "null",
+        .BoolE(b) => if b { "true" } else { "false" },
+        .IntE(x) => "$x",
+        .FloatE(x) => fmt_float(x),
+        .StrE(s) => cue_quote(s),
+        .BytesE(s) => "b${cue_quote(s)}",
+        .IdentE(name) => name.clone(),
+        .StructE(ds) => {
+            if ds.is_empty() {
+                "{}"
+            } else {
+                let out: str = "{\n"
+                let i: u64 = 0
+                while i < ds.len() {
+                    out.push(fmt_decl(ds[i].clone(), indent + 1u64))
+                    out.push("\n")
+                    i += 1u64
+                }
+                out.push("${indent_str(indent)}}")
+                out
+            }
+        }
+        .ListE(elems, open) => {
+            if elems.is_empty() && !open {
+                "[]"
+            } else {
+                let flat: bool = true
+                let i: u64 = 0
+                while i < elems.len() {
+                    if !expr_is_flat(elems[i].clone()) {
+                        flat = false
+                        break
+                    }
+                    i += 1u64
+                }
+                if flat {
+                    let parts: Vec<str> = []
+                    let j: u64 = 0
+                    while j < elems.len() {
+                        parts.push(fmt_expr(
+                            elems[j].clone(), indent,
+                        ))
+                        j += 1u64
+                    }
+                    if open {
+                        parts.push("...")
+                    }
+                    "[${join_with(parts, ", ")}]"
+                } else {
+                    let out: str = "[\n"
+                    let j: u64 = 0
+                    while j < elems.len() {
+                        let one: str = fmt_expr(
+                            elems[j].clone(), indent + 1u64,
+                        )
+                        out.push(
+                            "${indent_str(indent + 1u64)}$one\n",
+                        )
+                        j += 1u64
+                    }
+                    if open {
+                        out.push(
+                            "${indent_str(indent + 1u64)}...\n",
+                        )
+                    }
+                    out.push("${indent_str(indent)}]")
+                    out
+                }
+            }
+        }
+        .BinE(op, l, r) => {
+            let ls: str = fmt_operand(l, indent)
+            let rs: str = fmt_operand(r, indent)
+            "$ls $op $rs"
+        }
+        .UnE(op, x) => {
+            let xs: str = fmt_operand(x, indent)
+            if op == "-" {
+                "-$xs"
+            } else {
+                "$op$xs"
+            }
+        }
+        .DisjE(alts, def) => {
+            let parts: Vec<str> = []
+            let i: u64 = 0
+            while i < alts.len() {
+                let mark: str =
+                    if i.to_i64() == def { "*" } else { "" }
+                let one: str =
+                    fmt_operand(alts[i].clone(), indent)
+                parts.push("$mark$one")
+                i += 1u64
+            }
+            join_with(parts, " | ")
+        }
+        .GetE(base, name) => {
+            let bs: str = fmt_operand(base, indent)
+            "$bs.${cue_label(name)}"
+        }
+        .IndexE(base, idx) => {
+            let bs: str = fmt_operand(base, indent)
+            let ix: str = fmt_expr(idx, indent)
+            "$bs[$ix]"
+        }
+        .CallE(fname, args) => {
+            let parts: Vec<str> = []
+            let i: u64 = 0
+            while i < args.len() {
+                parts.push(fmt_expr(args[i].clone(), indent))
+                i += 1u64
+            }
+            "$fname(${join_with(parts, ", ")})"
+        }
+    }
+}
+
+/// Renders a parsed file in canonical `fmt` form.
+priv fn fmt_cue_file(f: CueFile) -> str {
+    let out: str = ""
+    let header: Vec<str> = []
+    if !f.package.is_empty() {
+        header.push("package ${f.package}")
+    }
+    let i: u64 = 0
+    while i < f.imports.len() {
+        header.push(f.imports[i].clone())
+        i += 1u64
+    }
+    let decls: Vec<Decl> = match f.root.clone() {
+        .StructE(ds) => ds,
+        other => {
+            return "${fmt_expr(other, 0u64)}\n"
+        }
+    }
+    if !header.is_empty() {
+        out.push(join_with(header, "\n"))
+        out.push("\n")
+        if !decls.is_empty() {
+            out.push("\n")
+        }
+    }
+    let j: u64 = 0
+    while j < decls.len() {
+        out.push(fmt_decl(decls[j].clone(), 0u64))
+        out.push("\n")
+        j += 1u64
+    }
+    if out.is_empty() {
+        "{}\n"
+    } else {
+        out
+    }
+}

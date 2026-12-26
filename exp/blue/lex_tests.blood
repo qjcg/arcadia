@@ -1,0 +1,100 @@
+namespace blue
+
+test "lex.Main.Keywords and symbols" {
+    let toks: Vec<Tok> = match lex("a: 1 + 2") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert toks.len() == 6u64
+    assert tok_desc(toks[0].clone()) == "identifier 'a'"
+    assert sym_at(toks, 1u64, ":")
+    assert sym_at(toks, 3u64, "+")
+}
+
+test "lex.Main.Strings escapes and interpolation marker" {
+    let toks: Vec<Tok> = match lex("\"a\\n\\t\\\"b\"") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert v_str_token(toks[0].clone()) == "a\n\t\"b"
+    let toks2: Vec<Tok> = match lex("\"x \\(y + 1) z\"") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert v_str_token(toks2[0].clone()) == "x \\(y + 1) z"
+    let toks3: Vec<Tok> = match lex("\"in \\(f(\"q\")) out\"") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert v_str_token(toks3[0].clone()) == "in \\(f(\"q\")) out"
+}
+
+/// The decoded text of a string token, or "" otherwise.
+priv fn v_str_token(t: Tok) -> str {
+    match t {
+        .StrTok(x) => x.clone(),
+        .BytesTok(x) => x.clone(),
+        _ => "",
+    }
+}
+
+test "lex.Main.Numbers" {
+    let toks: Vec<Tok> = match lex("0xFF 1_000 0o17 0b101 1.5e3 42") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert tok_int(toks[0].clone()) == 255i64
+    assert tok_int(toks[1].clone()) == 1000i64
+    assert tok_int(toks[2].clone()) == 15i64
+    assert tok_int(toks[3].clone()) == 5i64
+    assert tok_float(toks[4].clone()) == 1500.0
+    assert tok_int(toks[5].clone()) == 42i64
+}
+
+/// The int payload of an int token, or 0.
+priv fn tok_int(t: Tok) -> i64 {
+    match t {
+        .IntTok(v) => v,
+        _ => 0i64,
+    }
+}
+
+/// The float payload of a float token, or 0.0.
+priv fn tok_float(t: Tok) -> f64 {
+    match t {
+        .FloatTok(v) => v,
+        _ => 0.0,
+    }
+}
+
+test "lex.Main.Triple strings dedent" {
+    let src: str = "\"\"\"\n    hello\n      world\n    \"\"\""
+    let toks: Vec<Tok> = match lex(src) {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert v_str_token(toks[0].clone()) == "hello\n  world\n"
+}
+
+test "lex.Main.Comments are skipped" {
+    let toks: Vec<Tok> = match lex("a: 1 // hi\n/* block */ b: 2") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert toks.len() == 7u64
+}
+
+test "lex.Main.Errors" {
+    match lex("a: 1 % 2") {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("illegal character"),
+    }
+    match lex("\"unterminated") {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("unterminated"),
+    }
+    match lex("#") {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("after '#'"),
+    }
+}

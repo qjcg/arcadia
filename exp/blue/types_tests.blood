@@ -1,0 +1,14 @@
+namespace blue
+
+test "types.Main.Recursive values construct" {
+    let e: Expr = Expr.BinE("&", Expr.IntE(1), Expr.IdentE("x"))
+    let v: Value = Value.Struct([
+        FieldVal {
+            name: "a", val: Value.Int(1), optional: false,
+            present: true, is_let: false,
+        },
+    ], [], false)
+    let w: Value = Value.List([v], false)
+    assert e is Expr.BinE
+    assert w is Value.List
+}

@@ -1,0 +1,11 @@
+/// `blue`: a Blood port of the `cue` configuration language
+/// tool (https://cuelang.org): parse, evaluate (unify), and
+/// export CUE files, with `fmt` and `vet` checks. See the
+/// README for the supported subset and its limits.
+Package {
+    name: "blue"
+    version: "0.1.0"
+    src: "."
+    entry: "blue.main"
+    ffi: Ffi {}
+}

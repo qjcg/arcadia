@@ -1,0 +1,191 @@
+namespace blue
+
+/// Parses a file or panics the test via an empty root.
+priv fn parse_ok(src: str) -> CueFile {
+    match parse_cue_file(src) {
+        .Ok(f) => f,
+        .Err(_) => CueFile {
+            package: "", imports: [], root: Expr.StructE([]),
+        },
+    }
+}
+
+/// The declarations of a parsed file root.
+priv fn root_decls(f: CueFile) -> Vec<Decl> {
+    match f.root.clone() {
+        .StructE(ds) => ds,
+        _ => [],
+    }
+}
+
+test "parse.Main.Implicit struct chain" {
+    let f: CueFile = parse_ok("a: b: 1\nc: 2\n")
+    let ds: Vec<Decl> = root_decls(f)
+    assert ds.len() == 2u64
+    assert ds[0].label == "a"
+    match ds[0].value.clone() {
+        .StructE(inner) => {
+            assert inner.len() == 1u64
+            assert inner[0].label == "b"
+        }
+        _ => assert false,
+    }
+    assert ds[1].label == "c"
+}
+
+test "parse.Main.Disjunction default mark" {
+    let e: Expr = match parse_cue_expr("*1 | 2 | 3") {
+        .Ok(x) => x,
+        .Err(_) => Expr.TopE,
+    }
+    match e {
+        .DisjE(alts, def) => {
+            assert alts.len() == 3u64
+            assert def == 0i64
+        }
+        _ => assert false,
+    }
+}
+
+test "parse.Main.Precedence" {
+    let e: Expr = match parse_cue_expr("1 + 2 * 3") {
+        .Ok(x) => x,
+        .Err(_) => Expr.TopE,
+    }
+    match e {
+        .BinE(op, _, r) => {
+            assert op == "+"
+            match r {
+                .BinE(op2, _, _) => assert op2 == "*",
+                _ => assert false,
+            }
+        }
+        _ => assert false,
+    }
+    let e2: Expr = match parse_cue_expr("int & >0 & <10") {
+        .Ok(x) => x,
+        .Err(_) => Expr.TopE,
+    }
+    match e2 {
+        .BinE(op, _, _) => assert op == "&",
+        _ => assert false,
+    }
+}
+
+test "parse.Main.Bounds are unary" {
+    let e: Expr = match parse_cue_expr(">0") {
+        .Ok(x) => x,
+        .Err(_) => Expr.TopE,
+    }
+    match e {
+        .UnE(op, _) => assert op == ">",
+        _ => assert false,
+    }
+}
+
+test "parse.Main.Lists and open ellipsis" {
+    let f: CueFile = parse_ok("a: [1, 2, ...int]\nb: []\n")
+    let ds: Vec<Decl> = root_decls(f)
+    match ds[0].value.clone() {
+        .ListE(elems, open) => {
+            assert elems.len() == 2u64
+            assert open
+        }
+        _ => assert false,
+    }
+    match ds[1].value.clone() {
+        .ListE(elems, open) => {
+            assert elems.is_empty()
+            assert !open
+        }
+        _ => assert false,
+    }
+}
+
+test "parse.Main.Pattern optional required labels" {
+    let f: CueFile = parse_ok("[string]: int\na?: 1\nb!: 2\n")
+    let ds: Vec<Decl> = root_decls(f)
+    assert ds.len() == 3u64
+    assert decl_is_pattern(ds[0].clone())
+    assert ds[1].optional
+    assert ds[2].required
+}
+
+test "parse.Main.Package and imports" {
+    let f: CueFile = parse_ok(
+        "package foo\nimport \"bar\"\nimport (\n\t\"baz\"\n\tx \"qux\"\n)\na: 1\n",
+    )
+    assert f.package == "foo"
+    assert f.imports.len() == 3u64
+    assert f.imports[0] == "import \"bar\""
+    assert f.imports[2] == "import x \"qux\""
+}
+
+test "parse.Main.Postfix get index call" {
+    let e: Expr = match parse_cue_expr("a.b[0]") {
+        .Ok(x) => x,
+        .Err(_) => Expr.TopE,
+    }
+    match e {
+        .IndexE(base, _) => {
+            match base {
+                .GetE(_, name) => assert name == "b",
+                _ => assert false,
+            }
+        }
+        _ => assert false,
+    }
+    let e2: Expr = match parse_cue_expr("len([1])") {
+        .Ok(x) => x,
+        .Err(_) => Expr.TopE,
+    }
+    match e2 {
+        .CallE(fname, args) => {
+            assert fname == "len"
+            assert args.len() == 1u64
+        }
+        _ => assert false,
+    }
+}
+
+test "parse.Main.Bottom literal and top" {
+    let e: Expr = match parse_cue_expr("_|_") {
+        .Ok(x) => x,
+        .Err(_) => Expr.TopE,
+    }
+    let is_bottom: bool = match e.clone() {
+        .BottomE => true,
+        _ => false,
+    }
+    assert is_bottom
+    let e2: Expr = match parse_cue_expr("_") {
+        .Ok(x) => x,
+        .Err(_) => Expr.IntE(0),
+    }
+    let is_top: bool = match e2.clone() {
+        .TopE => true,
+        _ => false,
+    }
+    assert is_top
+}
+
+test "parse.Main.Comprehensions rejected" {
+    match parse_cue_file("for x in [1] { a: x }\n") {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("not supported"),
+    }
+}
+
+test "parse.Main.Let declarations and embeddings" {
+    let f: CueFile = parse_ok("let t = 5\na: {\n\t#D\n\tb: 1\n}\n")
+    let ds: Vec<Decl> = root_decls(f)
+    assert ds[0].is_let
+    assert ds[0].label == "t"
+    match ds[1].value.clone() {
+        .StructE(inner) => {
+            assert inner[0].embed
+            assert inner[1].label == "b"
+        }
+        _ => assert false,
+    }
+}

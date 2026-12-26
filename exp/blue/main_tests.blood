@@ -1,0 +1,162 @@
+namespace blue
+
+/// Writes a text file into the MemFs under test.
+priv fn put_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let ok: bool = try {
+        std.sys.write_text(path, text)?;
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+/// Reads a text file from MemFs, or `.None` on error.
+priv fn get_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    let t: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    t
+}
+
+/// Ensures `/d` exists in MemFs.
+priv fn ensure_dir() -> bool needs { std.sys.Fs } {
+    let ok: bool = try {
+        std.sys.Fs.make_dir_all("/d")?;
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+test "cli.Main.Version and help" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let o: Outcome = run_cli(["version"])
+        assert o.code == 0u8
+        assert o.out.contains("blue 0.1.0")
+        let h: Outcome = run_cli(["--help"])
+        assert h.code == 0u8
+        assert h.out.contains("eval")
+    }
+}
+
+test "cli.Main.Eval file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        assert ensure_dir()
+        assert put_file("/d/t.cue", "a: 1\nb: a + 1\n")
+        let o: Outcome = run_cli(["eval", "/d/t.cue"])
+        assert o.code == 0u8
+        assert o.out == "a: 1\nb: 2\n"
+    }
+}
+
+test "cli.Main.Export formats" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        assert ensure_dir()
+        assert put_file("/d/t.cue", "a: 1\nb: [2]\n")
+        let j: Outcome = run_cli(["export", "/d/t.cue"])
+        assert j.code == 0u8
+        assert j.out.contains("\"a\": 1")
+        let y: Outcome = run_cli(["export", "--out=yaml", "/d/t.cue"])
+        assert y.code == 0u8
+        assert y.out.contains("a: 1")
+        assert y.out.contains("- 2")
+        let c: Outcome = run_cli(["export", "--out", "cue", "/d/t.cue"])
+        assert c.code == 0u8
+        assert c.out == "a: 1\nb: [2]\n"
+        let bad: Outcome = run_cli(["export", "--out=toml", "/d/t.cue"])
+        assert bad.code == 1u8
+    }
+}
+
+test "cli.Main.Export incomplete fails" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        assert ensure_dir()
+        assert put_file("/d/t.cue", "a: int\n")
+        let o: Outcome = run_cli(["export", "/d/t.cue"])
+        assert o.code == 1u8
+        assert o.err.contains("incomplete")
+    }
+}
+
+test "cli.Main.Eval conflict fails" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        assert ensure_dir()
+        assert put_file("/d/t.cue", "a: 1\na: 2\n")
+        let o: Outcome = run_cli(["eval", "/d/t.cue"])
+        assert o.code == 1u8
+        assert o.err.contains("conflicting")
+    }
+}
+
+test "cli.Main.Vet" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        assert ensure_dir()
+        assert put_file("/d/ok.cue", "a: int & >0\n")
+        assert put_file("/d/bad.cue", "a: \"s\" & int\n")
+        let okv: Outcome = run_cli(["vet", "/d/ok.cue"])
+        assert okv.code == 0u8
+        let badv: Outcome = run_cli(["vet", "/d/bad.cue"])
+        assert badv.code == 1u8
+    }
+}
+
+test "cli.Main.Fmt rewrites and checks" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        assert ensure_dir()
+        assert put_file("/d/t.cue", "a:1\nb:  [1,2]\n")
+        let chk: Outcome = run_cli(["fmt", "--check", "/d/t.cue"])
+        assert chk.code == 1u8
+        assert chk.err.contains("/d/t.cue")
+        let o: Outcome = run_cli(["fmt", "/d/t.cue"])
+        assert o.code == 0u8
+        assert get_file("/d/t.cue") == .Some("a: 1\nb: [1, 2]\n")
+        let chk2: Outcome = run_cli(["fmt", "--check", "/d/t.cue"])
+        assert chk2.code == 0u8
+    }
+}
+
+test "cli.Main.Expressions" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        assert ensure_dir()
+        assert put_file("/d/t.cue", "a: [10, 20]\nb: 3\n")
+        let o: Outcome = run_cli(["eval", "-e", "a[1]", "-e", "b", "/d/t.cue"])
+        assert o.code == 0u8
+        assert o.out == "20\n3\n"
+    }
+}
+
+test "cli.Main.Unknown command and flag" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let o: Outcome = run_cli(["frobnicate"])
+        assert o.code == 1u8
+        assert o.err.contains("unknown command")
+        let f: Outcome = run_cli(["eval", "--nope"])
+        assert f.code == 1u8
+        assert f.err.contains("unknown flag")
+    }
+}
+
+test "cli.Main.Missing file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let o: Outcome = run_cli(["eval", "/d/missing.cue"])
+        assert o.code == 1u8
+    }
+}
+
+test "cli.Main.Directory input" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        assert ensure_dir()
+        assert put_file("/d/a.cue", "x: 1\n")
+        assert put_file("/d/b.cue", "y: x + 1\n")
+        assert put_file("/d/skip.txt", "not cue (((")
+        let o: Outcome = run_cli(["eval", "/d"])
+        assert o.code == 0u8
+        assert o.out.contains("x: 1")
+        assert o.out.contains("y: 2")
+    }
+}

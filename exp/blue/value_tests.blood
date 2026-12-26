@@ -1,0 +1,193 @@
+namespace blue
+
+/// Evaluates CUE source text as a whole document.
+priv fn eval_text(src: str) -> Value {
+    match parse_cue_file(src) {
+        .Ok(f) => eval_expr(f.root, []),
+        .Err(e) => mk_bottom(e),
+    }
+}
+
+/// Evaluates an expression with no scope.
+priv fn eval_src(src: str) -> Value {
+    match parse_cue_expr(src) {
+        .Ok(e) => eval_expr(e, []),
+        .Err(m) => mk_bottom(m),
+    }
+}
+
+/// The named field of a struct value (bottom when absent).
+priv fn field_of(v: Value, name: str) -> Value {
+    get_value(v, name)
+}
+
+test "eval.Main.Arithmetic" {
+    assert v_int(eval_src("1 + 2 * 3")) == 7i64
+    assert v_int(eval_src("4 / 2")) == 2i64
+    assert v_float(eval_src("7 / 2")) == 3.5
+    assert v_float(eval_src("1.5 + 1")) == 2.5
+    assert v_str(eval_src("\"a\" + \"b\"")) == "ab"
+    let dz: Value = eval_src("1 / 0")
+    assert is_bottom_v(dz)
+    match dz.clone() {
+        .Bottom(m) => assert m.contains("division by zero"),
+        _ => assert false,
+    }
+}
+
+test "eval.Main.Overflow is bottom not a trap" {
+    let v: Value = eval_src("9223372036854775807 + 1")
+    assert is_bottom_v(v)
+}
+
+test "eval.Main.References and forward refs" {
+    let v: Value = eval_text("b: a + 1\na: 41\nc: b\n")
+    assert v_int(field_of(v, "c")) == 42i64
+    let cyc: Value = eval_text("x: y\ny: x\n")
+    assert kind_tag(field_of(cyc, "x")) == "top"
+}
+
+test "eval.Main.Unify types and bounds" {
+    assert v_int(eval_src("int & >0 & 5")) == 5i64
+    assert kind_tag(eval_src("int & >0")) == "ranged"
+    assert is_bottom_v(eval_src("5 & >10"))
+    assert is_bottom_v(eval_src("int & \"s\""))
+    assert is_bottom_v(eval_src("1 & 1.0"))
+    assert is_bottom_v(eval_src("float & 1"))
+    assert v_float(eval_src("number & 1.5")) == 1.5
+    assert v_int(eval_src("uint & 3")) == 3i64
+    assert is_bottom_v(eval_src("uint & -1"))
+}
+
+test "eval.Main.Disjunctions" {
+    let d: Value = eval_src("*1 | 2")
+    match d.clone() {
+        .Disj(_, def) => assert def == 0i64,
+        _ => assert false,
+    }
+    let narrowed: Value = eval_src("(\"a\" | \"b\") & \"b\"")
+    assert v_str(narrowed) == "b"
+    let open: Value = eval_src("\"a\" | \"b\"")
+    assert kind_tag(open) == "disj"
+    assert is_bottom_v(eval_src("(\"a\" | \"b\") & 3"))
+}
+
+test "eval.Main.Struct merge and optional" {
+    let v: Value = eval_text("a: 1\na: int\nb?: int\nb: 3\nc?: 4\n")
+    assert v_int(field_of(v, "a")) == 1i64
+    assert v_int(field_of(v, "b")) == 3i64
+    let fin: Value = match finalize_value(v.clone(), "") {
+        .Ok(x) => x,
+        .Err(_) => Value.Top,
+    }
+    assert kind_tag(field_of(fin, "c")) == "bottom"
+    assert v_int(field_of(fin, "b")) == 3i64
+}
+
+test "eval.Main.Conflicting duplicates" {
+    let v: Value = eval_text("a: 1\na: 2\n")
+    assert is_bottom_v(field_of(v, "a"))
+}
+
+test "eval.Main.Patterns" {
+    let okv: Value = eval_text("[string]: int\na: 1\n")
+    assert v_int(field_of(okv, "a")) == 1i64
+    let bad: Value = eval_text("[string]: int\na: \"s\"\n")
+    assert is_bottom_v(bad)
+}
+
+test "eval.Main.Closed definitions" {
+    let okv: Value = eval_text("#D: {x: 1}\na: #D & {x: 1}\n")
+    assert kind_tag(field_of(okv, "a")) == "struct"
+    let bad: Value = eval_text("#D: {x: 1}\na: #D & {y: 2}\n")
+    assert is_bottom_v(field_of(bad, "a"))
+    let emb: Value = eval_text(
+        "#D: {x: 1}\na: {\n\t#D\n\ty: 2\n}\n",
+    )
+    assert is_bottom_v(field_of(emb, "a"))
+    let pat: Value = eval_text(
+        "#D: {\n\t[string]: int\n\tx: 1\n}\na: #D & {y: 2}\n",
+    )
+    assert v_int(field_of(field_of(pat, "a"), "y")) == 2i64
+}
+
+test "eval.Main.Hidden and definitions are usable" {
+    let v: Value = eval_text("_h: 5\n#D: {v: _h}\nx: #D\ny: _h\n")
+    assert v_int(field_of(v, "y")) == 5i64
+    assert v_int(field_of(field_of(v, "x"), "v")) == 5i64
+}
+
+test "eval.Main.Interpolation" {
+    let v: Value = eval_text("n: \"world\"\ns: \"hello \\(n)!\"\n")
+    assert v_str(field_of(v, "s")) == "hello world!"
+    let bad: Value = eval_src("\"\\([1])\"")
+    assert is_bottom_v(bad)
+}
+
+test "eval.Main len index get" {
+    let v: Value = eval_text(
+        "l: [10, 20, 30]\na: len(l)\nb: l[1]\nc: len(\"abcd\")\n",
+    )
+    assert v_int(field_of(v, "a")) == 3i64
+    assert v_int(field_of(v, "b")) == 20i64
+    assert v_int(field_of(v, "c")) == 4i64
+    let oob: Value = eval_text("l: [1]\na: l[5]\n")
+    assert is_bottom_v(field_of(oob, "a"))
+}
+
+test "eval.Main.Lists" {
+    let v: Value = eval_src("[1, 2, ...int] & [1, 2, 3]")
+    match v.clone() {
+        .List(xs, _) => assert xs.len() == 3u64,
+        _ => assert false,
+    }
+    assert is_bottom_v(eval_src("[1] & [1, 2]"))
+    assert is_bottom_v(eval_src("[1] + [2]"))
+}
+
+test "eval.Main.Comparisons and regex-lite" {
+    let v: Value = eval_text(
+        "a: 1 < 2\nb: \"xy\" =~ \"^x\"\nc: \"xy\" =~ \"^y\"\nd: 3 >= 3\n",
+    )
+    assert scalar_eq(field_of(v, "a"), Value.Bool(true))
+    assert scalar_eq(field_of(v, "b"), Value.Bool(true))
+    assert scalar_eq(field_of(v, "c"), Value.Bool(false))
+    assert scalar_eq(field_of(v, "d"), Value.Bool(true))
+    assert regex_match_lite("^a[0-9]+$", "a42")
+    assert regex_match_lite("x.*z", "xyz")
+    assert !regex_match_lite("^x$", "xy")
+}
+
+test "eval.Main.Undefined and bottom" {
+    assert is_bottom_v(eval_src("nosuchfield"))
+    assert is_bottom_v(eval_src("_|_"))
+    match eval_src("_|_") {
+        .Bottom(m) => assert m.contains("_|_"),
+        _ => assert false,
+    }
+}
+
+test "eval.Main.Multiple files share scope" {
+    let f1: CueFile = parse_ok("a: 1\nb: a + 1\n")
+    let f2: CueFile = parse_ok("c: b + 1\n")
+    let v: Value = eval_files([f1, f2])
+    assert v_int(field_of(v, "c")) == 3i64
+}
+
+test "eval.Main.Finalize picks defaults and rejects incomplete" {
+    let v: Value = eval_text("x: *1 | 2\ny: \"a\" | \"b\"\n")
+    match finalize_value(v.clone(), "") {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("y:") && e.contains("disjunction"),
+    }
+    let v2: Value = eval_text("x: *1 | 2\n")
+    match finalize_value(v2.clone(), "") {
+        .Ok(fv) => assert v_int(field_of(fv, "x")) == 1i64,
+        .Err(_) => assert false,
+    }
+    let v3: Value = eval_text("x: int\n")
+    match finalize_value(v3.clone(), "") {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("incomplete"),
+    }
+}

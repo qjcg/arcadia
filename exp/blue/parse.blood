@@ -1,0 +1,705 @@
+// Recursive-descent parser for the `blue` CUE subset.
+// Precedence, loosest first: `|` disjunction (with `*`
+// default marks), `&` unification, comparisons, `+ -`,
+// `* /`, unary `-` and leading bound operators (`>0`),
+// then postfix `.field`, `[index]`, and calls. Struct
+// fields may use the implicit form (`a: b: 1`); an implicit
+// struct holds exactly one declaration chain, matching CUE.
+namespace blue
+
+/// The token at `i`, or `Eof` past the end.
+priv fn tok_at(toks: Vec<Tok>, i: u64) -> Tok {
+    if i < toks.len() {
+        toks[i].clone()
+    } else {
+        Tok.Eof
+    }
+}
+
+/// Whether token `t` is symbol `s`.
+priv fn tok_sym(t: Tok, s: str) -> bool {
+    match t {
+        .Sym(x) => x == s,
+        _ => false,
+    }
+}
+
+/// Whether the token at `i` is symbol `s`.
+priv fn sym_at(toks: Vec<Tok>, i: u64, s: str) -> bool {
+    tok_sym(tok_at(toks, i), s)
+}
+
+/// The identifier text at `i`, or "" when it is not one.
+priv fn ident_at(toks: Vec<Tok>, i: u64) -> str {
+    match tok_at(toks, i) {
+        .Ident(x) => x,
+        _ => "",
+    }
+}
+
+/// Whether the token at `i` is identifier `s`.
+priv fn is_ident(toks: Vec<Tok>, i: u64, s: str) -> bool {
+    match tok_at(toks, i) {
+        .Ident(x) => x == s,
+        _ => false,
+    }
+}
+
+/// A short human description of a token, for errors.
+priv fn tok_desc(t: Tok) -> str {
+    match t {
+        .Ident(x) => "identifier '$x'",
+        .StrTok(x) => "string \"$x\"",
+        .BytesTok(x) => "bytes \"$x\"",
+        .IntTok(v) => "integer $v",
+        .FloatTok(v) => "float $v",
+        .Sym(x) => "'$x'",
+        .Eof => "end of input",
+    }
+}
+
+/// Expects symbol `s` at `i`.
+priv fn expect_sym(
+    toks: Vec<Tok>, i: u64, s: str,
+) -> Result<u64, str> {
+    if sym_at(toks, i, s) {
+        .Ok(i + 1u64)
+    } else {
+        let d: str = tok_desc(tok_at(toks, i))
+        .Err("expected '$s', found $d")
+    }
+}
+
+/// Skips `@attr` / `@attr(...)` tokens starting at `i`.
+priv fn skip_attrs(toks: Vec<Tok>, i: u64) -> u64 {
+    let pos: u64 = i
+    while sym_at(toks, pos, "@") {
+        pos += 1u64
+        if is_ident(toks, pos, "") {
+            pos += 1u64
+        }
+        match tok_at(toks, pos) {
+            .Ident(_) => pos += 1u64,
+            _ => {}
+        }
+        while sym_at(toks, pos, ".") {
+            pos += 1u64
+            match tok_at(toks, pos) {
+                .Ident(_) => pos += 1u64,
+                _ => {}
+            }
+        }
+        if sym_at(toks, pos, "(") {
+            pos += 1u64
+            let depth: u64 = 1
+            while depth > 0u64 {
+                let t: Tok = tok_at(toks, pos)
+                match t {
+                    .Eof => break,
+                    .Sym(x) => {
+                        if x == "(" {
+                            depth += 1u64
+                        } else if x == ")" {
+                            depth -= 1u64
+                        }
+                        pos += 1u64
+                    }
+                    _ => pos += 1u64,
+                }
+            }
+        }
+    }
+    if sym_at(toks, pos, "@") {
+        pos
+    } else {
+        pos
+    }
+}
+
+/// If a field label starts at `i`, returns (label, kind,
+/// index past the colon) where kind is "", "?", or "!".
+priv fn label_at(
+    toks: Vec<Tok>, i: u64,
+) -> Option<(str, str, u64)> {
+    let name: str = match tok_at(toks, i) {
+        .Ident(x) => x,
+        .StrTok(x) => x,
+        _ => return .None,
+    }
+    if name == "true" || name == "false" || name == "null" {
+        return .None
+    }
+    if sym_at(toks, i + 1u64, "?") && sym_at(toks, i + 2u64, ":") {
+        .Some((name, "?", i + 3u64))
+    } else if sym_at(toks, i + 1u64, "!")
+        && sym_at(toks, i + 2u64, ":") {
+        .Some((name, "!", i + 3u64))
+    } else if sym_at(toks, i + 1u64, ":") {
+        .Some((name, "", i + 2u64))
+    } else {
+        .None
+    }
+}
+
+/// Whether token `t` is one of the comparison operators.
+priv fn is_cmp_op(t: Tok) -> bool {
+    match t {
+        .Sym(x) => x == "==" || x == "!=" || x == "<" || x == "<="
+            || x == ">" || x == ">=" || x == "=~" || x == "!~",
+        _ => false,
+    }
+}
+
+/// The symbol text of a token, or "" when not a symbol.
+priv fn sym_text(t: Tok) -> str {
+    match t {
+        .Sym(x) => x.clone(),
+        _ => "",
+    }
+}
+
+/// Parses a field value: an implicit one-declaration struct
+/// (`b: 1`) when a label follows, else a full expression.
+priv fn parse_field_value(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    match label_at(toks, i) {
+        .Some(lab) => {
+            let (inner, pos): (Expr, u64) =
+                parse_field_value(toks, lab.2)?
+            let decl: Decl = Decl {
+                label: lab.0,
+                pattern: .None,
+                value: inner,
+                optional: lab.1 == "?",
+                required: lab.1 == "!",
+                embed: false,
+                is_let: false,
+            }
+            .Ok((Expr.StructE([decl]), pos))
+        }
+        .None => parse_disj(toks, i),
+    }
+}
+
+/// The index just past the `]` matching the `[` at `i`, or
+/// the token count when unmatched.
+priv fn past_matching_bracket(toks: Vec<Tok>, i: u64) -> u64 {
+    let pos: u64 = i + 1u64
+    let depth: u64 = 1
+    while depth > 0u64 {
+        let t: Tok = tok_at(toks, pos)
+        match t {
+            .Eof => break,
+            .Sym(x) => {
+                if x == "[" {
+                    depth += 1u64
+                } else if x == "]" {
+                    depth -= 1u64
+                }
+                pos += 1u64
+            }
+            _ => pos += 1u64,
+        }
+    }
+    pos
+}
+
+/// Parses struct declarations until `}` or end of input.
+priv fn parse_decls(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Vec<Decl>, u64), str> {
+    let decls: Vec<Decl> = []
+    let pos: u64 = i
+    loop {
+        let t: Tok = tok_at(toks, pos)
+        match t {
+            .Eof => break,
+            .Sym(x) => {
+                if x == "}" {
+                    break
+                }
+                if x == "," || x == ";" {
+                    pos += 1u64
+                    continue
+                }
+            }
+            _ => {}
+        }
+        if label_at(toks, pos).is_none()
+            && (is_ident(toks, pos, "for")
+                || is_ident(toks, pos, "if")) {
+            return .Err(
+                "comprehensions (`for`/`if`) are not supported by blue",
+            )
+        }
+        if is_ident(toks, pos, "let")
+            && label_at(toks, pos).is_none() {
+            pos += 1u64
+            let name: str = ident_at(toks, pos)
+            if name.is_empty() {
+                let d: str = tok_desc(tok_at(toks, pos))
+                return .Err("expected name after `let`, found $d")
+            }
+            pos += 1u64
+            pos = expect_sym(toks, pos, "=")?
+            let (v, npos): (Expr, u64) = parse_disj(toks, pos)?
+            pos = skip_attrs(toks, npos)
+            decls.push(Decl {
+                label: name,
+                pattern: .None,
+                value: v,
+                optional: false,
+                required: false,
+                embed: false,
+                is_let: true,
+            })
+            continue
+        }
+        if sym_at(toks, pos, "[") {
+            let past: u64 = past_matching_bracket(toks, pos)
+            let after: u64 = past
+            let is_pattern: bool = sym_at(toks, after, ":")
+                || (sym_at(toks, after, "?")
+                    && sym_at(toks, after + 1u64, ":"))
+                || (sym_at(toks, after, "!")
+                    && sym_at(toks, after + 1u64, ":"))
+            if is_pattern {
+                let (inner, npos): (Expr, u64) =
+                    parse_disj(toks, pos + 1u64)?
+                pos = expect_sym(toks, npos, "]")?
+                let mut_kind: str = ""
+                if sym_at(toks, pos, "?") || sym_at(toks, pos, "!") {
+                    mut_kind = sym_text(tok_at(toks, pos))
+                    pos += 1u64
+                }
+                pos = expect_sym(toks, pos, ":")?
+                let (v, npos2): (Expr, u64) =
+                    parse_field_value(toks, pos)?
+                pos = skip_attrs(toks, npos2)
+                decls.push(Decl {
+                    label: "",
+                    pattern: .Some(inner),
+                    value: v,
+                    optional: mut_kind == "?",
+                    required: mut_kind == "!",
+                    embed: false,
+                    is_let: false,
+                })
+                continue
+            }
+        }
+        match label_at(toks, pos) {
+            .Some(lab) => {
+                let (v, npos): (Expr, u64) =
+                    parse_field_value(toks, lab.2)?
+                pos = skip_attrs(toks, npos)
+                decls.push(Decl {
+                    label: lab.0,
+                    pattern: .None,
+                    value: v,
+                    optional: lab.1 == "?",
+                    required: lab.1 == "!",
+                    embed: false,
+                    is_let: false,
+                })
+            }
+            .None => {
+                let (e, npos): (Expr, u64) = parse_disj(toks, pos)?
+                pos = skip_attrs(toks, npos)
+                decls.push(Decl {
+                    label: "",
+                    pattern: .None,
+                    value: e,
+                    optional: false,
+                    required: false,
+                    embed: true,
+                    is_let: false,
+                })
+            }
+        }
+    }
+    .Ok((decls, pos))
+}
+
+/// Parses a disjunction (`a | *b | c`); `*` marks a default.
+priv fn parse_disj(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    let alts: Vec<Expr> = []
+    let default_idx: i64 = -1
+    let pos: u64 = i
+    loop {
+        let marked: bool = sym_at(toks, pos, "*")
+        if marked {
+            pos += 1u64
+        }
+        let (e, npos): (Expr, u64) = parse_unify(toks, pos)?
+        if marked {
+            default_idx = alts.len().to_i64()
+        }
+        alts.push(e)
+        pos = npos
+        if sym_at(toks, pos, "|") {
+            pos += 1u64
+        } else {
+            break
+        }
+    }
+    if alts.len() == 1u64 && default_idx < 0i64 {
+        .Ok((alts[0].clone(), pos))
+    } else {
+        .Ok((Expr.DisjE(alts, default_idx), pos))
+    }
+}
+
+/// Parses a unification (`a & b & c`).
+priv fn parse_unify(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    let (first, pos): (Expr, u64) = parse_cmp(toks, i)?
+    let acc: Expr = first
+    let p: u64 = pos
+    while sym_at(toks, p, "&") {
+        p += 1u64
+        let (rhs, npos): (Expr, u64) = parse_cmp(toks, p)?
+        acc = Expr.BinE("&", acc.clone(), rhs)
+        p = npos
+    }
+    .Ok((acc, p))
+}
+
+/// Parses comparisons (`a < b`, `a =~ "x"`).
+priv fn parse_cmp(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    let (first, pos): (Expr, u64) = parse_add(toks, i)?
+    let acc: Expr = first
+    let p: u64 = pos
+    while is_cmp_op(tok_at(toks, p)) {
+        let op: str = sym_text(tok_at(toks, p))
+        p += 1u64
+        let (rhs, npos): (Expr, u64) = parse_add(toks, p)?
+        acc = Expr.BinE(op, acc.clone(), rhs)
+        p = npos
+    }
+    .Ok((acc, p))
+}
+
+/// Parses addition and subtraction.
+priv fn parse_add(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    let (first, pos): (Expr, u64) = parse_mul(toks, i)?
+    let acc: Expr = first
+    let p: u64 = pos
+    while sym_at(toks, p, "+") || sym_at(toks, p, "-") {
+        let op: str = sym_text(tok_at(toks, p))
+        p += 1u64
+        let (rhs, npos): (Expr, u64) = parse_mul(toks, p)?
+        acc = Expr.BinE(op, acc.clone(), rhs)
+        p = npos
+    }
+    .Ok((acc, p))
+}
+
+/// Parses multiplication and division.
+priv fn parse_mul(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    let (first, pos): (Expr, u64) = parse_unary(toks, i)?
+    let acc: Expr = first
+    let p: u64 = pos
+    while sym_at(toks, p, "*") || sym_at(toks, p, "/") {
+        let op: str = sym_text(tok_at(toks, p))
+        p += 1u64
+        let (rhs, npos): (Expr, u64) = parse_unary(toks, p)?
+        acc = Expr.BinE(op, acc.clone(), rhs)
+        p = npos
+    }
+    .Ok((acc, p))
+}
+
+/// Parses unary `-`, leading bounds (`>0`), and postfixes.
+priv fn parse_unary(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    if sym_at(toks, i, "-") {
+        let (e, pos): (Expr, u64) = parse_unary(toks, i + 1u64)?
+        .Ok((Expr.UnE("-", e), pos))
+    } else if sym_at(toks, i, "+") {
+        parse_unary(toks, i + 1u64)
+    } else if is_cmp_op(tok_at(toks, i)) {
+        let op: str = sym_text(tok_at(toks, i))
+        let (e, pos): (Expr, u64) = parse_unary(toks, i + 1u64)?
+        .Ok((Expr.UnE(op, e), pos))
+    } else {
+        parse_postfix(toks, i)
+    }
+}
+
+/// Parses postfix field access, indexing, and calls.
+priv fn parse_postfix(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    let (first, pos0): (Expr, u64) = parse_primary(toks, i)?
+    let acc: Expr = first
+    let p: u64 = pos0
+    loop {
+        if sym_at(toks, p, ".") {
+            p += 1u64
+            let name: str = ident_at(toks, p)
+            if name.is_empty() {
+                match tok_at(toks, p) {
+                    .StrTok(x) => {
+                        acc = Expr.GetE(acc.clone(), x)
+                        p += 1u64
+                    }
+                    _ => {
+                        let d: str = tok_desc(tok_at(toks, p))
+                        return .Err("expected field name after '.', found $d")
+                    }
+                }
+            } else {
+                acc = Expr.GetE(acc.clone(), name)
+                p += 1u64
+            }
+        } else if sym_at(toks, p, "[") {
+            let (idx, npos): (Expr, u64) =
+                parse_disj(toks, p + 1u64)?
+            p = expect_sym(toks, npos, "]")?
+            acc = Expr.IndexE(acc.clone(), idx)
+        } else if sym_at(toks, p, "(") {
+            let fname: str = match acc.clone() {
+                .IdentE(x) => x,
+                _ => {
+                    let d: str = tok_desc(tok_at(toks, p))
+                    return .Err("expected call target, found $d")
+                }
+            }
+            p += 1u64
+            let args: Vec<Expr> = []
+            if !sym_at(toks, p, ")") {
+                loop {
+                    let (a, npos): (Expr, u64) =
+                        parse_disj(toks, p)?
+                    args.push(a)
+                    p = npos
+                    if sym_at(toks, p, ",") {
+                        p += 1u64
+                        if sym_at(toks, p, ")") {
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+            }
+            p = expect_sym(toks, p, ")")?
+            acc = Expr.CallE(fname, args)
+        } else {
+            break
+        }
+    }
+    .Ok((acc, p))
+}
+
+/// Parses a list literal (`[1, 2, ...]`).
+priv fn parse_list(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    let elems: Vec<Expr> = []
+    let open: bool = false
+    let p: u64 = i + 1u64
+    loop {
+        if sym_at(toks, p, "]") {
+            p += 1u64
+            break
+        }
+        if sym_at(toks, p, "...") {
+            open = true
+            p += 1u64
+            if !sym_at(toks, p, ",") && !sym_at(toks, p, "]") {
+                let (_, npos): (Expr, u64) = parse_disj(toks, p)?
+                p = npos
+            }
+        } else {
+            let (e, npos): (Expr, u64) = parse_disj(toks, p)?
+            elems.push(e)
+            p = npos
+        }
+        if sym_at(toks, p, ",") {
+            p += 1u64
+        } else if sym_at(toks, p, "]") {
+            p += 1u64
+            break
+        } else {
+            let d: str = tok_desc(tok_at(toks, p))
+            return .Err("expected ',' or ']' in list, found $d")
+        }
+    }
+    .Ok((Expr.ListE(elems, open), p))
+}
+
+/// Parses a primary expression.
+priv fn parse_primary(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(Expr, u64), str> {
+    let t: Tok = tok_at(toks, i)
+    match t {
+        .IntTok(v) => .Ok((Expr.IntE(v), i + 1u64)),
+        .FloatTok(v) => .Ok((Expr.FloatE(v), i + 1u64)),
+        .StrTok(x) => .Ok((Expr.StrE(x), i + 1u64)),
+        .BytesTok(x) => .Ok((Expr.BytesE(x), i + 1u64)),
+        .Ident(x) => {
+            if x == "true" {
+                .Ok((Expr.BoolE(true), i + 1u64))
+            } else if x == "false" {
+                .Ok((Expr.BoolE(false), i + 1u64))
+            } else if x == "null" {
+                .Ok((Expr.NullE, i + 1u64))
+            } else if x == "_" && sym_at(toks, i + 1u64, "|")
+                && is_ident(toks, i + 2u64, "_") {
+                .Ok((Expr.BottomE, i + 3u64))
+            } else if x == "_" {
+                .Ok((Expr.TopE, i + 1u64))
+            } else {
+                .Ok((Expr.IdentE(x), i + 1u64))
+            }
+        }
+        .Sym(x) => {
+            if x == "{" {
+                let (decls, npos): (Vec<Decl>, u64) =
+                    parse_decls(toks, i + 1u64)?
+                let p: u64 = expect_sym(toks, npos, "}")?
+                .Ok((Expr.StructE(decls), p))
+            } else if x == "[" {
+                parse_list(toks, i)
+            } else if x == "(" {
+                let (e, npos): (Expr, u64) =
+                    parse_disj(toks, i + 1u64)?
+                let p: u64 = expect_sym(toks, npos, ")")?
+                .Ok((e, p))
+            } else {
+                let d: str = tok_desc(tok_at(toks, i))
+                .Err("expected expression, found $d")
+            }
+        }
+        .Eof => .Err("expected expression, found end of input"),
+    }
+}
+
+/// Parses one import entry past the `import` keyword and
+/// returns its rendered form for the formatter.
+priv fn parse_one_import(
+    toks: Vec<Tok>, i: u64,
+) -> Result<(str, u64), str> {
+    let pos: u64 = i
+    let alias: str = ""
+    if sym_at(toks, pos, ".") {
+        alias = "."
+        pos += 1u64
+    } else {
+        let a: str = ident_at(toks, pos)
+        if !a.is_empty() {
+            match tok_at(toks, pos + 1u64) {
+                .StrTok(_) => {
+                    alias = a
+                    pos += 1u64
+                }
+                _ => {}
+            }
+        }
+    }
+    match tok_at(toks, pos) {
+        .StrTok(path) => {
+            let quoted: str = cue_quote(path)
+            if alias.is_empty() {
+                .Ok(("import $quoted", pos + 1u64))
+            } else {
+                .Ok(("import $alias $quoted", pos + 1u64))
+            }
+        }
+        _ => {
+            let d: str = tok_desc(tok_at(toks, pos))
+            .Err("expected import path string, found $d")
+        }
+    }
+}
+
+/// Parses a whole CUE file.
+priv fn parse_cue_file(src: str) -> Result<CueFile, str> {
+    let toks: Vec<Tok> = lex(src)?
+    let pos: u64 = 0
+    let package: str = ""
+    let imports: Vec<str> = []
+    if is_ident(toks, pos, "package") {
+        pos += 1u64
+        let name: str = ident_at(toks, pos)
+        if name.is_empty() {
+            let d: str = tok_desc(tok_at(toks, pos))
+            return .Err("expected package name, found $d")
+        }
+        package = name
+        pos += 1u64
+    }
+    while is_ident(toks, pos, "import") {
+        pos += 1u64
+        if sym_at(toks, pos, "(") {
+            pos += 1u64
+            loop {
+                if sym_at(toks, pos, ")") {
+                    pos += 1u64
+                    break
+                }
+                if sym_at(toks, pos, ",") {
+                    pos += 1u64
+                    continue
+                }
+                match tok_at(toks, pos) {
+                    .Eof => {
+                        return .Err("unterminated import block")
+                    }
+                    _ => {}
+                }
+                let (line, npos): (str, u64) =
+                    parse_one_import(toks, pos)?
+                imports.push(line)
+                pos = npos
+            }
+        } else {
+            let (line, npos): (str, u64) =
+                parse_one_import(toks, pos)?
+            imports.push(line)
+            pos = npos
+        }
+    }
+    let (decls, npos): (Vec<Decl>, u64) = parse_decls(toks, pos)?
+    let is_eof: bool = match tok_at(toks, npos) {
+        .Eof => true,
+        _ => false,
+    }
+    if !is_eof {
+        let d: str = tok_desc(tok_at(toks, npos))
+        return .Err("unexpected token $d after declarations")
+    }
+    .Ok(CueFile {
+        package,
+        imports,
+        root: Expr.StructE(decls),
+    })
+}
+
+/// Parses a standalone CUE expression (for `-e` and string
+/// interpolation).
+priv fn parse_cue_expr(src: str) -> Result<Expr, str> {
+    let toks: Vec<Tok> = lex(src)?
+    let (e, pos): (Expr, u64) = parse_disj(toks, 0u64)?
+    match tok_at(toks, pos) {
+        .Eof => .Ok(e),
+        t => {
+            let d: str = tok_desc(t)
+            .Err("unexpected token $d in expression")
+        }
+    }
+}
