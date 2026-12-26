@@ -6,5 +6,5 @@ Workspace {
         "exp/pavona-blood"
         "exp/bmacs"
     ]
-    toolchain: "0.0.23"
+    toolchain: "0.0.24"
 }

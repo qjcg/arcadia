@@ -10,4 +10,5 @@ Workspace {
         "bmacs-gui"
         "bmacs-web"
     ]
+    toolchain: "0.0.24"
 }
