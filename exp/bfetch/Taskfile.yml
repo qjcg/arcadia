@@ -50,7 +50,9 @@ tasks:
   logos:sync:
     desc: Regenerate logos.blood from a fastfetch checkout ($FASTFETCH_SRC)
     cmds:
-      - python3 scripts/gen_logos.py {{.FASTFETCH_SRC}}
+      - >-
+        "{{.BLOOD}}" run scripts/gen_logos.blood --
+        {{if .FASTFETCH_SRC}}{{.FASTFETCH_SRC}}{{end}}
 
   clean:
     desc: Clean build artifacts

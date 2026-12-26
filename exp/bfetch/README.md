@@ -40,7 +40,8 @@ Requires Blood 0.0.23 and a Linux host. Probes read `/proc`,
   (builtin/file/file-raw/data/data-raw/none),
   `--logo-padding*`, and `--logo-color-[1-9]`.
   The art and colors are generated from upstream's MIT
-  tables by `scripts/gen_logos.py` (`task logos:sync`).
+  tables by `scripts/gen_logos.blood` (a standalone Blood script;
+  `task logos:sync`).
 - Config files: `-c <path-or-preset>` loads JSONC with a
   `modules` array (strings or `{type,key,format,text}`
   objects) plus `logo` and `display.pipe` settings.
@@ -93,7 +94,9 @@ Tests live beside the sources (`*_tests.blood`): pure
 parsers (os-release, cpuinfo, meminfo, df, ip, battery,
 pci.ids), config parsing, rendering/JSON, and CLI parsing.
 `logos.blood` is generated — do not edit it by hand;
-regenerate with `task logos:sync` against a fastfetch
+regenerate with `task logos:sync` (a standalone
+Blood script, `scripts/gen_logos.blood`) against a
+fastfetch
 checkout (`FASTFETCH_SRC=<path> task logos:sync`).
 
 ## License
