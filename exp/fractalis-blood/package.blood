@@ -9,5 +9,4 @@ Package {
     entry: "fractalis.main"
     ffi: Ffi {}
     deps: [Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }]
-    toolchain: "0.0.23"
 }

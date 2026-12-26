@@ -9,5 +9,4 @@ Package {
     src: "."
     entry: "pavona.main"
     ffi: Ffi {}
-    toolchain: "0.0.23"
 }

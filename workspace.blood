@@ -1,0 +1,9 @@
+Workspace {
+    members: [
+        "exp/bfetch"
+        "exp/bloodbox"
+        "exp/fractalis-blood"
+        "exp/pavona-blood"
+    ]
+    toolchain: "0.0.23"
+}
