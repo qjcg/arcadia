@@ -5,10 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.61.0] - 2026-12-26
+
+### Added
+- f8d63f8 - add fastfetch clone in Blood
+
+### Changed
+- 3a7dedf - adopt a root workspace for the exp packages
+- d20cc1f - generate templates with a Blood script
+- 0608a48 - generate logos with a Blood script
+
 ## [v0.60.0] - 2026-12-26
 
 ### Added
-- b69f408 - add bloodbox multicall binary in Blood
+- b69f408f - add bloodbox multicall binary in Blood
 
 ## [v0.59.0] - 2026-12-25
 
