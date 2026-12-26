@@ -1,0 +1,315 @@
+// Generates templates.blood from the Go pavona built-in
+// templates.
+//
+// Blood has no embed facility, so the built-in template trees
+// are compiled into a generated .blood source file holding
+// every file's contents as raw string constants. The registry
+// metadata (names, descriptions, synthetic hidden files and
+// empty directories) mirrors exp/pavona/templates_embed.go;
+// the file contents are read from exp/pavona/templates/
+// at generation time — the single source of truth stays
+// with the Go template trees.
+//
+// Regenerate with: task templates:sync
+// Run: blood run scripts/gen_templates.blood
+// (reads ../pavona/templates, writes ./templates.blood,
+// so run from exp/pavona-blood).
+namespace gen_templates
+
+/// One registry row (mirrors a RegisterBuiltin call).
+struct RegEntry {
+    name: str,
+    description: str,
+    all_prefix: bool,
+    extra_files: Vec<(str, str)>,
+    extra_dirs: Vec<str>,
+}
+
+/// The registry, mirroring exp/pavona/templates_embed.go.
+priv fn registry() -> Vec<RegEntry> {
+    [
+        RegEntry { name: "tool", description: "A Go CLI tool with cobra subcommands and BDD tests", all_prefix: false, extra_files: [(".gitignore", "/{{.project_name}}\n")], extra_dirs: ["features"] },
+        RegEntry { name: "lib", description: "A minimal Go library module with test helpers", all_prefix: false, extra_files: [(".gitignore", "/bin/\n")], extra_dirs: ["features"] },
+        RegEntry { name: "site", description: "A static site with Markdown or org-mode content", all_prefix: false, extra_files: [], extra_dirs: [] },
+        RegEntry { name: "tui", description: "A terminal UI app using bubbletea", all_prefix: false, extra_files: [(".gitignore", "/bin/\n")], extra_dirs: ["features", "views", "models"] },
+        RegEntry { name: "app", description: "A full-stack web app with templ, SQLite, HTMX, Tailwind", all_prefix: false, extra_files: [(".gitignore", "/{{.project_name}}\n")], extra_dirs: ["features", "features/steps", "handlers", "static", "internal", "demo"] },
+        RegEntry { name: "agent", description: "A NATS Agent Protocol service", all_prefix: false, extra_files: [(".gitignore", "/bin/\n")], extra_dirs: ["features", "agent", "nats"] },
+        RegEntry { name: "pavona", description: "A starter template for creating Pavona templates", all_prefix: false, extra_files: [], extra_dirs: [] },
+        RegEntry { name: "monorepo-go", description: "A Go workspace monorepo", all_prefix: true, extra_files: [], extra_dirs: ["docs"] },
+    ]
+}
+
+/// Lowercase hex for `n`.
+priv fn hex_lower(n: u64) -> str {
+    if n == 0 { return "0" }
+    let digits: Vec<str> = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    let rev: Vec<str> = []
+    let v: u64 = n
+    while v > 0 {
+        rev.push(digits[v % 16].clone())
+        v = v / 16
+    }
+    let out: str = ""
+    let k: u64 = rev.len()
+    while k > 0 {
+        k -= 1
+        out.push(rev[k].clone())
+    }
+    out
+}
+
+/// A Blood literal for `text`: raw string when safe (no
+/// `"#` inside), else an escaped double-quoted string.
+priv fn blood_str(text: str) -> str {
+    if !text.contains("\"#") {
+        return "r#\"$text\"#"
+    }
+    let out: str = "\""
+    for c in text.chars() {
+        if c == 92 {
+            out.push("\\\\")
+        } else if c == 34 {
+            out.push("\\\"")
+        } else if c == 10 {
+            out.push("\\n")
+        } else if c == 9 {
+            out.push("\\t")
+        } else if c == 13 {
+            out.push("\\r")
+        } else if c < 32 {
+            out.push("\\u{${hex_lower(c.to_u64())}}")
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// Reads `path` as text, or empty when unreadable.
+priv fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
+    let r: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => .None,
+    }
+    r ?? ""
+}
+
+/// One collected template file.
+struct FileEntry {
+    sort_key: str,
+    rel: str,
+    content: str,
+}
+
+/// Sort key comparing path parts (the Python Path order):
+/// `/` becomes a NUL byte, which sorts before any name char.
+priv fn parts_key(rel: str) -> str {
+    let out: str = ""
+    for c in rel.chars() {
+        if c == 47 {
+            std.text.push_char(mut out, std.text.Char(0))
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// Recursively collects regular files under `dir` (relative
+/// paths joined with `/`).
+priv fn collect(dir: str, prefix: str, mut out: Vec<FileEntry>)
+needs { std.sys.Fs } {
+    let r: Option<()> = try {
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+        let sorted_names: Vec<std.sys.DirEntry> = entries.clone()
+        sorted_names.sort_by { a, b => a.name.cmp(b.name.clone()) }
+        for e in sorted_names {
+            let rel: str = if prefix.is_empty() {
+                e.name.clone()
+            } else {
+                "$prefix/${e.name}"
+            }
+            let child: str = std.path.join(dir, e.name.clone())
+            if e.kind == std.sys.FileKind.Dir {
+                collect(child, rel, mut out)
+            } else if e.kind == std.sys.FileKind.File {
+                out.push(FileEntry {
+                    sort_key: parts_key(rel.clone()),
+                    rel: rel.clone(),
+                    content: read_or_empty(child.clone()),
+                })
+            }
+        }
+        .Some(())
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let _ = r
+}
+
+/// Whether any path part starts with `.` or `_` (Go embed's
+/// hidden-name rule for non-`all:` patterns).
+priv fn has_hidden_part(rel: str) -> bool {
+    for part in rel.split("/") {
+        if part.starts_with(".") || part.starts_with("_") {
+            return true
+        }
+    }
+    false
+}
+
+/// The list of a template directory's files (sorted,
+/// hidden filtered unless `all_prefix`).
+priv fn template_files(base: str, all_prefix: bool) -> Vec<FileEntry>
+needs { std.sys.Fs } {
+    let files: Vec<FileEntry> = []
+    collect(base.clone(), "", mut files)
+    files.sort_by { a, b => a.sort_key.cmp(b.sort_key.clone()) }
+    let out: Vec<FileEntry> = []
+    for f in files {
+        if !all_prefix && has_hidden_part(f.rel.clone()) { continue }
+        out.push(f.clone())
+    }
+    out
+}
+
+/// `tool` -> `tool_template_files`.
+priv fn fn_name(name: str) -> str {
+    "${name.replace("-", "_")}_template_files"
+}
+
+/// Joins `parts` with `sep`.
+priv fn join_with(parts: Vec<str>, sep: str) -> str {
+    let out: str = ""
+    let first: bool = true
+    for p in parts {
+        if !first { out.push(sep) }
+        out.push(p.clone())
+        first = false
+    }
+    out
+}
+
+/// Writes `text` to stdout (best effort).
+priv fn print_out(text: str) -> u8 needs { std.sys.Stdio } {
+    let r: Option<u8> = try {
+        std.sys.Stdio.write_out(std.bytes.of_str(text))?
+        .Some(0u8)
+    } catch {
+        std.sys.IoError { .. } => .Some(1u8),
+    }
+    r ?? 1
+}
+
+/// The generated file's preamble (everything before the
+/// per-template file lists).
+priv fn header_lines() -> Vec<str> {
+    [
+        "// GENERATED by scripts/gen_templates.blood — do not edit by hand.",
+        "// Regenerate with `task templates:sync`. The contents are the",
+        "// built-in templates of exp/pavona/templates (the single source",
+        "// of truth), compiled in because Blood has no embed facility;",
+        "// registry metadata mirrors exp/pavona/templates_embed.go.",
+        "namespace pavona",
+        "",
+        "/// One file of a built-in template: its path relative to the",
+        "/// template root (`/`-separated) and its contents.",
+        "pub struct TemplateFile {",
+        "    pub path: str,",
+        "    pub content: str,",
+        "}",
+        "",
+        "/// A built-in template: registry metadata plus every embedded",
+        "/// file, the synthetic hidden files the Go original adds at",
+        "/// extraction time (`extra_files`, rendered like `.tmpl`), and",
+        "/// the empty directories embed would skip (`extra_dirs`).",
+        "pub struct BuiltinTemplate {",
+        "    pub name: str,",
+        "    pub description: str,",
+        "    pub files: Vec<TemplateFile>,",
+        "    pub extra_files: Vec<TemplateFile>,",
+        "    pub extra_dirs: Vec<str>,",
+        "}",
+        "",
+    ]
+}
+
+/// The generator body.
+priv fn run() -> u8
+needs { std.sys.Fs, std.sys.Stdio } {
+    let src: str = std.path.join(std.path.join("..", "pavona"), "templates")
+    let lines: Vec<str> = header_lines()
+    let assembly: Vec<str> = []
+    for reg in registry() {
+        let base: str = std.path.join(src, reg.name.clone())
+        let names: Vec<str> = []
+        let listed: Option<Vec<str>> = try {
+            let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(base.clone())?
+            let ns: Vec<str> = []
+            for e in entries.clone() { ns.push(e.name.clone()) }
+            .Some(ns)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        match listed {
+            .Some(ns) => names = ns,
+            .None => (),
+        }
+        if !names.contains("config.cue") {
+            let _ = print_out("gen_templates: $base/config.cue missing\n")
+            return 1u8
+        }
+        let files: Vec<FileEntry> = template_files(base.clone(), reg.all_prefix)
+        lines.push("/// The embedded files of the `${reg.name}` template.")
+        lines.push("pub fn ${fn_name(reg.name.clone())}() -> Vec<TemplateFile> {")
+        lines.push("    [")
+        for f in files {
+            lines.push("        TemplateFile { path: ${blood_str(f.rel.clone())}, content: ${blood_str(f.content.clone())} },")
+        }
+        lines.push("    ]")
+        lines.push("}")
+        lines.push("")
+        let extra_sorted: Vec<(str, str)> = reg.extra_files.clone()
+        extra_sorted.sort_by { a, b => a.0.cmp(b.0.clone()) }
+        let extra_lits: Vec<str> = []
+        for (k, v) in extra_sorted {
+            extra_lits.push("TemplateFile { path: ${blood_str(k.clone())}, content: ${blood_str(v.clone())} }")
+        }
+        let dirs_lits: Vec<str> = []
+        for d in reg.extra_dirs.clone() {
+            dirs_lits.push(blood_str(d.clone()))
+        }
+        assembly.push("        BuiltinTemplate {\n            name: ${blood_str(reg.name.clone())}, description: ${blood_str(reg.description.clone())},\n            files: ${fn_name(reg.name.clone())}(), extra_files: [${join_with(extra_lits, ", ")}], extra_dirs: [${join_with(dirs_lits, ", ")}],\n        },")
+    }
+    lines.push("/// The built-in template registry, in `pavona list` order.")
+    lines.push("pub fn builtin_templates() -> Vec<BuiltinTemplate> {")
+    lines.push("    [")
+    for a in assembly {
+        lines.push(a.clone())
+    }
+    lines.push("    ]")
+    lines.push("}")
+    lines.push("")
+    let text: str = join_with(lines, "\n")
+    let wr: Option<()> = try { std.sys.write_text("templates.blood", text.clone())?; .Some(()) } catch {
+        std.sys.IoError { kind, path: p } => {
+            let m: str = std.sys.IoKind.message(kind)
+            let _ = print_out("gen_templates: $p: $m\n")
+            .None
+        }
+    }
+    match wr {
+        .Some(_) => {
+            let _ = print_out("wrote templates.blood (${text.len()} bytes)\n")
+            0u8
+        }
+        .None => 1u8,
+    }
+}
+
+/// The program entry.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run()
+    }
+}

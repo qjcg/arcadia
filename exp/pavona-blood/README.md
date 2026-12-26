@@ -50,8 +50,9 @@ then `$XDG_DATA_HOME/pavona/templates/<name>/`.
   (`templates.blood`) from `exp/pavona/templates` —
   the single source of truth stays with the Go
   trees. Regenerate after changing them with
-  `task templates:sync`. Registry metadata mirrors
-  `templates_embed.go` (descriptions, synthetic
+  `task templates:sync` (runs the Blood generator in
+  `scripts/gen_templates.blood`). Registry metadata
+  mirrors `templates_embed.go` (descriptions, synthetic
   `.gitignore.tmpl` files, empty directories, and
   the `all:`-prefix dotfile rule for `monorepo-go`).
 

@@ -42,7 +42,7 @@ tasks:
   templates:sync:
     desc: Regenerate templates.blood from ../pavona/templates
     cmds:
-      - python3 scripts/gen_templates.py
+      - "{{.BLOOD}} run scripts/gen_templates.blood"
 
   test:
     desc: Run the blood test suites
