@@ -1,0 +1,33 @@
+namespace bloodbox
+
+test "echo.Main.Joins args with spaces" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let o = run_applet("echo", ["hello", "world"], .None)
+        assert o.code == 0u8
+        assert o.out == "hello world\n"
+        assert o.err == ""
+    }
+}
+
+test "echo.Main.Dash n suppresses the newline" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let a = run_applet("echo", ["-n", "no newline"], .None)
+        assert a.out == "no newline"
+        let b = run_applet("echo", ["-e", r"a\nb"], .None)
+        assert b.out == "a\nb\n"
+        let c = run_applet("echo", [], .None)
+        assert c.out == "\n"
+    }
+}
+
+test "dispatch.Main.Unknown applet exits 127" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let o = run_applet("frobnicate", [], .None)
+        assert o.code == 127u8
+        assert o.err.contains("frobnicate")
+        let t = run_applet("true", [], .None)
+        assert t.code == 0u8
+        let f = run_applet("false", [], .None)
+        assert f.code == 1u8
+    }
+}

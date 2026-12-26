@@ -1,0 +1,195 @@
+namespace bloodbox
+
+test "head_lines.Main.First N lines and bytes" {
+    assert head_lines("a\nb\nc\n", 2) == "a\nb\n"
+    assert head_lines("a\nb\nc\n", 0) == ""
+    assert head_lines("a\nb", 5) == "a\nb\n"
+    assert tail_lines("a\nb\nc\n", 2) == "b\nc\n"
+    assert tail_lines("a\nb\nc\n", 0) == ""
+    assert tail_lines("a\nb\nc\n", 9) == "a\nb\nc\n"
+    let data: Vec<u8> = std.bytes.of_str("hello")
+    assert std.text.from_utf8_lossy(head_bytes(data, 2).view_of()) == "he"
+    assert std.text.from_utf8_lossy(tail_bytes(data, 2).view_of()) == "lo"
+}
+
+test "wc_counts.Main.Lines words bytes chars" {
+    let c1: (u64, u64, u64, u64) = wc_counts("one two\nthree\n")
+    assert c1 == (2, 3, 14, 14)
+    let c2: (u64, u64, u64, u64) = wc_counts("")
+    assert c2 == (0, 0, 0, 0)
+    let c3: (u64, u64, u64, u64) = wc_counts("no newline")
+    assert c3 == (0, 2, 10, 10)
+    let c4: (u64, u64, u64, u64) = wc_counts("héllo\n")
+    assert c4.0 == 1u64 && c4.2 == 7u64 && c4.3 == 6u64
+}
+
+test "parse_cut_spec.Main.Ranges and errors" {
+    match parse_cut_spec("1,3-5,7-") {
+        .Some(r) => {
+            assert r.len() == 3u64
+            assert r[0] == (1, 1)
+            assert r[1] == (3, 5)
+            assert r[2].0 == 7u64 && r[2].1 == std.u64.MAX
+        }
+        .None => assert false,
+    }
+    match parse_cut_spec("-2") {
+        .Some(r) => assert r[0] == (1, 2),
+        .None => assert false,
+    }
+    assert parse_cut_spec("") is .None
+    assert parse_cut_spec("0") is .None
+    assert parse_cut_spec("3-1") is .None
+    assert parse_cut_spec("a") is .None
+    assert parse_cut_spec("1,,2") is .None
+}
+
+test "cut_text.Main.Fields chars suppress" {
+    let ranges: Vec<(u64, u64)> = [(1, 1), (3, 3)]
+    assert cut_fields_text("a:b:c\nx:y:z\n", ':', ranges, false) == "a:c\nx:z\n"
+    assert cut_fields_text("nocolon\na:b:c\n", ':', ranges, true) == "a:c\n"
+    assert cut_fields_text("nocolon\n", ':', ranges, false) == "nocolon\n"
+    assert cut_chars_text("abcdef\nxy\n", [(2, 4)]) == "bcd\ny\n"
+}
+
+test "tr_text.Main.Translate delete squeeze ranges" {
+    let from: Vec<std.text.Char> = expand_set("a-c")
+    let to: Vec<std.text.Char> = expand_set("x-z")
+    assert tr_text("abcabd", from, to, false, []) == "xyzxyd"
+    assert tr_text("abcabd", from, [], true, []) == "d"
+    let squeeze_set: Vec<std.text.Char> = expand_set("b")
+    assert tr_text("aabbbcc", [], [], false, squeeze_set) == "aabcc"
+    let nl_set: Vec<std.text.Char> = expand_set(r"\n")
+    assert nl_set.len() == 1u64
+    let dash_set: Vec<std.text.Char> = expand_set("-a")
+    assert dash_set.len() == 2u64
+}
+
+test "sort_text.Main.Lex numeric reverse unique fold" {
+    assert sort_text("b\na\nc\n", false, false, false, false) == "a\nb\nc\n"
+    assert sort_text("b\na\nc\n", true, false, false, false) == "c\nb\na\n"
+    assert sort_text("10\n2\n1\n", false, true, false, false) == "1\n2\n10\n"
+    assert sort_text("b\na\nb\n", false, false, true, false) == "a\nb\n"
+    assert sort_text("B\na\nC\n", false, false, false, true) == "a\nB\nC\n"
+}
+
+test "uniq_text.Main.Runs counts dups unique" {
+    assert uniq_text("a\na\nb\nb\nb\nc\n", false, false, false) == "a\nb\nc\n"
+    assert uniq_text("a\na\nb\n", true, false, false) == "2 a\n1 b\n"
+    assert uniq_text("a\na\nb\nb\nb\nc\n", false, true, false) == "a\nb\n"
+    assert uniq_text("a\na\nb\n", false, false, true) == "b\n"
+}
+
+test "rev_text.Main.Reverses each line" {
+    assert rev_text("abc\nxy\n") == "cba\nyx\n"
+    assert rev_text("héllo\n") == "olléh\n"
+    assert tac_text("a\nb\nc\n") == "c\nb\na\n"
+}
+
+test "grep_text.Main.Match invert case number prefix" {
+    let r1: (str, u64) = grep_text("foo\nbar\nfoobar\n", "foo", false, false, "", false)
+    assert r1 == ("foo\nfoobar\n", 2)
+    let r2: (str, u64) = grep_text("foo\nbar\n", "foo", false, true, "", false)
+    assert r2 == ("bar\n", 1)
+    let r3: (str, u64) = grep_text("FOO\nbar\n", "foo", true, false, "f:", true)
+    assert r3 == ("f:1:FOO\n", 1)
+    let r4: (str, u64) = grep_text("a\nb\n", "zzz", false, false, "", false)
+    assert r4 == ("", 0)
+}
+
+test "sed_text.Main.First global missing" {
+    assert sed_text("aaa\naaa\n", "a", "b", false) == "baa\nbaa\n"
+    assert sed_text("aaa\n", "a", "b", true) == "bbb\n"
+    assert sed_text("xyz\n", "q", "b", true) == "xyz\n"
+    let hit_line: (str, bool) = sed_line("hello", "l", "L", false)
+    assert hit_line == ("heLlo", true)
+    let miss_line: (str, bool) = sed_line("hello", "z", "L", false)
+    assert miss_line == ("hello", false)
+}
+
+test "printf_format.Main.Conversions width repeat escapes" {
+    let p1: Result<str, str> = printf_format("%s=%d\n", ["x", "42"])
+    assert p1 == .Ok("x=42\n")
+    let p2: Result<str, str> = printf_format("%s:%s\n", ["a", "b", "c", "d"])
+    assert p2 == .Ok("a:b\nc:d\n")
+    let p3: Result<str, str> = printf_format("[%5d|%-5s|%05d]\n", ["7", "hi", "42"])
+    assert p3 == .Ok("[    7|hi   |00042]\n")
+    let p4: Result<str, str> = printf_format("%x %X %c %%\n", ["255", "255", "A"])
+    assert p4 == .Ok("ff FF A %\n")
+    let p5: Result<str, str> = printf_format("%d %s\n", [])
+    assert p5 == .Ok("0 \n")
+    let p6: Result<str, str> = printf_format("%c", ["65"])
+    assert p6 == .Ok("A")
+    let p7: Result<str, str> = printf_format("100%%\t!\n", [])
+    assert p7 == .Ok("100%\t!\n")
+    match printf_format("%", []) {
+        .Err(e) => assert e.contains("trailing"),
+        .Ok(_) => assert false,
+    }
+    let p8: Result<str, str> = printf_format("%.2f", ["3.14159"])
+    assert p8 == .Ok("3.14")
+    let p9: Result<str, str> = printf_format("%+d %d", ["5", "-3"])
+    assert p9 == .Ok("+5 -3")
+}
+
+test "seq_text.Main.Up down errors cap boundary" {
+    let s1: Result<str, str> = seq_text(1, 1, 3)
+    assert s1 == .Ok("1\n2\n3\n")
+    let s2: Result<str, str> = seq_text(5, -2, 1)
+    assert s2 == .Ok("5\n3\n1\n")
+    let s3: Result<str, str> = seq_text(3, 1, 1)
+    assert s3 == .Ok("")
+    let s4: Result<str, str> = seq_text(0, 0, 3)
+    match s4 {
+        .Err(e) => assert e.contains("zero"),
+        .Ok(_) => assert false,
+    }
+    let s5: Result<str, str> = seq_text(10, 5, 9)
+    assert s5 == .Ok("")
+}
+
+test "strings_text.Main.Runs and minimum" {
+    assert strings_text("ab\u{1}cdefgh\u{2}xy\n", 4) == "cdefgh\n"
+    assert strings_text("ab\u{1}cdefgh\n", 2) == "ab\ncdefgh\n"
+    assert strings_text("", 4) == ""
+}
+
+test "base64.Main.Rfc4648 vectors wrap decode errors" {
+    assert base64_encode(std.bytes.of_str("").view_of(), 0) == ""
+    assert base64_encode(std.bytes.of_str("f").view_of(), 0) == "Zg=="
+    assert base64_encode(std.bytes.of_str("fo").view_of(), 0) == "Zm8="
+    assert base64_encode(std.bytes.of_str("foo").view_of(), 0) == "Zm9v"
+    assert base64_encode(std.bytes.of_str("foob").view_of(), 0) == "Zm9vYg=="
+    assert base64_encode(std.bytes.of_str("fooba").view_of(), 0) == "Zm9vYmE="
+    assert base64_encode(std.bytes.of_str("foobar").view_of(), 0) == "Zm9vYmFy"
+    let wrapped: str = base64_encode(std.bytes.of_str("foobar").view_of(), 5)
+    assert wrapped == "Zm9vY\nmFy"
+    match base64_decode("Zm9v\nYmFy") {
+        .Ok(b) => assert std.text.from_utf8_lossy(b.view_of()) == "foobar",
+        .Err(_) => assert false,
+    }
+    match base64_decode("Zg==") {
+        .Ok(b) => assert std.text.from_utf8_lossy(b.view_of()) == "f",
+        .Err(_) => assert false,
+    }
+    match base64_decode("Zm9!") {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("invalid"),
+    }
+    match base64_decode("Z====") {
+        .Ok(_) => assert false,
+        .Err(_) => assert true,
+    }
+}
+
+test "xxd_format.Main.Canonical plain empty" {
+    let data: Vec<u8> = std.bytes.of_str("hello\n")
+    let canon: str = xxd_format(data.view_of(), 16, false)
+    assert canon == "00000000: 6865 6c6c 6f0a                           hello.\n"
+    let plain: str = xxd_format(data.view_of(), 30, true)
+    assert plain == "68656c6c6f0a\n"
+    assert xxd_format(std.bytes.of_str("").view_of(), 16, false) == ""
+    let two: str = xxd_format(std.bytes.of_str("0123456789abcdefg").view_of(), 16, false)
+    assert two.contains("00000010: 67")
+    assert two.ends_with("g\n")
+}

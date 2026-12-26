@@ -1,0 +1,265 @@
+namespace bloodbox
+
+test "basename_path.Main.Leaves suffixes roots" {
+    assert basename_path("/a/b/c.txt", "") == "c.txt"
+    assert basename_path("/a/b/c.txt", ".txt") == "c"
+    assert basename_path("/a/b/", "") == "b"
+    assert basename_path("/", "") == "/"
+    assert basename_path("file", "") == "file"
+    assert basename_path("/a/.txt", ".txt") == ".txt"
+    assert dirname_path("/a/b/c") == "/a/b"
+    assert dirname_path("/a") == "/"
+    assert dirname_path("a") == "."
+    assert dirname_path("a/b/") == "a"
+    assert dirname_path("/") == "/"
+    assert dirname_path("") == "."
+}
+
+test "glob_match.Main.Star question literals" {
+    assert glob_match("*.txt", "a.txt")
+    assert !glob_match("*.txt", "a.md")
+    assert glob_match("a?c", "abc")
+    assert !glob_match("a?c", "ac")
+    assert glob_match("a*c", "abbbbc")
+    assert glob_match("*", "anything")
+    assert glob_match("exact", "exact")
+    assert !glob_match("exact", "exact!")
+    assert glob_match("", "")
+}
+
+test "perms_string.Main.Mode bits" {
+    assert perms_string(493) == "rwxr-xr-x"
+    assert perms_string(420) == "rw-r--r--"
+    assert perms_string(0) == "---------"
+    assert perms_string(511) == "rwxrwxrwx"
+}
+
+test "human_size.Main.Units" {
+    assert human_size(512) == "512"
+    assert human_size(1024) == "1.0K"
+    assert human_size(1536) == "1.5K"
+    assert human_size(1048576) == "1.0M"
+    assert human_size(1073741824) == "1.0G"
+}
+
+test "parse_dd_num.Main.Suffixes" {
+    assert parse_dd_num("512") == .Some(512)
+    assert parse_dd_num("1K") == .Some(1024)
+    assert parse_dd_num("2M") == .Some(2097152)
+    assert parse_dd_num("1KB") == .Some(1024)
+    assert parse_dd_num("1G") == .Some(1073741824)
+    assert parse_dd_num("x") is .None
+    assert parse_dd_num("") is .None
+    assert parse_dd_num("K") is .None
+}
+
+test "parse_chmod_mode.Main.Octal symbolic errors" {
+    assert parse_chmod_mode("755", 0) == .Ok(493)
+    assert parse_chmod_mode("4755", 0) == .Ok(2541)
+    assert parse_chmod_mode("u+x", 420) == .Ok(484)
+    assert parse_chmod_mode("a=r", 511) == .Ok(292)
+    assert parse_chmod_mode("g-w", 438) == .Ok(422)
+    assert parse_chmod_mode("o=", 493) == .Ok(488)
+    match parse_chmod_mode("u+z", 420) {
+        .Err(e) => assert e.contains("permission"),
+        .Ok(_) => assert false,
+    }
+    match parse_chmod_mode("999", 0) {
+        .Ok(_) => assert false,
+        .Err(_) => assert true,
+    }
+    match parse_chmod_mode("u", 420) {
+        .Ok(_) => assert false,
+        .Err(_) => assert true,
+    }
+    assert format_octal4(493) == "0755"
+    assert format_octal4(0) == "0000"
+}
+
+test "ls_applet.Main.Listing hidden long missing" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/d/sub")?
+        std.sys.write_text("/d/b.txt", "hi")?
+        std.sys.write_text("/d/a.txt", "hello")?
+        std.sys.write_text("/d/.hidden", "x")?
+        let plain = applet_ls(["/d"], .None)
+        assert plain.code == 0u8
+        assert plain.out == "a.txt\nb.txt\nsub\n"
+        let all = applet_ls(["-a", "/d"], .None)
+        assert all.out == ".hidden\na.txt\nb.txt\nsub\n"
+        let long = applet_ls(["-l", "/d/a.txt"], .None)
+        assert long.code == 0u8
+        assert long.out.contains("a.txt")
+        assert long.out.contains("5")
+        let missing = applet_ls(["/d/nope"], .None)
+        assert missing.code == 1u8
+        assert missing.err.contains("/d/nope")
+        let rec = applet_ls(["-R", "/d"], .None)
+        assert rec.out.contains("/d/sub:")
+    }
+}
+
+test "cp_mv_rm.Main.Tree operations in MemFs" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/src/dir")?
+        std.sys.write_text("/src/f.txt", "data")?
+        std.sys.write_text("/src/dir/g.txt", "deep")?
+        let no_r = applet_cp(["/src/dir", "/copy"], .None)
+        assert no_r.code == 1u8
+        let copied = applet_cp(["-r", "/src", "/copy"], .None)
+        assert copied.code == 0u8
+        assert std.sys.Fs.read_text("/copy/f.txt")? == "data"
+        assert std.sys.Fs.read_text("/copy/dir/g.txt")? == "deep"
+        let moved = applet_mv(["/copy/f.txt", "/copy/renamed.txt"], .None)
+        assert moved.code == 0u8
+        assert std.sys.Fs.read_text("/copy/renamed.txt")? == "data"
+        assert !fs_exists("/copy/f.txt")
+        let refused = applet_rm(["/"], .None)
+        assert refused.code == 1u8
+        assert refused.err.contains("refusing")
+        let rmdir_try = applet_rm(["/copy/dir"], .None)
+        assert rmdir_try.code == 1u8
+        let gone = applet_rm(["-r", "/copy"], .None)
+        assert gone.code == 0u8
+        assert !fs_exists("/copy")
+        let force_missing = applet_rm(["-f", "/never"], .None)
+        assert force_missing.code == 0u8
+    }
+}
+
+test "mkdir_rmdir_touch_ln.Main.Creation utilities" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let made = applet_mkdir(["-p", "/x/y/z"], .None)
+        assert made.code == 0u8
+        assert fs_is_dir("/x/y/z")
+        let again = applet_mkdir(["/x/y"], .None)
+        assert again.code == 1u8
+        std.sys.write_text("/x/y/z/f", "payload")?
+        let linked = applet_ln(["-s", "/x/y/z/f", "/x/link"], .None)
+        assert linked.code == 0u8
+        assert std.sys.Fs.read_link("/x/link")? == "/x/y/z/f"
+        let hard = applet_ln(["/x/y/z/f", "/x/hard"], .None)
+        assert hard.code == 0u8
+        assert std.sys.Fs.read_text("/x/hard")? == "payload"
+        let touched = applet_touch(["/x/newfile"], .None)
+        assert touched.code == 0u8
+        assert std.sys.Fs.read_text("/x/newfile")? == ""
+        let nocreate = applet_touch(["-c", "/x/absent"], .None)
+        assert nocreate.code == 0u8
+        assert !fs_exists("/x/absent")
+        let rd = applet_rmdir(["/x/y/z"], .None)
+        assert rd.code == 1u8
+        applet_rm(["/x/link", "/x/hard", "/x/newfile", "/x/y/z/f"], .None)
+        let rd2 = applet_rmdir(["/x/y/z"], .None)
+        assert rd2.code == 0u8
+        assert !fs_exists("/x/y/z")
+    }
+}
+
+test "find_du_stat.Main.Walks sizes formats" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/t/sub")?
+        std.sys.write_text("/t/a.txt", "abc")?
+        std.sys.write_text("/t/sub/b.txt", "de")?
+        std.sys.write_text("/t/sub/c.md", "f")?
+        let named = applet_find(["/t", "-name", "*.txt"], .None)
+        assert named.code == 0u8
+        assert named.out == "/t/a.txt\n/t/sub/b.txt\n"
+        let dirs = applet_find(["/t", "-type", "d"], .None)
+        assert dirs.out == "/t\n/t/sub\n"
+        let shallow = applet_find(["/t", "-maxdepth", "1"], .None)
+        assert shallow.out == "/t\n/t/a.txt\n/t/sub\n"
+        let du = applet_du(["/t"], .None)
+        assert du.out == "6\t/t\n"
+        let st = applet_stat(["/t/a.txt"], .None)
+        assert st.code == 0u8
+        assert st.out.contains("Size: 3")
+        assert st.out.contains("Type: file")
+        let fmt = applet_stat(["-c", "%s %n %F", "/t/a.txt"], .None)
+        assert fmt.out == "3 /t/a.txt file\n"
+        let badfmt = applet_stat(["-c", "%q", "/t/a.txt"], .None)
+        assert badfmt.code == 1u8
+    }
+}
+
+test "dd_cmp.Main.Block copies comparisons" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("/in", "0123456789")?
+        let head = applet_dd(["if=/in", "bs=2", "count=2"], .None)
+        assert head.code == 0u8
+        assert head.out == "0123"
+        let skipped = applet_dd(["if=/in", "bs=3", "skip=1", "count=1"], .None)
+        assert skipped.out == "345"
+        let tofile = applet_dd(["if=/in", "of=/out", "bs=2", "count=1"], .None)
+        assert tofile.code == 0u8
+        assert std.sys.Fs.read_text("/out")? == "01"
+        let from_stdin = applet_dd(
+            ["bs=2", "count=2"], .Some(std.bytes.of_str("abcdef")),
+        )
+        assert from_stdin.out == "abcd"
+        std.sys.write_text("/same", "0123456789")?
+        let same = applet_cmp(["/in", "/same"], .None)
+        assert same.code == 0u8
+        assert same.err == ""
+        std.sys.write_text("/diff", "01234x6789")?
+        let diff = applet_cmp(["/in", "/diff"], .None)
+        assert diff.code == 1u8
+        assert diff.err.contains("differ")
+        let silent = applet_cmp(["-s", "/in", "/diff"], .None)
+        assert silent.code == 1u8
+        assert silent.err == ""
+        let missing = applet_cmp(["/in", "/nope"], .None)
+        assert missing.code == 2u8
+    }
+}
+
+test "test_eval.Main.Operators logic errors" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/t")?
+        std.sys.write_text("/t/a.txt", "abc")?
+        std.sys.write_text("/t/empty", "")?
+        assert test_eval([]) == .Ok(false)
+        assert test_eval(["x"]) == .Ok(true)
+        assert test_eval([""]) == .Ok(false)
+        assert test_eval(["-f", "/t/a.txt"]) == .Ok(true)
+        assert test_eval(["-d", "/t"]) == .Ok(true)
+        assert test_eval(["-e", "/nope"]) == .Ok(false)
+        assert test_eval(["-s", "/t/a.txt"]) == .Ok(true)
+        assert test_eval(["-s", "/t/empty"]) == .Ok(false)
+        assert test_eval(["-z", ""]) == .Ok(true)
+        assert test_eval(["-n", "x"]) == .Ok(true)
+        assert test_eval(["a", "=", "a"]) == .Ok(true)
+        assert test_eval(["a", "!=", "b"]) == .Ok(true)
+        assert test_eval(["2", "-lt", "3"]) == .Ok(true)
+        assert test_eval(["3", "-ge", "4"]) == .Ok(false)
+        assert test_eval(["!", "-e", "/nope"]) == .Ok(true)
+        assert test_eval(["-e", "/t/a.txt", "-a", "-s", "/t/a.txt"]) == .Ok(true)
+        assert test_eval(["-e", "/nope", "-o", "-e", "/t/a.txt"]) == .Ok(true)
+        assert test_eval(["(", "-e", "/nope", ")"]) == .Ok(false)
+        match test_eval(["x", "-eq", "1"]) {
+            .Err(_) => assert true,
+            .Ok(_) => assert false,
+        }
+        let bracket = applet_test("[", ["-f", "/t/a.txt", "]"], .None)
+        assert bracket.code == 0u8
+        let unclosed = applet_test("[", ["-f", "/t/a.txt"], .None)
+        assert unclosed.code == 2u8
+        let plain = applet_test("test", ["-d", "/t"], .None)
+        assert plain.code == 0u8
+    }
+}
+
+test "chmod_applet.Main.MemFs reports unsupported mode setting" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("/f", "x")?
+        let r = applet_chmod(["755", "/f"], .None)
+        // MemFs cannot set host modes (std.sys.set_file_mode
+        // fails ENOTSUP there), so the applet must fail loudly
+        // rather than pretend; live filesystems succeed.
+        assert r.code == 1u8
+        assert r.err.contains("chmod")
+        let bad_spec = applet_chmod(["u+z", "/f"], .None)
+        assert bad_spec.code == 1u8
+        assert bad_spec.err.contains("permission")
+    }
+}

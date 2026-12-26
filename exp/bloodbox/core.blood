@@ -1,0 +1,509 @@
+// Core/system applets: date, pwd, hostname, whoami, uname,
+// env, printenv and sleep. Time is always UTC (`-u` is the
+// only zone; local zone names are out of scope for v1).
+namespace bloodbox
+
+/// The hostname: `uname` nodename, else `$HOSTNAME`.
+priv fn hostname_or_env() -> str needs { std.sys.Env } {
+    let direct_res: Result<str, str> = try {
+        .Ok(std.sys.Env.hostname()?)
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    let direct: str = match direct_res {
+        .Ok(h) => h,
+        .Err(_) => "",
+    }
+    if !direct.is_empty() { return direct }
+    std.sys.Env.var("HOSTNAME") ?? ""
+}
+
+/// `hostname`
+priv fn applet_hostname(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Env } {
+    let host: str = hostname_or_env()
+    if host.is_empty() {
+        err_out(1, "bloodbox: hostname: cannot determine hostname\n")
+    } else {
+        ok_out("$host\n")
+    }
+}
+
+/// `whoami`: `$USER`, else `$LOGNAME`.
+priv fn applet_whoami(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Env } {
+    let user: str = match std.sys.Env.var("USER") {
+        .Some(u) => u,
+        .None => std.sys.Env.var("LOGNAME") ?? "",
+    }
+    if user.is_empty() {
+        err_out(1, "bloodbox: whoami: cannot find username\n")
+    } else {
+        ok_out("$user\n")
+    }
+}
+
+/// `pwd`: the canonical working directory (`.`, resolved).
+priv fn applet_pwd(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Env } {
+    let resolved: Option<str> = try { .Some(std.sys.Fs.resolve(".")?) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match resolved {
+        .Some(p) => {
+            if p.starts_with("/") {
+                ok_out("$p\n")
+            } else {
+                // Virtual layers may answer "." for the cwd;
+                // prefer a plausible $$PWD there.
+                let fallback: str = std.sys.Env.var("PWD") ?? p.clone()
+                ok_out("$fallback\n")
+            }
+        }
+        .None => {
+            let fallback: str = std.sys.Env.var("PWD") ?? "."
+            ok_out("$fallback\n")
+        }
+    }
+}
+
+/// Expands `%s` in a date format to epoch seconds, delegating
+/// every other segment to `std.time.format_civil`.
+priv fn date_format(fmt: str, ts: std.time.Timestamp) -> str {
+    let secs: i64 = ts.ns / 1000000000i64
+    let dt: std.time.DateTime = std.time.utc(ts)
+    let codes: Vec<std.text.Char> = []
+    for c in fmt.chars() {
+        codes.push(c)
+    }
+    let out: str = ""
+    let segment: str = ""
+    let i: u64 = 0
+    while i < codes.len() {
+        if codes[i] == '%' && i + 1u64 < codes.len() && codes[i + 1u64] == 's' {
+            out.push(std.time.format_civil(dt, segment))
+            segment = ""
+            out.push("$secs")
+            i += 2u64
+            continue
+        }
+        std.text.push_char(mut segment, codes[i])
+        i += 1u64
+    }
+    out.push(std.time.format_civil(dt, segment))
+    out
+}
+
+/// Parses a `date -d` operand: `@EPOCH` or RFC 3339.
+priv fn parse_date_operand(s: str) -> Result<std.time.Timestamp, str> {
+    if s.starts_with("@") {
+        match parse_i64_opt(s[1..].clone()) {
+            .Some(secs) => {
+                let ms: Option<i64> = try { .Some(secs.checked_mul(1000000000i64)?) } catch {
+                    std.Overflow { .. } => .None,
+                }
+                match ms {
+                    .Some(ns) => .Ok(std.time.Timestamp { ns }),
+                    .None => .Err("date: invalid date '$s'".clone()),
+                }
+            }
+            .None => .Err("date: invalid date '$s'".clone()),
+        }
+    } else {
+        let parsed: Option<std.time.Timestamp> = try {
+            .Some(std.time.parse_rfc3339(s)?)
+        } catch {
+            std.Malformed { .. } => .None,
+        }
+        match parsed {
+            .Some(t) => .Ok(t),
+            .None => .Err("date: invalid date '$s'".clone()),
+        }
+    }
+}
+
+/// `date [-u] [-R] [-I] [-d WHEN] [+FORMAT]`
+priv fn applet_date(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Clock } {
+    let fmt: str = ""
+    let have_fmt: bool = false
+    let when: Option<std.time.Timestamp> = .None
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a.starts_with("+") {
+            if have_fmt {
+                return usage_err("date", "multiple format operands")
+            }
+            fmt = a[1..].clone()
+            have_fmt = true
+        } else if a == "-u" || a == "--utc" || a == "-R" || a == "--rfc-2822" {
+            // -R handled below via fmt selection
+            if a == "-R" || a == "--rfc-2822" {
+                fmt = "%a, %d %b %Y %H:%M:%S +0000"
+                have_fmt = true
+            }
+            // UTC is unconditional in bloodbox v1.
+        } else if a == "-I" || a == "--iso-8601" {
+            fmt = "%Y-%m-%d"
+            have_fmt = true
+        } else if a == "-d" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("date", "option requires an argument: '-d'")
+            }
+            match parse_date_operand(args[i].clone()) {
+                .Ok(t) => when = .Some(t),
+                .Err(e) => return err_out(1, "bloodbox: $e\n"),
+            }
+        } else if a.starts_with("-") && a.len() > 1u64 {
+            return usage_err("date", "unknown option '$a'")
+        } else {
+            return usage_err("date", "invalid date '$a'")
+        }
+        i += 1u64
+    }
+    let ts: std.time.Timestamp = match when {
+        .Some(t) => t,
+        .None => std.sys.Clock.wall(),
+    }
+    let use_fmt: str = if have_fmt { fmt.clone() } else { "%a %b %d %H:%M:%S UTC %Y" }
+    ok_out("${date_format(use_fmt, ts)}\n")
+}
+
+/// Joins non-empty `fields` with single spaces.
+priv fn uname_join(fields: Vec<str>) -> str {
+    let out: str = ""
+    let first: bool = true
+    let i: u64 = 0
+    while i < fields.len() {
+        if !fields[i].is_empty() {
+            if !first { out.push(" ") }
+            out.push(fields[i].clone())
+            first = false
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// The operating-system name for `uname -s/-o`.
+priv fn os_name() -> str {
+    match std.os.target() {
+        std.os.Os.Linux => "Linux",
+        std.os.Os.MacOs => "Darwin",
+        std.os.Os.Windows => "Windows",
+        std.os.Os.Wasm => "wasm",
+    }
+}
+
+/// The CPU architecture for `uname -m/-p/-i`.
+priv fn machine_name() -> str needs { std.sys.Env } {
+    match std.os.uname_arch() {
+        .Some(std.os.CpuArch.X86_64) => "x86_64",
+        .Some(std.os.CpuArch.Aarch64) => "aarch64",
+        .None => "",
+    }
+}
+
+/// `uname [-srnvmpioa]` (release/version are unknown to std
+/// and come out empty; `-a` still prints the rest).
+priv fn applet_uname(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Env } {
+    let want_s: bool = false
+    let want_n: bool = false
+    let want_m: bool = false
+    let want_p: bool = false
+    let want_o: bool = false
+    let any_flag: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a.starts_with("-") && a.len() > 1u64 && a.byte(1) != '-' {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 's' {
+                    want_s = true
+                } else if f == 'n' {
+                    want_n = true
+                } else if f == 'm' {
+                    want_m = true
+                } else if f == 'p' || f == 'i' {
+                    want_p = true
+                } else if f == 'o' {
+                    want_o = true
+                } else if f == 'r' || f == 'v' {
+                    // known-but-empty fields
+                } else if f == 'a' {
+                    want_s = true
+                    want_n = true
+                    want_m = true
+                    want_p = true
+                    want_o = true
+                } else {
+                    return usage_err("uname", "unknown option '$a'")
+                }
+                any_flag = true
+                k += 1u64
+            }
+        } else {
+            return usage_err("uname", "extra operand '$a'")
+        }
+        i += 1u64
+    }
+    let fields: Vec<str> = []
+    if !any_flag || want_s {
+        fields.push(os_name())
+    }
+    if want_n {
+        fields.push(hostname_or_env())
+    }
+    if want_m || want_p {
+        fields.push(machine_name())
+    }
+    if want_o {
+        let gnu: str = if os_name() == "Linux" { "GNU/Linux" } else { os_name() }
+        fields.push(gnu)
+    }
+    ok_out("${uname_join(fields)}\n")
+}
+
+/// All environment entries as `K=V` lines.
+priv fn env_listing(vars: Vec<(str, str)>) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < vars.len() {
+        out.push(vars[i].0.clone())
+        out.push("=")
+        out.push(vars[i].1.clone())
+        out.push("\n")
+        i += 1u64
+    }
+    out
+}
+
+/// One ordered environment operation from `env` arguments.
+priv enum EnvOp {
+    Set(str, str),
+    Unset(str),
+}
+
+/// Applies `ops` to `entries` in order (set replaces in place
+/// or appends; unset removes).
+priv fn apply_env_ops(
+    move entries: Vec<(str, str)>, move ops: Vec<EnvOp>,
+) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = entries
+    let joined_ops: Vec<EnvOp> = ops
+    let i: u64 = 0
+    while i < joined_ops.len() {
+        match joined_ops[i] {
+            .Set(key, value) => {
+                let at: i64 = -1
+                let j: u64 = 0
+                while j < out.len() {
+                    if out[j].0 == key {
+                        at = j.to_i64()
+                        break
+                    }
+                    j += 1u64
+                }
+                if at >= 0i64 {
+                    let replaced: Result<(str, str), std.NotFound> = try {
+                        .Ok(out.replace(at.to_u64(), (key.clone(), value.clone()))?)
+                    } catch {
+                        std.NotFound { .. } => .Err(std.NotFound {})
+                    }
+                    let _done: Result<(str, str), std.NotFound> = replaced
+                } else {
+                    out.push((key.clone(), value.clone()))
+                }
+            }
+            .Unset(key) => {
+                out.retain { entry => entry.0 != key }
+            }
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Builds an `EnvMap` from ordered entries.
+priv fn env_map_of(entries: Vec<(str, str)>) -> Result<std.sys.EnvMap, str> {
+    let map: std.sys.EnvMap = std.sys.EnvMap.empty()
+    let idx: u64 = 0
+    while idx < entries.len() {
+        let got: Result<std.sys.EnvMap, str> = try {
+            .Ok(std.sys.EnvMap.set(move map, entries[idx].0.clone(), entries[idx].1.clone())?)
+        } catch {
+            std.Malformed { .. } => .Err("env: invalid environment entry"),
+        }
+        match got {
+            .Ok(next) => map = next,
+            .Err(e) => return .Err(e),
+        }
+        idx += 1u64
+    }
+    .Ok(map)
+}
+
+/// Runs the rest of an `env` invocation under a fixed map.
+priv fn env_run_patched(
+    move map: std.sys.EnvMap, rest: Vec<str>, supplied: Option<Vec<u8>>,
+) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    provide { std.sys.Env.Fixed(move map) } {
+        if rest.is_empty() {
+            let vars: Vec<(str, str)> = std.sys.Env.vars()
+            ok_out(env_listing(vars))
+        } else {
+            let tail: Vec<str> = rest.slice(1, rest.len())
+            run_applet(rest[0].clone(), tail, supplied)
+        }
+    }
+}
+
+/// `env [-i] [-u NAME] [K=V...] [APPLET [ARGS...]]`
+priv fn applet_env(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let clear_env: bool = false
+    let ops: Vec<EnvOp> = []
+    let rest: Vec<str> = []
+    let i: u64 = 0
+    let stop_flags: bool = false
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-i" {
+            clear_env = true
+        } else if !stop_flags && a == "-u" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("env", "option requires an argument: '-u'")
+            }
+            ops.push(.Unset(args[i].clone()))
+        } else if !stop_flags && rest.is_empty() && is_assignment(a) {
+            let eq_opt: Option<u64> = try { .Some(a.find("=")?) } catch {
+                std.NotFound { .. } => .None,
+            }
+            let eq: u64 = eq_opt ?? 0u64
+            let key: str = a[..eq].clone()
+            let value: str = a[eq + 1u64..].clone()
+            ops.push(.Set(key, value))
+        } else {
+            rest.push(a)
+        }
+        i += 1u64
+    }
+    let base_entries: Vec<(str, str)> = if clear_env {
+        []
+    } else {
+        std.sys.Env.vars()
+    }
+    let entries: Vec<(str, str)> = apply_env_ops(move base_entries, move ops)
+    match env_map_of(entries) {
+        .Ok(map) => env_run_patched(move map, rest, supplied),
+        .Err(e) => err_out(1, "bloodbox: $e\n"),
+    }
+}
+
+/// Whether `a` parses as a `KEY=VALUE` assignment.
+priv fn is_assignment(a: str) -> bool {
+    if a.starts_with("-") { return false }
+    let eq: Option<u64> = try { .Some(a.find("=")?) } catch {
+        std.NotFound { .. } => .None,
+    }
+    match eq {
+        .Some(at) => at > 0u64,
+        .None => false,
+    }
+}
+
+/// `printenv [NAME...]`
+priv fn applet_printenv(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Env } {
+    if args.is_empty() {
+        let vars: Vec<(str, str)> = std.sys.Env.vars()
+        return ok_out(env_listing(vars))
+    }
+    let out: str = ""
+    let all_found: bool = true
+    let i: u64 = 0
+    while i < args.len() {
+        match std.sys.Env.var(args[i].clone()) {
+            .Some(v) => {
+                out.push(v)
+                out.push("\n")
+            }
+            .None => all_found = false,
+        }
+        i += 1u64
+    }
+    let code: u8 = if all_found { 0 } else { 1 }
+    Outcome { code, out, err: "" }
+}
+
+/// Parses one `sleep` operand to milliseconds.
+priv fn parse_sleep_ms(s: str) -> Option<i64> {
+    if s.is_empty() { return .None }
+    let bytes: [u8] = s
+    let last: u8 = bytes[bytes.len() - 1u64]
+    let mult_ms: i64 = if last == 's' {
+        1000
+    } else if last == 'm' {
+        60000
+    } else if last == 'h' {
+        3600000
+    } else if last == 'd' {
+        86400000
+    } else {
+        1000
+    }
+    let core: str = if last == 's' || last == 'm' || last == 'h' || last == 'd' {
+        s[..bytes.len() - 1u64].clone()
+    } else {
+        s.clone()
+    }
+    match parse_f64_opt(core) {
+        .Some(v) => {
+            if v < 0.0 { return .None }
+            // f64-to-i64 conversion saturates, so an absurd
+            // operand sleeps ~forever rather than wrapping.
+            .Some((v * mult_ms.to_f64()).to_i64())
+        }
+        .None => .None,
+    }
+}
+
+/// `sleep NUMBER[smhd]...` (operands are summed).
+priv fn applet_sleep(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Clock } {
+    if args.is_empty() {
+        return usage_err("sleep", "missing operand")
+    }
+    let total_ms: i64 = 0
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a != "--" {
+            match parse_sleep_ms(a) {
+                .Some(ms) => {
+                    let summed: Option<i64> = try { .Some(total_ms.checked_add(ms)?) } catch {
+                        std.Overflow { .. } => .None,
+                    }
+                    match summed {
+                        .Some(v) => total_ms = v,
+                        .None => return usage_err("sleep", "time interval too large"),
+                    }
+                }
+                .None => return usage_err("sleep", "invalid time interval '$a'"),
+            }
+        }
+        i += 1u64
+    }
+    std.sys.Clock.sleep(std.time.millis(total_ms))
+    ok_out("")
+}

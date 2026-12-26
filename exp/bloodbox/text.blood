@@ -1,0 +1,2371 @@
+// Text applets: pure transforms over strings (head, tail, wc,
+// cut, tr, sort, uniq, rev, grep, sed, printf, seq, strings,
+// base64, xxd) plus the thin wrappers that feed them from
+// files or stdin. Pure helpers are what the tests pin down.
+namespace bloodbox
+
+/// The first `n` lines of `text`, each newline-terminated.
+priv fn head_lines(text: str, n: u64) -> str {
+    let lines: Vec<str> = text.lines()
+    let take: u64 = if n < lines.len() { n } else { lines.len() }
+    let out: str = ""
+    let i: u64 = 0
+    while i < take {
+        out.push(lines[i].clone())
+        out.push("\n")
+        i += 1u64
+    }
+    out
+}
+
+/// The last `n` lines of `text`, each newline-terminated.
+priv fn tail_lines(text: str, n: u64) -> str {
+    let lines: Vec<str> = text.lines()
+    let skip: u64 = if n < lines.len() { lines.len() - n } else { 0 }
+    let out: str = ""
+    let i: u64 = skip
+    while i < lines.len() {
+        out.push(lines[i].clone())
+        out.push("\n")
+        i += 1u64
+    }
+    out
+}
+
+/// The last `n` bytes of `data`.
+priv fn tail_bytes(data: Vec<u8>, n: u64) -> Vec<u8> {
+    if n >= data.len() { return data.clone() }
+    let start: u64 = data.len() - n
+    data.slice(start, data.len())
+}
+
+/// The first `n` bytes of `data`.
+priv fn head_bytes(data: Vec<u8>, n: u64) -> Vec<u8> {
+    if n >= data.len() { return data.clone() }
+    data.slice(0, n)
+}
+
+/// (lines, words, bytes, chars) counts of `text`, wc-style.
+priv fn wc_counts(text: str) -> (u64, u64, u64, u64) {
+    let bytes: [u8] = text
+    let lines: u64 = 0
+    let words: u64 = 0
+    let in_word: bool = false
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b: u8 = bytes[i]
+        if b == '\n' { lines += 1u64 }
+        let is_space: bool = b == ' ' || b == '\t' || b == '\n' || b == '\r'
+        if is_space {
+            in_word = false
+        } else if !in_word {
+            words += 1u64
+            in_word = true
+        }
+        i += 1u64
+    }
+    let chars: u64 = 0
+    for _c in text.chars() {
+        chars += 1u64
+    }
+    (lines, words, bytes.len(), chars)
+}
+
+/// One parsed cut range (1-based, inclusive; open ends use
+/// u64::MAX for the high bound).
+priv fn parse_cut_spec(spec: str) -> Option<Vec<(u64, u64)>> {
+    if spec.is_empty() { return .None }
+    let ranges: Vec<(u64, u64)> = []
+    for item in spec.split(",") {
+        if item.is_empty() { return .None }
+        let dash: Option<u64> = try { .Some(item.find("-")?) } catch {
+            std.NotFound { .. } => .None,
+        }
+        match dash {
+            .Some(at) => {
+                let lo_s: str = item[..at].clone()
+                let hi_s: str = item[at + 1u64..].clone()
+                let lo: u64 = if lo_s.is_empty() { 1 } else {
+                    match parse_u64_opt(lo_s) {
+                        .Some(v) => v,
+                        .None => return .None,
+                    }
+                }
+                let hi: u64 = if hi_s.is_empty() { std.u64.MAX } else {
+                    match parse_u64_opt(hi_s) {
+                        .Some(v) => v,
+                        .None => return .None,
+                    }
+                }
+                if lo == 0u64 || hi == 0u64 || hi < lo { return .None }
+                ranges.push((lo, hi))
+            }
+            .None => {
+                match parse_u64_opt(item) {
+                    .Some(v) => {
+                        if v == 0u64 { return .None }
+                        ranges.push((v, v))
+                    }
+                    .None => return .None,
+                }
+            }
+        }
+    }
+    if ranges.is_empty() { .None } else { .Some(ranges) }
+}
+
+/// Whether 1-based position `pos` falls in any range.
+priv fn in_ranges(ranges: Vec<(u64, u64)>, pos: u64) -> bool {
+    let i: u64 = 0
+    while i < ranges.len() {
+        let lo: u64 = ranges[i].0
+        let hi: u64 = ranges[i].1
+        if pos >= lo && pos <= hi { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// `cut -f`: per line, the fields at the selected 1-based
+/// positions joined by `delim`; lines without the delimiter
+/// pass through unless `suppress`.
+priv fn cut_fields_text(
+    text: str, delim: u8, ranges: Vec<(u64, u64)>, suppress: bool,
+) -> str {
+    let out: str = ""
+    for line in text.lines() {
+        let dchar: str = delim_str(delim)
+        if !line.contains(dchar) {
+            if !suppress {
+                out.push(line)
+                out.push("\n")
+            }
+            continue
+        }
+        let fields: Vec<str> = line.split(dchar)
+        let picked: str = ""
+        let i: u64 = 0
+        while i < fields.len() {
+            if in_ranges(ranges, i + 1u64) {
+                if !picked.is_empty() { picked.push(dchar) }
+                picked.push(fields[i].clone())
+            }
+            i += 1u64
+        }
+        out.push(picked)
+        out.push("\n")
+    }
+    out
+}
+
+/// The one-byte string for `delim`.
+priv fn delim_str(delim: u8) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(delim)
+    b.to_str() ?? ""
+}
+
+/// `cut -c`: per line, the characters at the selected positions.
+priv fn cut_chars_text(text: str, ranges: Vec<(u64, u64)>) -> str {
+    let out: str = ""
+    for line in text.lines() {
+        let codes: Vec<std.text.Char> = []
+        for c in line.chars() {
+            codes.push(c)
+        }
+        let i: u64 = 0
+        while i < codes.len() {
+            if in_ranges(ranges, i + 1u64) {
+                std.text.push_char(mut out, codes[i])
+            }
+            i += 1u64
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// Expands a tr set: `a-z` ranges and the escapes `\n`, `\t`,
+/// `\r`, `\\`. A trailing `-` is literal.
+priv fn expand_set(set: str) -> Vec<std.text.Char> {
+    let codes: Vec<std.text.Char> = []
+    for c in set.chars() {
+        codes.push(c)
+    }
+    let out: Vec<std.text.Char> = []
+    let nl_c: std.text.Char = '\n'
+    let tb_c: std.text.Char = '\t'
+    let cr_c: std.text.Char = '\r'
+    let bs_c: std.text.Char = '\\'
+    let i: u64 = 0
+    while i < codes.len() {
+        let c: std.text.Char = codes[i]
+        if c == '\\' && i + 1u64 < codes.len() {
+            let d: std.text.Char = codes[i + 1u64]
+            if d == 'n' {
+                out.push(nl_c)
+                i += 2u64
+                continue
+            }
+            if d == 't' {
+                out.push(tb_c)
+                i += 2u64
+                continue
+            }
+            if d == 'r' {
+                out.push(cr_c)
+                i += 2u64
+                continue
+            }
+            if d == '\\' {
+                out.push(bs_c)
+                i += 2u64
+                continue
+            }
+        }
+        if c == '-' && !out.is_empty() && i + 1u64 < codes.len() {
+            let lo: u32 = out[out.len() - 1u64].to_u64().to_u32()
+            let hi_code: u32 = codes[i + 1u64].to_u64().to_u32()
+            let hi2: u32 = hi_code
+            if codes[i + 1u64] == '\\' && i + 2u64 < codes.len() {
+                let e: std.text.Char = codes[i + 2u64]
+                let nl: u32 = '\n'
+                let tb: u32 = '\t'
+                let cr: u32 = '\r'
+                let bs: u32 = '\\'
+                if e == 'n' { hi2 = nl }
+                if e == 't' { hi2 = tb }
+                if e == 'r' { hi2 = cr }
+                if e == '\\' { hi2 = bs }
+                i += 1u64
+            }
+            let v: u32 = lo + 1u32
+            while v <= hi2 {
+                if v < 55296u32 || v > 57343u32 {
+                    out.push(std.text.Char(v))
+                }
+                v += 1u32
+            }
+            i += 2u64
+            continue
+        }
+        out.push(c)
+        i += 1u64
+    }
+    out
+}
+
+/// `tr`: map chars in `from` to the matching char in `to`
+/// (the last `to` char sticks), delete them when `delete`,
+/// and collapse repeats when `squeeze`.
+priv fn tr_text(
+    text: str, from: Vec<std.text.Char>, to: Vec<std.text.Char>,
+    delete: bool, squeeze_set: Vec<std.text.Char>,
+) -> str {
+    let out: str = ""
+    let prev: Option<std.text.Char> = .None
+    for c in text.chars() {
+        let idx: Option<u64> = index_of_char(from, c)
+        let mapped: Option<std.text.Char> = match idx {
+            .Some(k) => {
+                if delete {
+                    .None
+                } else if to.is_empty() {
+                    .Some(c)
+                } else {
+                    let use_at: u64 = if k < to.len() { k } else { to.len() - 1u64 }
+                    .Some(to[use_at])
+                }
+            }
+            .None => .Some(c),
+        }
+        match mapped {
+            .Some(m) => {
+                let repeated: bool = match prev {
+                    .Some(pv) => pv == m && contains_char(squeeze_set, m),
+                    .None => false,
+                }
+                if !repeated {
+                    std.text.push_char(mut out, m)
+                    prev = .Some(m)
+                }
+            }
+            .None => (),
+        }
+    }
+    out
+}
+
+/// Index of `needle` in `codes`, if present.
+priv fn index_of_char(codes: Vec<std.text.Char>, needle: std.text.Char) -> Option<u64> {
+    let i: u64 = 0
+    while i < codes.len() {
+        if codes[i] == needle { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Whether `codes` contains `needle`.
+priv fn contains_char(codes: Vec<std.text.Char>, needle: std.text.Char) -> bool {
+    index_of_char(codes, needle).is_some()
+}
+
+/// Line comparison for `sort`: numeric when asked (ties fall
+/// back to the whole line), case-folded when asked.
+priv fn compare_lines(a: str, b: str, numeric: bool, fold: bool) -> Ordering {
+    if numeric {
+        let na: i64 = parse_i64_opt(a.trim().clone()) ?? 0
+        let nb: i64 = parse_i64_opt(b.trim().clone()) ?? 0
+        if na != nb { return na.cmp(nb) }
+    }
+    if fold {
+        let la: str = ascii_lower(a)
+        let lb: str = ascii_lower(b)
+        return la.cmp(lb)
+    }
+    a.cmp(b)
+}
+
+/// Adjacent-deduped lines of `lines`.
+priv fn dedup_adjacent(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let prev: str = ""
+    let have_prev: bool = false
+    for line in lines {
+        if !have_prev || line != prev.clone() {
+            out.push(line.clone())
+        }
+        prev = line.clone()
+        have_prev = true
+    }
+    out
+}
+
+/// `sort [-r] [-n] [-u] [-f]` over the lines of `text`.
+priv fn sort_text(
+    text: str, reverse: bool, numeric: bool, unique: bool, fold: bool,
+) -> str {
+    let lines: Vec<str> = text.lines()
+    let sorted: Vec<str> = lines
+    sorted.sort_by { a, b => compare_lines(a, b, numeric, fold) }
+    if reverse { sorted.reverse() }
+    let final_lines: Vec<str> = if unique { dedup_adjacent(sorted) } else { sorted }
+    join_lines(final_lines)
+}
+
+/// `uniq [-c] [-d] [-u]` over adjacent runs in `text`.
+priv fn uniq_text(
+    text: str, count: bool, dups_only: bool, unique_only: bool,
+) -> str {
+    let lines: Vec<str> = text.lines()
+    let out: str = ""
+    let i: u64 = 0
+    let max_run: u64 = 1
+    let j: u64 = 0
+    while j < lines.len() {
+        let run: u64 = 1u64
+        let k: u64 = j + 1u64
+        while k < lines.len() && lines[k] == lines[j] {
+            run += 1u64
+            k += 1u64
+        }
+        if run > max_run { max_run = run }
+        j = k
+    }
+    let width: u64 = digits_of(max_run)
+    while i < lines.len() {
+        let run: u64 = 1u64
+        let k: u64 = i + 1u64
+        while k < lines.len() && lines[k] == lines[i] {
+            run += 1u64
+            k += 1u64
+        }
+        let keep: bool = if dups_only {
+            run > 1u64
+        } else if unique_only {
+            run == 1u64
+        } else {
+            true
+        }
+        if keep {
+            if count {
+                out.push(pad_left("$run", width))
+                out.push(" ")
+            }
+            out.push(lines[i].clone())
+            out.push("\n")
+        }
+        i = k
+    }
+    out
+}
+
+/// `rev`: each line's characters reversed.
+priv fn rev_text(text: str) -> str {
+    let out: str = ""
+    for line in text.lines() {
+        let codes: Vec<std.text.Char> = []
+        for c in line.chars() {
+            codes.push(c)
+        }
+        let i: u64 = codes.len()
+        while i > 0u64 {
+            std.text.push_char(mut out, codes[i - 1u64])
+            i -= 1u64
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// `tac`: the lines of `text` in reverse order.
+priv fn tac_text(text: str) -> str {
+    let lines: Vec<str> = text.lines()
+    lines.reverse()
+    join_lines(lines)
+}
+
+/// `grep` with a fixed-string pattern: the selected lines and
+/// how many were selected (after `-v` inversion).
+priv fn grep_text(
+    text: str, pattern: str, ignore_case: bool, invert: bool,
+    name_prefix: str, numbered: bool,
+) -> (str, u64) {
+    let out: str = ""
+    let selected: u64 = 0
+    let pat: str = if ignore_case { ascii_lower(pattern) } else { pattern.clone() }
+    let lineno: u64 = 0
+    for line in text.lines() {
+        lineno += 1u64
+        let hay: str = if ignore_case { ascii_lower(line) } else { line.clone() }
+        let hit: bool = hay.contains(pat)
+        if hit != invert {
+            selected += 1u64
+            out.push(name_prefix)
+            if numbered {
+                out.push("$lineno:")
+            }
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    (out, selected)
+}
+
+/// One sed substitution on one line; reports whether it hit.
+priv fn sed_line(
+    line: str, old: str, new: str, global: bool,
+) -> (str, bool) {
+    if old.is_empty() { return (line.clone(), false) }
+    if global {
+        let replaced: str = line.replace(old, new)
+        let changed: bool = replaced != line
+        return (replaced, changed)
+    }
+    let at_opt: Option<u64> = try { .Some(line.find(old)?) } catch {
+        std.NotFound { .. } => .None,
+    }
+    match at_opt {
+        .Some(at) => {
+            let out: str = line[..at].clone()
+            out.push(new)
+            out.push(line[at + old.len()..].clone())
+            (out, true)
+        }
+        .None => (line.clone(), false),
+    }
+}
+
+/// Literal `s/old/new/` over each line (`global` = all hits).
+priv fn sed_text(text: str, old: str, new: str, global: bool) -> str {
+    let out: str = ""
+    for line in text.lines() {
+        let done_line: (str, bool) = sed_line(line, old, new, global)
+        out.push(done_line.0)
+        out.push("\n")
+    }
+    out
+}
+
+/// Lowercase (or uppercase) hex of a u64, no leading zeros.
+priv fn format_u64_hex(v: u64, upper: bool) -> str {
+    if v == 0u64 { return "0" }
+    let lo: str = "0123456789abcdef"
+    let up: str = "0123456789ABCDEF"
+    let digits: str = if upper { up } else { lo }
+    let dbytes: [u8] = digits
+    let rev: Vec<u8> = []
+    let m: u64 = v
+    while m > 0u64 {
+        rev.push(dbytes[m & 15u64])
+        m >>= 4u64
+    }
+    let out: str = ""
+    let i: u64 = rev.len()
+    while i > 0u64 {
+        out.push_byte(rev[i - 1u64] & 127)
+        i -= 1u64
+    }
+    out
+}
+
+/// Zero-pads the digits of `body` (after any sign char) to
+/// at least `prec` digits, for integer precision support.
+priv fn prec_pad(body: str, prec: u64) -> str {
+    let bytes: [u8] = body
+    if bytes.is_empty() { return body.clone() }
+    let start: u64 = if bytes[0] == '-' || bytes[0] == '+' || bytes[0] == ' ' {
+        1
+    } else {
+        0
+    }
+    let digits: u64 = bytes.len() - start
+    if digits >= prec { return body.clone() }
+    let out: str = body[..start].clone()
+    let zeros: u64 = prec - digits
+    let z: u64 = 0
+    while z < zeros {
+        out.push("0")
+        z += 1u64
+    }
+    out.push(body[start..].clone())
+    out
+}
+
+/// Applies width/flags padding to a converted `body`.
+priv fn printf_pad(
+    body: str, width: u64, left: bool, zero: bool, numeric: bool,
+) -> str {
+    if body.len() >= width { return body.clone() }
+    let pad: u64 = width - body.len()
+    let out: str = ""
+    if left {
+        out.push(body)
+        let i: u64 = 0
+        while i < pad {
+            out.push(" ")
+            i += 1u64
+        }
+        return out
+    }
+    if zero && numeric {
+        let bytes: [u8] = body
+        let start: u64 = if !bytes.is_empty() &&
+            (bytes[0] == '-' || bytes[0] == '+' || bytes[0] == ' ')
+        {
+            1
+        } else {
+            0
+        }
+        out.push(body[..start].clone())
+        let i: u64 = 0
+        while i < pad {
+            out.push("0")
+            i += 1u64
+        }
+        out.push(body[start..].clone())
+        return out
+    }
+    let i: u64 = 0
+    while i < pad {
+        out.push(" ")
+        i += 1u64
+    }
+    out.push(body)
+    out
+}
+
+/// The first `n` characters of `s`.
+priv fn take_chars(s: str, n: u64) -> str {
+    let out: str = ""
+    let taken: u64 = 0
+    for c in s.chars() {
+        if taken >= n { break }
+        std.text.push_char(mut out, c)
+        taken += 1u64
+    }
+    out
+}
+
+/// Formats `val` for %d-style use: digits of its magnitude
+/// with the requested sign prefix.
+priv fn signed_body(val: i64, plus: bool, space: bool) -> str {
+    let neg: bool = val < 0i64
+    let mag: u64 = if !neg {
+        val.to_u64()
+    } else if val == std.i64.MIN {
+        9223372036854775808u64
+    } else {
+        (0i64 - val).to_u64()
+    }
+    let digits: str = "$mag"
+    let sign: str = if neg { "-" } else if plus { "+" } else if space { " " } else { "" }
+    "$sign$digits"
+}
+
+/// Parses `s` as an f64, or `.None`.
+priv fn parse_f64_opt(s: str) -> Option<f64> {
+    let v: Option<f64> = try { .Some(std.num.parse_f64(s)?) } catch {
+        std.Malformed { .. } => .None,
+    }
+    v
+}
+
+/// The first character of `s`, if any.
+priv fn first_char(s: str) -> Option<std.text.Char> {
+    for c in s.chars() {
+        return .Some(c)
+    }
+    .None
+}
+
+/// One printf conversion (without width padding, except the
+/// zero-pad flag folded by the caller for numerics).
+priv fn printf_convert(
+    conv: std.text.Char, arg: Option<str>, has_prec: bool, prec: u64,
+    plus: bool, space: bool, sharp: bool,
+) -> str {
+    let a: str = match arg.clone() {
+        .Some(v) => v,
+        .None => "",
+    }
+    if conv == 's' {
+        let body: str = if has_prec { take_chars(a, prec) } else { a.clone() }
+        return body
+    }
+    if conv == 'c' {
+        if arg.is_none() { return "" }
+        let first: Option<std.text.Char> = first_char(a)
+        return match parse_u64_opt(a) {
+            .Some(v) => {
+                if v <= 1114111u64 && !(v >= 55296u64 && v <= 57343u64) {
+                    let ch: std.text.Char = std.text.Char(v.to_u32())
+                    let out: str = ""
+                    std.text.push_char(mut out, ch)
+                    return out
+                }
+                match first {
+                    .Some(c1) => {
+                        let out: str = ""
+                        std.text.push_char(mut out, c1)
+                        out
+                    }
+                    .None => "",
+                }
+            }
+            .None => {
+                match first {
+                    .Some(c1) => {
+                        let out: str = ""
+                        std.text.push_char(mut out, c1)
+                        out
+                    }
+                    .None => "",
+                }
+            }
+        }
+    }
+    if conv == 'd' || conv == 'i' {
+        let val: i64 = parse_i64_opt(a) ?? 0
+        let body: str = signed_body(val, plus, space)
+        return if has_prec { prec_pad(body, prec) } else { body }
+    }
+    if conv == 'u' {
+        let val: u64 = match parse_u64_opt(a) {
+            .Some(v) => v,
+            .None => match parse_i64_opt(a) {
+                .Some(iv) => iv.to_u64(),
+                .None => 0,
+            },
+        }
+        let body: str = "$val"
+        return if has_prec { prec_pad(body, prec) } else { body }
+    }
+    if conv == 'x' || conv == 'X' {
+        let upper: bool = conv == 'X'
+        let val: u64 = match parse_u64_opt(a) {
+            .Some(v) => v,
+            .None => match parse_i64_opt(a) {
+                .Some(iv) => iv.to_u64(),
+                .None => 0,
+            },
+        }
+        let body: str = format_u64_hex(val, upper)
+        if sharp && val != 0u64 {
+            body = if upper { "0X$body" } else { "0x$body" }
+        }
+        return if has_prec { prec_pad(body, prec) } else { body }
+    }
+    if conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' || conv == 'g' || conv == 'G' {
+        let val: f64 = parse_f64_opt(a) ?? 0.0
+        let p: u64 = if has_prec { prec } else { 6 }
+        let body: str = if conv == 'e' || conv == 'E' {
+            std.text.fmt_f64_sci(val, p)
+        } else {
+            std.text.fmt_f64_fixed(val, p)
+        }
+        return body
+    }
+    let out: str = "%"
+    std.text.push_char(mut out, conv)
+    out
+}
+
+/// `printf FORMAT [ARGS...]`: %-conversions with flags, width
+/// and precision, backslash escapes in the format, and the
+/// format repeated while arguments remain.
+priv fn printf_format(fmt: str, args: Vec<str>) -> Result<str, str> {
+    if fmt.is_empty() { return .Ok("") }
+    let codes: Vec<std.text.Char> = []
+    for c in fmt.chars() {
+        codes.push(c)
+    }
+    let zero_c: u32 = '0'
+    let out: str = ""
+    let argi: u64 = 0
+    let done: bool = false
+    while !done {
+        let pass_start: u64 = argi
+        let i: u64 = 0
+        while i < codes.len() {
+            let c: std.text.Char = codes[i]
+            if c == '%' {
+                if i + 1u64 >= codes.len() {
+                    return .Err("trailing '%' in format")
+                }
+                let j: u64 = i + 1u64
+                let left: bool = false
+                let zero: bool = false
+                let plus: bool = false
+                let space: bool = false
+                let sharp: bool = false
+                let scanning: bool = true
+                while scanning && j < codes.len() {
+                    let f: std.text.Char = codes[j]
+                    if f == '-' {
+                        left = true
+                    } else if f == '0' {
+                        zero = true
+                    } else if f == '+' {
+                        plus = true
+                    } else if f == ' ' {
+                        space = true
+                    } else if f == '#' {
+                        sharp = true
+                    } else {
+                        scanning = false
+                    }
+                    if scanning { j += 1u64 }
+                }
+                let width: u64 = 0
+                while j < codes.len() {
+                    let dc: u32 = codes[j].to_u64().to_u32()
+                    if dc >= zero_c && dc <= zero_c + 9u32 {
+                        if width < 1000000u64 {
+                            width = width * 10u64 + (dc - zero_c).to_u64()
+                        }
+                        j += 1u64
+                    } else {
+                        break
+                    }
+                }
+                let has_prec: bool = false
+                let prec: u64 = 0
+                if j < codes.len() && codes[j] == '.' {
+                    has_prec = true
+                    j += 1u64
+                    while j < codes.len() {
+                        let dc: u32 = codes[j].to_u64().to_u32()
+                        if dc >= zero_c && dc <= zero_c + 9u32 {
+                            if prec < 1000000u64 {
+                                prec = prec * 10u64 + (dc - zero_c).to_u64()
+                            }
+                            j += 1u64
+                        } else {
+                            break
+                        }
+                    }
+                }
+                if j >= codes.len() {
+                    return .Err("trailing '%' in format")
+                }
+                let conv: std.text.Char = codes[j]
+                if conv == '%' {
+                    out.push("%")
+                    i = j + 1u64
+                    continue
+                }
+                let arg: Option<str> = if argi < args.len() {
+                    let got: str = args[argi].clone()
+                    argi += 1u64
+                    .Some(got)
+                } else {
+                    .None
+                }
+                let numeric: bool = conv == 'd' || conv == 'i' || conv == 'u' ||
+                    conv == 'x' || conv == 'X' || conv == 'f' || conv == 'F' ||
+                    conv == 'e' || conv == 'E' || conv == 'g' || conv == 'G'
+                let body: str = printf_convert(
+                    conv, arg, has_prec, prec, plus, space, sharp,
+                )
+                out.push(printf_pad(body, width, left, zero && !has_prec, numeric))
+                i = j + 1u64
+                continue
+            }
+            if c == '\\' && i + 1u64 < codes.len() {
+                let d: std.text.Char = codes[i + 1u64]
+                if d == 'n' {
+                    out.push("\n")
+                    i += 2u64
+                    continue
+                }
+                if d == 't' {
+                    out.push("\t")
+                    i += 2u64
+                    continue
+                }
+                if d == 'r' {
+                    out.push("\r")
+                    i += 2u64
+                    continue
+                }
+                if d == 'a' {
+                    out.push("\u{7}")
+                    i += 2u64
+                    continue
+                }
+                if d == 'b' {
+                    out.push("\u{8}")
+                    i += 2u64
+                    continue
+                }
+                if d == 'f' {
+                    out.push("\u{c}")
+                    i += 2u64
+                    continue
+                }
+                if d == 'v' {
+                    out.push("\u{b}")
+                    i += 2u64
+                    continue
+                }
+                if d == '\\' {
+                    out.push("\\")
+                    i += 2u64
+                    continue
+                }
+                if d == '0' {
+                    out.push("\0")
+                    i += 2u64
+                    continue
+                }
+            }
+            std.text.push_char(mut out, c)
+            i += 1u64
+        }
+        if argi >= args.len() || argi == pass_start {
+            done = true
+        }
+    }
+    .Ok(out)
+}
+
+/// `seq [FIRST [INCR]] LAST` as text, capped at ten million
+/// lines so a typo cannot exhaust memory in one buffer.
+priv fn seq_text(first: i64, incr: i64, last: i64) -> Result<str, str> {
+    if incr == 0i64 {
+        return .Err("increment must not be zero")
+    }
+    let out: str = ""
+    let cur: i64 = first
+    let count: u64 = 0
+    loop {
+        let in_range: bool = if incr > 0i64 { cur <= last } else { cur >= last }
+        if !in_range { break }
+        out.push("$cur\n")
+        count += 1u64
+        if count >= 10000000u64 { break }
+        let next_opt: Option<i64> = try { .Some(cur.checked_add(incr)?) } catch {
+            std.Overflow { .. } => .None,
+        }
+        match next_opt {
+            .Some(next) => cur = next,
+            .None => break,
+        }
+    }
+    .Ok(out)
+}
+
+/// `strings [-n MIN]`: printable-ASCII runs of at least
+/// `min_len` bytes, one per line.
+priv fn strings_text(text: str, min_len: u64) -> str {
+    let bytes: [u8] = text
+    let out: str = ""
+    let run_start: u64 = 0
+    let in_run: bool = false
+    let i: u64 = 0
+    while i <= bytes.len() {
+        let at_end: bool = i == bytes.len()
+        let printable: bool = !at_end && bytes[i] >= 32u8 && bytes[i] <= 126u8
+        if printable && !in_run {
+            run_start = i
+            in_run = true
+        }
+        if !printable && in_run {
+            if i - run_start >= min_len {
+                out.push(text[run_start..i].clone())
+                out.push("\n")
+            }
+            in_run = false
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// The base64 alphabet byte for a 6-bit value.
+priv fn b64_char(v: u64) -> u8 {
+    let alpha: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let ab: [u8] = alpha
+    ab[v]
+}
+
+/// Base64 encoding of `data`; `width` 0 means no wrapping,
+/// otherwise lines break every `width` characters.
+priv fn base64_encode(data: [u8], width: u64) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let col: u64 = 0
+    let emit: u8 = 0
+    let i: u64 = 0
+    while i < data.len() {
+        let rem: u64 = data.len() - i
+        let b0: u8 = data[i]
+        let b1: u8 = if rem > 1u64 { data[i + 1u64] } else { 0 }
+        let b2: u8 = if rem > 2u64 { data[i + 2u64] } else { 0 }
+        let group: [u8; 4] = [
+            b64_char((b0 >> 2).to_u64()),
+            b64_char((((b0 & 3) << 4) | (b1 >> 4)).to_u64()),
+            if rem > 1u64 {
+                b64_char((((b1 & 15) << 2) | (b2 >> 6)).to_u64())
+            } else {
+                '='
+            },
+            if rem > 2u64 { b64_char((b2 & 63).to_u64()) } else { '=' },
+        ]
+        let k: u64 = 0
+        while k < 4u64 {
+            if width > 0u64 && col == width {
+                out.push_byte('\n')
+                col = 0
+            }
+            emit = group[k]
+            out.push_byte(emit)
+            col += 1u64
+            k += 1u64
+        }
+        i += 3u64
+    }
+    out.to_str() ?? ""
+}
+
+/// The 6-bit value of a base64 byte, if valid (`=` excluded).
+priv fn b64_val(b: u8) -> Option<u64> {
+    if b >= 'A' && b <= 'Z' { return .Some((b - 'A').to_u64()) }
+    if b >= 'a' && b <= 'z' { return .Some((b - 'a').to_u64() + 26u64) }
+    if b >= '0' && b <= '9' { return .Some((b - '0').to_u64() + 52u64) }
+    if b == '+' { return .Some(62) }
+    if b == '/' { return .Some(63) }
+    .None
+}
+
+/// Base64 decoding: whitespace ignored, padding required to
+/// be trailing only.
+priv fn base64_decode(text: str) -> Result<Vec<u8>, str> {
+    let bytes: [u8] = text
+    let sextets: Vec<u64> = []
+    let pads: u64 = 0
+    let i: u64 = 0
+    let saw_pad: bool = false
+    while i < bytes.len() {
+        let b: u8 = bytes[i]
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            i += 1u64
+            continue
+        }
+        if b == '=' {
+            pads += 1u64
+            saw_pad = true
+            i += 1u64
+            continue
+        }
+        if saw_pad {
+            return .Err("data after padding")
+        }
+        match b64_val(b) {
+            .Some(v) => sextets.push(v),
+            .None => return .Err("invalid input"),
+        }
+        i += 1u64
+    }
+    if pads > 2u64 {
+        return .Err("invalid padding")
+    }
+    let n: u64 = sextets.len()
+    if n % 4u64 == 1u64 {
+        return .Err("invalid length")
+    }
+    let out: Vec<u8> = []
+    let g: u64 = 0
+    while g < n {
+        let left: u64 = n - g
+        let take: u64 = if left < 4u64 { left } else { 4u64 }
+        let s0: u64 = sextets[g]
+        let s1: u64 = sextets[g + 1u64]
+        let s2: u64 = if take > 2u64 { sextets[g + 2u64] } else { 0 }
+        let s3: u64 = if take > 3u64 { sextets[g + 3u64] } else { 0 }
+        out.push(((s0 << 2) | (s1 >> 4)).to_u8())
+        if take > 2u64 {
+            out.push((((s1 & 15u64) << 4) | (s2 >> 2)).to_u8())
+        }
+        if take > 3u64 {
+            out.push((((s2 & 3u64) << 6) | s3).to_u8())
+        }
+        g += 4u64
+    }
+    if pads == 1u64 && !out.is_empty() {
+        out.truncate(out.len() - 1u64)
+    }
+    if pads == 2u64 && out.len() >= 2u64 {
+        out.truncate(out.len() - 2u64)
+    }
+    .Ok(out)
+}
+
+/// One xxd-style line body: hex field padded, then ASCII.
+priv fn xxd_line(data: [u8], at: u64, per_line: u64) -> str {
+    let line_len: u64 = if at + per_line < data.len() { per_line } else { data.len() - at }
+    let out: str = pad_zero_left(format_u64_hex(at, false), 8)
+    out.push(": ")
+    let groups: u64 = (per_line + 1u64) / 2u64
+    let field_w: u64 = groups * 5u64 - 1u64
+    let hexpart: str = ""
+    let g: u64 = 0
+    while g < groups {
+        let bidx: u64 = at + g * 2u64
+        if bidx >= at + line_len { break }
+        if g > 0u64 { hexpart.push(" ") }
+        hexpart.push(hex_bytes(data[bidx..bidx + 1u64].clone()))
+        if bidx + 1u64 < at + line_len {
+            hexpart.push(hex_bytes(data[bidx + 1u64..bidx + 2u64].clone()))
+        } else {
+            hexpart.push("  ")
+        }
+        g += 1u64
+    }
+    out.push(hexpart)
+    let hlen: u64 = hexpart.len()
+    let sp: u64 = 0
+    while sp + hlen < field_w {
+        out.push(" ")
+        sp += 1u64
+    }
+    out.push("  ")
+    let k: u64 = 0
+    while k < line_len {
+        let b: u8 = data[at + k]
+        out.push_byte(if b >= 32u8 && b <= 126u8 { b } else { '.' })
+        k += 1u64
+    }
+    out.push("\n")
+    out
+}
+
+/// `xxd` (canonical) or plain hex when `plain`.
+priv fn xxd_format(data: [u8], per_line: u64, plain: bool) -> str {
+    if per_line == 0u64 { return "" }
+    let out: str = ""
+    if plain {
+        let col_bytes: u64 = 0
+        let i: u64 = 0
+        while i < data.len() {
+            if col_bytes == per_line {
+                out.push("\n")
+                col_bytes = 0
+            }
+            out.push(hex_bytes(data[i..i + 1u64].clone()))
+            col_bytes += 1u64
+            i += 1u64
+        }
+        if col_bytes > 0u64 { out.push("\n") }
+        return out
+    }
+    let at: u64 = 0
+    while at < data.len() {
+        out.push(xxd_line(data, at, per_line))
+        at += per_line
+    }
+    out
+}
+
+/// `cat -n` numbering: right-aligned line numbers, blank
+/// lines unnumbered under `-b`.
+priv fn cat_numbered(text: str, nonblank_only: bool) -> str {
+    let out: str = ""
+    let num: u64 = 0
+    for line in text.lines() {
+        let blank: bool = line.is_empty()
+        if nonblank_only && blank {
+            out.push("\n")
+            continue
+        }
+        num += 1u64
+        out.push(pad_left("$num", 6))
+        out.push("\t")
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}
+
+/// Parses the shared `-n/-c/-NUM` head/tail options:
+/// (bytes_mode, count, files, error-message).
+priv fn parse_head_tail(
+    applet: str, args: Vec<str>, rest_start: u64,
+) -> (bool, u64, Vec<str>, str) {
+    let bytes_mode: bool = false
+    let count: u64 = 10
+    let files: Vec<str> = []
+    let err: str = ""
+    let i: u64 = rest_start
+    let stop_flags: bool = false
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && (a == "-n" || a == "-c") {
+            bytes_mode = a == "-c"
+            i += 1u64
+            if i >= args.len() {
+                err = "$applet: option requires an argument"
+                break
+            }
+            match parse_u64_opt(args[i].clone()) {
+                .Some(v) => count = v,
+                .None => {
+                    err = "$applet: invalid number '${args[i]}'"
+                    break
+                }
+            }
+        } else if !stop_flags && a.starts_with("-n") && a.len() > 2u64 {
+            bytes_mode = false
+            match parse_u64_opt(a[2..].clone()) {
+                .Some(v) => count = v,
+                .None => {
+                    err = "$applet: invalid number '${a[2..]}'"
+                    break
+                }
+            }
+        } else if !stop_flags && a.starts_with("-c") && a.len() > 2u64 {
+            bytes_mode = true
+            match parse_u64_opt(a[2..].clone()) {
+                .Some(v) => count = v,
+                .None => {
+                    err = "$applet: invalid number '${a[2..]}'"
+                    break
+                }
+            }
+        } else if !stop_flags && a.starts_with("--lines=") {
+            bytes_mode = false
+            match parse_u64_opt(a[8..].clone()) {
+                .Some(v) => count = v,
+                .None => {
+                    err = "$applet: invalid number '${a[8..]}'"
+                    break
+                }
+            }
+        } else if !stop_flags && a.starts_with("--bytes=") {
+            bytes_mode = true
+            match parse_u64_opt(a[8..].clone()) {
+                .Some(v) => count = v,
+                .None => {
+                    err = "$applet: invalid number '${a[8..]}'"
+                    break
+                }
+            }
+        } else if !stop_flags && a.len() > 1u64 && a.starts_with("-") &&
+            !a.starts_with("--")
+        {
+            match parse_u64_opt(a[1..].clone()) {
+                .Some(v) => count = v,
+                .None => {
+                    err = "$applet: unknown option '${a}'"
+                    break
+                }
+            }
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            err = "$applet: unknown option '${a}'"
+            break
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    (bytes_mode, count, files, err)
+}
+
+/// Shared head/tail wrapper (`is_tail` picks the end).
+priv fn applet_head_tail(
+    applet: str, args: Vec<str>, supplied: Option<Vec<u8>>, is_tail: bool,
+) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let parsed: (bool, u64, Vec<str>, str) = parse_head_tail(applet, args, 0)
+    if !parsed.3.is_empty() {
+        return err_out(1, "bloodbox: ${parsed.3}\n")
+    }
+    let files: Vec<str> = parsed.2
+    if parsed.0 {
+        match slurp_input(files, supplied) {
+            .Ok(data) => {
+                let picked: Vec<u8> = if is_tail {
+                    tail_bytes(data, parsed.1)
+                } else {
+                    head_bytes(data, parsed.1)
+                }
+                ok_out(std.text.from_utf8_lossy(picked.view_of()))
+            }
+            .Err(e) => err_out(1, "bloodbox: $applet: $e\n"),
+        }
+    } else {
+        match slurp_text(files, supplied) {
+            .Ok(text) => {
+                let picked: str = if is_tail {
+                    tail_lines(text, parsed.1)
+                } else {
+                    head_lines(text, parsed.1)
+                }
+                ok_out(picked)
+            }
+            .Err(e) => err_out(1, "bloodbox: $applet: $e\n"),
+        }
+    }
+}
+
+/// `head [-n N] [-c N] [FILE...]`
+priv fn applet_head(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_head_tail("head", args, supplied, false)
+}
+
+/// `tail [-n N] [-c N] [FILE...]`
+priv fn applet_tail(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_head_tail("tail", args, supplied, true)
+}
+
+/// `cat [-n] [-b] [FILE...]` (`-` is stdin).
+priv fn applet_cat(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let numbered: bool = false
+    let nonblank: bool = false
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-n" {
+            numbered = true
+            nonblank = false
+        } else if !stop_flags && a == "-b" {
+            numbered = true
+            nonblank = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            return usage_err("cat", "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    match slurp_input(files, supplied) {
+        .Ok(data) => {
+            let text: str = std.text.from_utf8_lossy(data.view_of())
+            if numbered {
+                ok_out(cat_numbered(text, nonblank))
+            } else {
+                ok_out(text)
+            }
+        }
+        .Err(e) => err_out(1, "bloodbox: cat: $e\n"),
+    }
+}
+
+/// `tac [FILE...]`
+priv fn applet_tac(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            return usage_err("tac", "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    match slurp_text(files, supplied) {
+        .Ok(text) => ok_out(tac_text(text)),
+        .Err(e) => err_out(1, "bloodbox: tac: $e\n"),
+    }
+}
+
+/// `rev [FILE...]`
+priv fn applet_rev(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            return usage_err("rev", "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    match slurp_text(files, supplied) {
+        .Ok(text) => ok_out(rev_text(text)),
+        .Err(e) => err_out(1, "bloodbox: rev: $e\n"),
+    }
+}
+
+/// One wc output line for `(lines, words, bytes, chars)`.
+priv fn wc_line(
+    counts: (u64, u64, u64, u64), want_l: bool, want_w: bool,
+    want_c: bool, want_m: bool, name: str,
+) -> str {
+    let out: str = ""
+    let first: bool = true
+    if want_l {
+        if !first { out.push(" ") }
+        out.push("${counts.0}")
+        first = false
+    }
+    if want_w {
+        if !first { out.push(" ") }
+        out.push("${counts.1}")
+        first = false
+    }
+    if want_c {
+        if !first { out.push(" ") }
+        out.push("${counts.2}")
+        first = false
+    }
+    if want_m {
+        if !first { out.push(" ") }
+        out.push("${counts.3}")
+        first = false
+    }
+    if !name.is_empty() {
+        out.push(" $name")
+    }
+    out.push("\n")
+    out
+}
+
+/// `wc [-l] [-w] [-c] [-m] [FILE...]`
+priv fn applet_wc(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let want_l: bool = false
+    let want_w: bool = false
+    let want_c: bool = false
+    let want_m: bool = false
+    let any_flag: bool = false
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'l' {
+                    want_l = true
+                } else if f == 'w' {
+                    want_w = true
+                } else if f == 'c' {
+                    want_c = true
+                } else if f == 'm' {
+                    want_m = true
+                } else {
+                    return usage_err("wc", "unknown option '$a'")
+                }
+                any_flag = true
+                k += 1u64
+            }
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    let show_l: bool = if any_flag { want_l } else { true }
+    let show_w: bool = if any_flag { want_w } else { true }
+    let show_c: bool = if any_flag { want_c } else { true }
+    let show_m: bool = if any_flag { want_m } else { false }
+    let out: str = ""
+    let tot_l: u64 = 0
+    let tot_w: u64 = 0
+    let tot_b: u64 = 0
+    let tot_m: u64 = 0
+    if files.is_empty() {
+        match slurp_text([], supplied) {
+            .Ok(text) => {
+                out.push(wc_line(wc_counts(text), show_l, show_w, show_c, show_m, ""))
+                return ok_out(out)
+            }
+            .Err(e) => return err_out(1, "bloodbox: wc: $e\n"),
+        }
+    }
+    let idx: u64 = 0
+    while idx < files.len() {
+        let path: str = files[idx].clone()
+        match slurp_text([path.clone()], supplied) {
+            .Ok(text) => {
+                let counts: (u64, u64, u64, u64) = wc_counts(text)
+                tot_l += counts.0
+                tot_w += counts.1
+                tot_b += counts.2
+                tot_m += counts.3
+                let label: str = if path == "-" { "" } else { path.clone() }
+                out.push(wc_line(counts, show_l, show_w, show_c, show_m, label))
+            }
+            .Err(e) => return err_out(1, "bloodbox: wc: $e\n"),
+        }
+        idx += 1u64
+    }
+    if files.len() > 1u64 {
+        out.push(wc_line((tot_l, tot_w, tot_b, tot_m), show_l, show_w, show_c, show_m, "total"))
+    }
+    ok_out(out)
+}
+
+/// `cut -d DELIM (-f LIST | -c LIST | -b LIST) [-s] [FILE...]`
+priv fn applet_cut(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let delim: u8 = '\t'
+    let mut_spec: str = ""
+    let have_spec: bool = false
+    let chars_mode: bool = false
+    let suppress: bool = false
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && (a == "-d" || a == "-f" || a == "-c" || a == "-b") {
+            let kind: u8 = a.byte(1)
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("cut", "option requires an argument: '$a'")
+            }
+            let value: str = args[i].clone()
+            if kind == 'd' {
+                if value == "\\t" {
+                    delim = '\t'
+                } else if value.is_empty() {
+                    return usage_err("cut", "delim must be a single character")
+                } else {
+                    delim = value.byte(0)
+                }
+            } else {
+                mut_spec = value
+                have_spec = true
+                chars_mode = kind == 'c' || kind == 'b'
+            }
+        } else if !stop_flags && a.starts_with("-d") && a.len() > 2u64 {
+            let value: str = a[2..].clone()
+            if value == "\\t" {
+                delim = '\t'
+            } else {
+                delim = value.byte(0)
+            }
+        } else if !stop_flags && a.starts_with("-f") && a.len() > 2u64 {
+            mut_spec = a[2..].clone()
+            have_spec = true
+            chars_mode = false
+        } else if !stop_flags && (a.starts_with("-c") || a.starts_with("-b")) && a.len() > 2u64 {
+            mut_spec = a[2..].clone()
+            have_spec = true
+            chars_mode = true
+        } else if !stop_flags && a == "-s" {
+            suppress = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            return usage_err("cut", "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    if !have_spec {
+        return usage_err("cut", "no list given (-f or -c required)")
+    }
+    let ranges: Vec<(u64, u64)> = match parse_cut_spec(mut_spec) {
+        .Some(r) => r,
+        .None => return usage_err("cut", "invalid list '$mut_spec'"),
+    }
+    match slurp_text(files, supplied) {
+        .Ok(text) => {
+            if chars_mode {
+                ok_out(cut_chars_text(text, ranges))
+            } else {
+                ok_out(cut_fields_text(text, delim, ranges, suppress))
+            }
+        }
+        .Err(e) => err_out(1, "bloodbox: cut: $e\n"),
+    }
+}
+
+/// `tr [-d] [-s] SET1 [SET2]`
+priv fn applet_tr(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let delete: bool = false
+    let squeeze: bool = false
+    let sets: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            !sets.is_empty() == false && a.byte(1) != '-'
+        {
+            let flag_bytes: [u8] = a
+            let bad: bool = false
+            let k: u64 = 1
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'd' {
+                    delete = true
+                } else if f == 's' {
+                    squeeze = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("tr", "unknown option '$a'")
+            }
+        } else if !stop_flags && sets.is_empty() && a.starts_with("-") &&
+            a != "-" && a.len() > 1u64 && a.byte(1) != '-'
+        {
+            let flag_bytes: [u8] = a
+            let bad: bool = false
+            let k: u64 = 1
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'd' {
+                    delete = true
+                } else if f == 's' {
+                    squeeze = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("tr", "unknown option '$a'")
+            }
+        } else {
+            sets.push(a)
+        }
+        i += 1u64
+    }
+    if sets.is_empty() {
+        return usage_err("tr", "missing operand")
+    }
+    let from: Vec<std.text.Char> = expand_set(sets[0].clone())
+    let to: Vec<std.text.Char> = if sets.len() > 1u64 { expand_set(sets[1].clone()) } else { [] }
+    let squeeze_set: Vec<std.text.Char> = if !squeeze {
+        []
+    } else if delete {
+        from.clone()
+    } else if sets.len() > 1u64 {
+        to.clone()
+    } else {
+        from.clone()
+    }
+    let use_from: Vec<std.text.Char> = if !delete && sets.len() == 1u64 { [] } else { from }
+    match slurp_text([], supplied) {
+        .Ok(text) => ok_out(tr_text(text, use_from, to, delete, squeeze_set)),
+        .Err(e) => err_out(1, "bloodbox: tr: $e\n"),
+    }
+}
+
+/// `sort [-rnuf] [FILE...]`
+priv fn applet_sort(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let reverse: bool = false
+    let numeric: bool = false
+    let unique: bool = false
+    let fold: bool = false
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'r' {
+                    reverse = true
+                } else if f == 'n' {
+                    numeric = true
+                } else if f == 'u' {
+                    unique = true
+                } else if f == 'f' {
+                    fold = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("sort", "unknown option '$a'")
+            }
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    match slurp_text(files, supplied) {
+        .Ok(text) => ok_out(sort_text(text, reverse, numeric, unique, fold)),
+        .Err(e) => err_out(1, "bloodbox: sort: $e\n"),
+    }
+}
+
+/// `uniq [-c] [-d] [-u] [FILE [OUTFILE]]`
+priv fn applet_uniq(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let count: bool = false
+    let dups_only: bool = false
+    let unique_only: bool = false
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            files.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'c' {
+                    count = true
+                } else if f == 'd' {
+                    dups_only = true
+                } else if f == 'u' {
+                    unique_only = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("uniq", "unknown option '$a'")
+            }
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    if files.len() > 2u64 {
+        return usage_err("uniq", "too many arguments")
+    }
+    let infile: Vec<str> = if files.is_empty() { [] } else { [files[0].clone()] }
+    match slurp_text(infile, supplied) {
+        .Ok(text) => {
+            let result: str = uniq_text(text, count, dups_only, unique_only)
+            if files.len() == 2u64 {
+                match write_text_or(files[1].clone(), result) {
+                    .Ok(()) => ok_out(""),
+                    .Err(e) => err_out(1, "bloodbox: uniq: $e\n"),
+                }
+            } else {
+                ok_out(result)
+            }
+        }
+        .Err(e) => err_out(1, "bloodbox: uniq: $e\n"),
+    }
+}
+
+/// `grep [-ivcnq] PATTERN [FILE...]` (fixed-string pattern).
+priv fn applet_grep(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let ignore_case: bool = false
+    let invert: bool = false
+    let count_only: bool = false
+    let numbered: bool = false
+    let quiet: bool = false
+    let positionals: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && positionals.is_empty() &&
+            a.starts_with("-") && a != "-" && a.len() > 1u64 && a.byte(1) != '-'
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'i' {
+                    ignore_case = true
+                } else if f == 'v' {
+                    invert = true
+                } else if f == 'c' {
+                    count_only = true
+                } else if f == 'n' {
+                    numbered = true
+                } else if f == 'q' {
+                    quiet = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("grep", "unknown option '$a'")
+            }
+        } else {
+            positionals.push(a)
+        }
+        i += 1u64
+    }
+    if positionals.is_empty() {
+        return usage_err("grep", "missing pattern")
+    }
+    let pattern: str = positionals[0].clone()
+    let files: Vec<str> = positionals.slice(1, positionals.len())
+    let out: str = ""
+    let err_text: str = ""
+    let any_selected: bool = false
+    let had_error: bool = false
+    if files.is_empty() {
+        match slurp_text([], supplied) {
+            .Ok(text) => {
+                let got: (str, u64) = grep_text(text, pattern, ignore_case, invert, "", numbered)
+                if got.1 > 0u64 { any_selected = true }
+                if count_only && !quiet {
+                    out.push("${got.1}\n")
+                } else if !quiet {
+                    out.push(got.0)
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: grep: $e\n")
+            }
+        }
+    } else {
+        let idx: u64 = 0
+        while idx < files.len() {
+            let path: str = files[idx].clone()
+            match slurp_text([path.clone()], supplied) {
+                .Ok(text) => {
+                    let line_prefix: str = if files.len() > 1u64 { "$path:" } else { "" }
+                    let got: (str, u64) = grep_text(
+                        text, pattern, ignore_case, invert, line_prefix, numbered,
+                    )
+                    if got.1 > 0u64 { any_selected = true }
+                    if count_only && !quiet {
+                        out.push("$path:${got.1}\n")
+                    } else if !quiet {
+                        out.push(got.0)
+                    }
+                }
+                .Err(e) => {
+                    had_error = true
+                    err_text.push("bloodbox: grep: $e\n")
+                }
+            }
+            idx += 1u64
+        }
+    }
+    let code: u8 = if had_error { 2 } else if any_selected { 0 } else { 1 }
+    Outcome { code, out, err: err_text }
+}
+
+/// One parsed sed script: `s/old/new/[gp]` with an optional
+/// `/address/` line filter (literal, not regex).
+priv struct SedScript {
+    pub addr: str,
+    pub old: str,
+    pub new: str,
+    pub global: bool,
+    pub print_flag: bool,
+}
+
+/// Parses a sed `s///` script, or an error message.
+priv fn parse_sed_script(script: str) -> Result<SedScript, str> {
+    let addr: str = ""
+    let rest: str = script.clone()
+    if rest.starts_with("/") {
+        let bytes: [u8] = rest
+        let at: u64 = 1
+        let found: bool = false
+        while at < bytes.len() {
+            if bytes[at] == '/' {
+                found = true
+                break
+            }
+            at += 1u64
+        }
+        if !found {
+            return .Err("unterminated address")
+        }
+        addr = rest[1..at].clone()
+        rest = rest[at + 1u64..].clone()
+    }
+    if rest.len() < 2u64 || !rest.starts_with("s") {
+        return .Err("unsupported script (only s/old/new/flags)")
+    }
+    let delim: u8 = rest.byte(1)
+    let dstr: str = delim_str(delim)
+    let body: str = rest[2..].clone()
+    let parts: Vec<str> = body.split(dstr)
+    if parts.len() < 3u64 {
+        return .Err("unterminated s command")
+    }
+    let flags: str = parts[2].clone()
+    .Ok(SedScript {
+        addr,
+        old: parts[0].clone(),
+        new: parts[1].clone(),
+        global: flags.contains("g"),
+        print_flag: flags.contains("p"),
+    })
+}
+
+/// Applies one parsed sed script (with `-n` semantics).
+priv fn sed_apply(text: str, script: SedScript, quiet_n: bool) -> str {
+    let out: str = ""
+    for line in text.lines() {
+        let addr_hit: bool = script.addr.is_empty() || line.contains(script.addr)
+        if !addr_hit {
+            if !quiet_n {
+                out.push(line)
+                out.push("\n")
+            }
+            continue
+        }
+        let done_line: (str, bool) = sed_line(
+            line, script.old, script.new, script.global,
+        )
+        if quiet_n {
+            if script.print_flag && done_line.1 {
+                out.push(done_line.0)
+                out.push("\n")
+            }
+        } else {
+            out.push(done_line.0)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// `sed [-n] [-e SCRIPT] [SCRIPT] [FILE...]` (literal s///).
+priv fn applet_sed(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let quiet_n: bool = false
+    let scripts: Vec<str> = []
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-n" {
+            quiet_n = true
+        } else if !stop_flags && a == "-e" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("sed", "option requires an argument: '-e'")
+            }
+            scripts.push(args[i].clone())
+        } else if !stop_flags && a.starts_with("-e") && a.len() > 2u64 {
+            scripts.push(a[2..].clone())
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            scripts.is_empty() && files.is_empty()
+        {
+            return usage_err("sed", "unknown option '$a'")
+        } else if scripts.is_empty() {
+            scripts.push(a)
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    if scripts.is_empty() {
+        return usage_err("sed", "missing script")
+    }
+    match slurp_text(files, supplied) {
+        .Ok(text0) => {
+            let text: str = text0
+            let idx: u64 = 0
+            while idx < scripts.len() {
+                match parse_sed_script(scripts[idx].clone()) {
+                    .Ok(parsed) => {
+                        text = sed_apply(text, parsed, quiet_n)
+                    }
+                    .Err(e) => return err_out(1, "bloodbox: sed: $e\n"),
+                }
+                idx += 1u64
+            }
+            ok_out(text)
+        }
+        .Err(e) => err_out(1, "bloodbox: sed: $e\n"),
+    }
+}
+
+/// `tee [-a] FILE...`: stdin (or pipeline) to stdout + files.
+priv fn applet_tee(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let append_mode: bool = false
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-a" {
+            append_mode = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            files.is_empty()
+        {
+            return usage_err("tee", "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    match slurp_input([], supplied) {
+        .Ok(data) => {
+            let err_text: str = ""
+            let had_error: bool = false
+            let idx: u64 = 0
+            while idx < files.len() {
+                let path: str = files[idx].clone()
+                let written: Result<(), str> = if append_mode {
+                    let opened: Result<std.os.Fd, str> = try {
+                        .Ok(std.sys.Fs.open(path, std.sys.OpenHow.Append)?)
+                    } catch {
+                        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+                    }
+                    match opened {
+                        .Ok(fd) => {
+                            let appended: Result<(), str> = try {
+                                std.sys.Fs.write_all(fd, data.view_of())?
+                                .Ok(())
+                            } catch {
+                                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+                            }
+                            std.sys.Fs.close_quiet(move fd)
+                            appended
+                        }
+                        .Err(e) => .Err(e),
+                    }
+                } else {
+                    write_bytes_or(path, data)
+                }
+                match written {
+                    .Ok(()) => (),
+                    .Err(e) => {
+                        had_error = true
+                        err_text.push("bloodbox: tee: $e\n")
+                    }
+                }
+                idx += 1u64
+            }
+            let code: u8 = if had_error { 1 } else { 0 }
+            Outcome {
+                code,
+                out: std.text.from_utf8_lossy(data.view_of()),
+                err: err_text,
+            }
+        }
+        .Err(e) => err_out(1, "bloodbox: tee: $e\n"),
+    }
+}
+
+/// `strings [-n MIN] [FILE...]`
+priv fn applet_strings(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let min_len: u64 = 4
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-n" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("strings", "option requires an argument: '-n'")
+            }
+            match parse_u64_opt(args[i].clone()) {
+                .Some(v) => min_len = v,
+                .None => return usage_err("strings", "invalid number '${args[i]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-n") && a.len() > 2u64 {
+            match parse_u64_opt(a[2..].clone()) {
+                .Some(v) => min_len = v,
+                .None => return usage_err("strings", "invalid number '${a[2..]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            return usage_err("strings", "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    match slurp_text(files, supplied) {
+        .Ok(text) => ok_out(strings_text(text, min_len)),
+        .Err(e) => err_out(1, "bloodbox: strings: $e\n"),
+    }
+}
+
+/// Shared `xxd`/`hexdump` wrapper.
+priv fn applet_xxd_impl(
+    applet: str, args: Vec<str>, supplied: Option<Vec<u8>>,
+) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let plain: bool = false
+    let have_cols: bool = false
+    let per_line: u64 = 16
+    let skip: u64 = 0
+    let limit: u64 = 0
+    let have_limit: bool = false
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-p" {
+            plain = true
+        } else if !stop_flags && a == "-C" {
+            plain = false
+        } else if !stop_flags && (a == "-c" || a == "-l" || a == "-s") {
+            let kind: u8 = a.byte(1)
+            i += 1u64
+            if i >= args.len() {
+                return usage_err(applet, "option requires an argument: '$a'")
+            }
+            match parse_u64_opt(args[i].clone()) {
+                .Some(v) => {
+                    if kind == 'c' {
+                        per_line = v
+                        have_cols = true
+                    } else if kind == 'l' {
+                        limit = v
+                        have_limit = true
+                    } else {
+                        skip = v
+                    }
+                }
+                .None => return usage_err(applet, "invalid number '${args[i]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-c") && a.len() > 2u64 {
+            match parse_u64_opt(a[2..].clone()) {
+                .Some(v) => {
+                    per_line = v
+                    have_cols = true
+                }
+                .None => return usage_err(applet, "invalid number '${a[2..]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-l") && a.len() > 2u64 {
+            match parse_u64_opt(a[2..].clone()) {
+                .Some(v) => {
+                    limit = v
+                    have_limit = true
+                }
+                .None => return usage_err(applet, "invalid number '${a[2..]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-s") && a.len() > 2u64 {
+            match parse_u64_opt(a[2..].clone()) {
+                .Some(v) => skip = v,
+                .None => return usage_err(applet, "invalid number '${a[2..]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            return usage_err(applet, "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    let use_per_line: u64 = if plain && !have_cols { 30 } else { per_line }
+    match slurp_input(files, supplied) {
+        .Ok(data) => {
+            let start: u64 = if skip < data.len() { skip } else { data.len() }
+            let end_want: u64 = if have_limit { start + limit } else { data.len() }
+            let end: u64 = if end_want < data.len() { end_want } else { data.len() }
+            let picked: Vec<u8> = data.slice(start, end)
+            ok_out(xxd_format(picked.view_of(), use_per_line, plain))
+        }
+        .Err(e) => err_out(1, "bloodbox: $applet: $e\n"),
+    }
+}
+
+/// `xxd [-p] [-c COLS] [-l LEN] [-s OFF] [FILE...]`
+priv fn applet_xxd(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_xxd_impl("xxd", args, supplied)
+}
+
+/// `hexdump [-p] [-c COLS] [-l LEN] [-s OFF] [FILE...]`
+priv fn applet_hexdump(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_xxd_impl("hexdump", args, supplied)
+}
+
+/// Filters `text` down to base64 alphabet bytes (for `-i`).
+priv fn b64_filter(text: str) -> str {
+    let bytes: [u8] = text
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b: u8 = bytes[i]
+        match b64_val(b) {
+            .Some(_) => out.push_byte(b),
+            .None => {
+                if b == '=' { out.push_byte(b) }
+            }
+        }
+        i += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// `base64 [-d] [-i] [-w COLS] [FILE...]`
+priv fn applet_base64(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let decode: bool = false
+    let ignore_garbage: bool = false
+    let width: u64 = 76
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && (a == "-d" || a == "-D") {
+            decode = true
+        } else if !stop_flags && a == "-i" {
+            ignore_garbage = true
+        } else if !stop_flags && a == "-w" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("base64", "option requires an argument: '-w'")
+            }
+            match parse_u64_opt(args[i].clone()) {
+                .Some(v) => width = v,
+                .None => return usage_err("base64", "invalid width '${args[i]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-w") && a.len() > 2u64 {
+            match parse_u64_opt(a[2..].clone()) {
+                .Some(v) => width = v,
+                .None => return usage_err("base64", "invalid width '${a[2..]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            return usage_err("base64", "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    match slurp_input(files, supplied) {
+        .Ok(data) => {
+            if decode {
+                let text: str = std.text.from_utf8_lossy(data.view_of())
+                let cleaned: str = if ignore_garbage { b64_filter(text) } else { text }
+                match base64_decode(cleaned) {
+                    .Ok(bytes) => ok_out(std.text.from_utf8_lossy(bytes.view_of())),
+                    .Err(e) => err_out(1, "bloodbox: base64: $e\n"),
+                }
+            } else {
+                let enc: str = base64_encode(data.view_of(), width)
+                if enc.is_empty() {
+                    ok_out("")
+                } else {
+                    ok_out("$enc\n")
+                }
+            }
+        }
+        .Err(e) => err_out(1, "bloodbox: base64: $e\n"),
+    }
+}
+
+/// `printf FORMAT [ARGS...]`
+priv fn applet_printf(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
+    let rest: Vec<str> = args.clone()
+    if !rest.is_empty() && rest[0] == "--" {
+        rest = rest.slice(1, rest.len())
+    }
+    if rest.is_empty() {
+        return usage_err("printf", "missing format operand")
+    }
+    let fmt: str = rest[0].clone()
+    let fmt_args: Vec<str> = rest.slice(1, rest.len())
+    match printf_format(fmt, fmt_args) {
+        .Ok(text) => ok_out(text),
+        .Err(e) => err_out(1, "bloodbox: printf: $e\n"),
+    }
+}
+
+/// The numbers of a seq run as a list.
+priv fn seq_values(first: i64, incr: i64, last: i64) -> Result<Vec<i64>, str> {
+    if incr == 0i64 {
+        return .Err("increment must not be zero")
+    }
+    let out: Vec<i64> = []
+    let cur: i64 = first
+    loop {
+        let in_range: bool = if incr > 0i64 { cur <= last } else { cur >= last }
+        if !in_range { break }
+        out.push(cur)
+        if out.len() >= 10000000u64 { break }
+        let next_opt: Option<i64> = try { .Some(cur.checked_add(incr)?) } catch {
+            std.Overflow { .. } => .None,
+        }
+        match next_opt {
+            .Some(next) => cur = next,
+            .None => break,
+        }
+    }
+    .Ok(out)
+}
+
+/// Zero-pads a signed decimal string to `width` (after sign).
+priv fn pad_num_width(s: str, width: u64) -> str {
+    let bytes: [u8] = s
+    if !bytes.is_empty() && bytes[0] == '-' {
+        let rest: str = s[1..].clone()
+        let padded: str = pad_zero_left(rest, width - 1u64)
+        "-$padded"
+    } else {
+        pad_zero_left(s, width)
+    }
+}
+
+/// `seq [-w] [FIRST [INCR]] LAST` (integers).
+priv fn applet_seq(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
+    let equal_width: bool = false
+    let nums: Vec<i64> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-w" {
+            equal_width = true
+        } else if !stop_flags && a.starts_with("-") && a.len() > 1u64 &&
+            parse_i64_opt(a).is_none() && a != "-"
+        {
+            return usage_err("seq", "unknown option '$a'")
+        } else {
+            match parse_i64_opt(a) {
+                .Some(v) => nums.push(v),
+                .None => return usage_err("seq", "invalid number '$a'"),
+            }
+        }
+        i += 1u64
+    }
+    if nums.is_empty() || nums.len() > 3u64 {
+        return usage_err("seq", "usage: seq [FIRST [INCR]] LAST")
+    }
+    let first: i64 = if nums.len() == 1u64 { 1 } else { nums[0] }
+    let incr: i64 = if nums.len() == 3u64 { nums[1] } else { 1 }
+    let last: i64 = nums[nums.len() - 1u64]
+    match seq_values(first, incr, last) {
+        .Ok(values) => {
+            let rendered: Vec<str> = []
+            let width: u64 = 0
+            let idx: u64 = 0
+            while idx < values.len() {
+                let s: str = "${values[idx]}"
+                if s.len() > width { width = s.len() }
+                rendered.push(s)
+                idx += 1u64
+            }
+            let out: str = ""
+            let k: u64 = 0
+            while k < rendered.len() {
+                let piece: str = if equal_width {
+                    pad_num_width(rendered[k].clone(), width)
+                } else {
+                    rendered[k].clone()
+                }
+                out.push(piece)
+                out.push("\n")
+                k += 1u64
+            }
+            ok_out(out)
+        }
+        .Err(e) => err_out(1, "bloodbox: seq: $e\n"),
+    }
+}
+
+/// `yes [STRING]`: `count` copies of the line (the top-level
+/// entry streams instead; see `main.blood`).
+priv fn yes_lines(line: str, count: u64) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < count {
+        out.push(line)
+        out.push("\n")
+        i += 1u64
+    }
+    out
+}
+
+/// The `yes` applet inside pipelines (buffered, capped).
+priv fn applet_yes(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
+    let line: str = if args.is_empty() { "y" } else { join_args(args) }
+    ok_out(yes_lines(line, 10000))
+}

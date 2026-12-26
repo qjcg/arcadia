@@ -1,0 +1,207 @@
+// The applet registry: one table naming every applet, its
+// one-line summary and its help text. `main.blood` dispatches
+// on these names; adding an applet is one row here plus one
+// branch in `run_applet`.
+namespace bloodbox
+
+/// Every applet name, in `--list` order (alphabetical).
+priv fn applet_names() -> Vec<str> {
+    [
+        "[", "base64", "basename", "cat", "chmod", "cksum", "cmp", "cp",
+        "cut",
+        "date", "dd", "dirname", "du", "echo", "env", "false",
+        "find", "grep", "head", "hexdump", "hostname", "ln", "ls",
+        "md5sum", "mkdir", "mv", "printf", "printenv", "pwd",
+        "rev", "rm", "rmdir", "sed", "seq", "sh", "sha1sum",
+        "sha256sum", "sha512sum", "sleep", "sort", "stat",
+        "strings", "tac", "tail", "tee", "test", "touch", "tr", "true",
+        "uname", "uniq", "wc", "whoami", "xargs", "xxd", "yes",
+    ]
+}
+
+/// The root help: usage, then the applet list.
+priv fn root_help() -> str {
+    let out: str = "bloodbox v${VERSION} - BusyBox-style multicall binary (Blood)\n\n"
+    out.push("Usage: bloodbox [--help] [--version] [--list] <applet> [args...]\n")
+    out.push("       <applet> [args...]        (via symlink named for the applet)\n\n")
+    out.push("Applets:\n")
+    for name in applet_names() {
+        out.push("  $name\n")
+    }
+    out.push("\nType 'bloodbox help <applet>' or 'bloodbox <applet> --help' for details.\n")
+    out
+}
+
+/// Per-applet help text (`bloodbox help NAME` / `NAME --help`).
+/// Empty for unknown names (dispatch rejects those first).
+priv fn applet_help(name: str) -> str {
+    if name == "[" {
+        return "[ EXPRESSION ]\nShell test; see 'bloodbox help test'.\n"
+    }
+    if name == "base64" {
+        return "Usage: base64 [-d] [-i] [-w COLS] [FILE...]\nBase64 encode (wrap 76) or decode (-d) data.\n"
+    }
+    if name == "basename" {
+        return "Usage: basename NAME [SUFFIX]\nPrint the trailing component of NAME, minus SUFFIX.\n"
+    }
+    if name == "cat" {
+        return "Usage: cat [-nb] [FILE...]\nConcatenate files to stdout; '-' and no files read stdin. -n numbers lines, -b numbers non-blank lines.\n"
+    }
+    if name == "chmod" {
+        return "Usage: chmod [-Rv] MODE FILE...\nSet permission bits (octal or symbolic u/g/o/a with +/-/=). Mode setting needs a real filesystem (not MemFs).\n"
+    }
+    if name == "cksum" {
+        return "Usage: cksum [FILE...]\nPOSIX CRC-32 checksum, byte count and name per file (stdin name '-').\n"
+    }
+    if name == "cmp" {
+        return "Usage: cmp [-s] FILE1 FILE2\nCompare byte for byte; exit 1 and report byte/line on the first difference.\n"
+    }
+    if name == "cp" {
+        return "Usage: cp [-rRf] [-v] SRC... DEST\nCopy files (directories need -r). Modes are not preserved.\n"
+    }
+    if name == "cut" {
+        return "Usage: cut -d DELIM (-f LIST | -c LIST) [-s] [FILE...]\nSelect fields or characters by 1-based list such as 1,3-5.\n"
+    }
+    if name == "date" {
+        return "Usage: date [-u] [-R] [-I] [-d WHEN] [+FORMAT]\nCurrent UTC date/time. WHEN is @EPOCH or RFC 3339. FORMAT is strftime-like, plus %s.\n"
+    }
+    if name == "dd" {
+        return "Usage: dd [if=FILE] [of=FILE] [bs=N] [count=N] [skip=N] [seek=N] [conv=notrunc]\nCopy blocks; N may carry a K/M/G suffix.\n"
+    }
+    if name == "dirname" {
+        return "Usage: dirname NAME...\nPrint the parent directory of each NAME ('.' when there is none).\n"
+    }
+    if name == "du" {
+        return "Usage: du [-sh] [PATH...]\nTotal size in bytes per path ('-h' human-readable). Links are not followed.\n"
+    }
+    if name == "echo" {
+        return "Usage: echo [-n] [-e] [ARGS...]\nPrint args separated by spaces; -n drops the newline, -e expands the \\n, \\t, \\r and \\0 escapes.\n"
+    }
+    if name == "env" {
+        return "Usage: env [-i] [-u NAME] [K=V...] [APPLET [ARGS...]]\nPrint the environment, or run an applet under the modified one.\n"
+    }
+    if name == "false" {
+        return "Usage: false\nDo nothing successfully never: exit status 1.\n"
+    }
+    if name == "find" {
+        return "Usage: find [PATH] [-name GLOB] [-type f|d|l] [-maxdepth N]\nPrint matching paths depth-first (links not followed).\n"
+    }
+    if name == "grep" {
+        return "Usage: grep [-ivcnq] PATTERN [FILE...]\nFixed-string line search; exit 0 when a line is selected, 1 when none, 2 on error.\n"
+    }
+    if name == "head" {
+        return "Usage: head [-n N] [-c N] [FILE...]\nPrint the first N lines (default 10) or bytes of the input.\n"
+    }
+    if name == "hexdump" {
+        return "Usage: hexdump [-p] [-c COLS] [-l LEN] [-s OFF] [FILE...]\nCanonical offset/hex/ASCII dump, or plain hex with -p.\n"
+    }
+    if name == "hostname" {
+        return "Usage: hostname\nPrint the machine hostname (nodename, else $$HOSTNAME).\n"
+    }
+    if name == "ln" {
+        return "Usage: ln [-sfv] TARGET LINKNAME\nCreate a hard link, or a symbolic link with -s. -f replaces LINKNAME.\n"
+    }
+    if name == "ls" {
+        return "Usage: ls [-al1dR] [PATH...]\nList entries one per line; -l adds kind, perms, size and mtime (no owner).\n"
+    }
+    if name == "md5sum" {
+        return "Usage: md5sum [FILE...]\nMD5 digest and name per file (stdin name '-').\n"
+    }
+    if name == "mkdir" {
+        return "Usage: mkdir [-p] [-v] [-m MODE] DIR...\nCreate directories; -p also creates parents.\n"
+    }
+    if name == "mv" {
+        return "Usage: mv [-fv] SRC... DEST\nRename files/directories (copy+delete across devices).\n"
+    }
+    if name == "printf" {
+        return "Usage: printf FORMAT [ARGS...]\nC-style printf: %s %d %i %u %x %X %c %f %e %%, flags/width/precision, format repeated per argument set.\n"
+    }
+    if name == "printenv" {
+        return "Usage: printenv [NAME...]\nPrint environment values (all variables when no NAME is given).\n"
+    }
+    if name == "pwd" {
+        return "Usage: pwd\nPrint the canonical working directory.\n"
+    }
+    if name == "rev" {
+        return "Usage: rev [FILE...]\nReverse the characters of each line.\n"
+    }
+    if name == "rm" {
+        return "Usage: rm [-rfd] [-v] PATH...\nRemove files; directories need -r (or -d when empty). Refuses '/', '.' and '..'.\n"
+    }
+    if name == "rmdir" {
+        return "Usage: rmdir [-pv] DIR...\nRemove empty directories; -p removes parents as they empty.\n"
+    }
+    if name == "sed" {
+        return "Usage: sed [-n] [-e SCRIPT] [SCRIPT] [FILE...]\nLiteral substitution only: [ /ADDR/ ]s/OLD/NEW/[gp]. Not a regex engine.\n"
+    }
+    if name == "seq" {
+        return "Usage: seq [-w] [FIRST [INCR]] LAST\nPrint integers; -w zero-pads to a common width.\n"
+    }
+    if name == "sh" {
+        return "Usage: sh [SCRIPT] | sh -c COMMAND\nTiny shell over the applets: ';' sequences, '|' pipelines, '<', '>' and '>>' redirection, plus the 'exit [N]' builtin. No variables, globbing, job control or 'cd' (std exposes no chdir).\n"
+    }
+    if name == "sha1sum" {
+        return "Usage: sha1sum [FILE...]\nSHA-1 digest and name per file (stdin name '-').\n"
+    }
+    if name == "sha256sum" {
+        return "Usage: sha256sum [FILE...]\nSHA-256 digest and name per file (stdin name '-').\n"
+    }
+    if name == "sha512sum" {
+        return "Usage: sha512sum [FILE...]\nSHA-512 digest and name per file (stdin name '-').\n"
+    }
+    if name == "sleep" {
+        return "Usage: sleep NUMBER[smhd]...\nWait; operands sum. Units: s (default), m, h, d. Fractional values allowed.\n"
+    }
+    if name == "sort" {
+        return "Usage: sort [-rnuf] [FILE...]\nSort lines; -n numeric, -r reverse, -u unique, -f fold case.\n"
+    }
+    if name == "stat" {
+        return "Usage: stat [-c FORMAT] PATH...\nFile metadata; FORMAT tokens %s %n %F %h %i %y %b %%.\n"
+    }
+    if name == "strings" {
+        return "Usage: strings [-n MIN] [FILE...]\nPrint printable-ASCII runs of at least MIN bytes (default 4).\n"
+    }
+    if name == "tac" {
+        return "Usage: tac [FILE...]\nPrint lines in reverse order.\n"
+    }
+    if name == "tail" {
+        return "Usage: tail [-n N] [-c N] [FILE...]\nPrint the last N lines (default 10) or bytes of the input.\n"
+    }
+    if name == "tee" {
+        return "Usage: tee [-a] FILE...\nCopy stdin to stdout and to each file (-a appends).\n"
+    }
+    if name == "test" {
+        return "Usage: test EXPRESSION\nUnary -e -f -d -s -L -z -n -r -w -x; binary = != and -eq/-ne/-lt/-le/-gt/-ge; '!', '-a', '-o', parentheses. Exit 0/1/2.\n"
+    }
+    if name == "touch" {
+        return "Usage: touch [-amc] FILE...\nCreate empty files or update timestamps to now.\n"
+    }
+    if name == "tr" {
+        return "Usage: tr [-ds] SET1 [SET2]\nTranslate, delete (-d) or squeeze (-s) characters; a-z ranges and the \\n / \\t escapes are supported.\n"
+    }
+    if name == "true" {
+        return "Usage: true\nDo nothing, successfully: exit status 0.\n"
+    }
+    if name == "uname" {
+        return "Usage: uname [-srnvmpioa]\nSystem info; release/version are unavailable through std and print empty.\n"
+    }
+    if name == "uniq" {
+        return "Usage: uniq [-cdu] [FILE [OUTFILE]]\nCollapse adjacent duplicate lines; -c counts, -d duplicates only, -u uniques only.\n"
+    }
+    if name == "wc" {
+        return "Usage: wc [-lwc m] [FILE...]\nCount lines, words, bytes (and chars with -m) per input stream.\n"
+    }
+    if name == "whoami" {
+        return "Usage: whoami\nPrint $$USER (else $$LOGNAME); bloodbox has no uid lookup.\n"
+    }
+    if name == "xargs" {
+        return "Usage: xargs [-n N] APPLET [ARGS...]\nRun APPLET with stdin words appended (batched; N=1 runs per word).\n"
+    }
+    if name == "xxd" {
+        return "Usage: xxd [-p] [-c COLS] [-l LEN] [-s OFF] [FILE...]\nCanonical offset/hex/ASCII dump, or plain hex with -p.\n"
+    }
+    if name == "yes" {
+        return "Usage: yes [STRING]\nRepeatedly print STRING (default 'y') until piped closed.\n"
+    }
+    ""
+}

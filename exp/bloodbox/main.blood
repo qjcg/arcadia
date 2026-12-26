@@ -1,0 +1,449 @@
+// Multicall entry point: dispatch on argv[0] when it names an
+// applet (symlink invocation, like BusyBox), otherwise on the
+// first argument. `bloodbox --list` prints every applet,
+// `--help` the root help, `--version` the banner, and
+// `--install DIR` drops a symlink per applet into DIR.
+namespace bloodbox
+
+/// The release version, as `--version` prints it.
+pub const VERSION: str = "0.1.0"
+
+/// One applet run: exit code plus captured stdout and stderr.
+/// Buffering whole output keeps applets pure string transforms,
+/// which is what makes pipelines in `sh.blood` trivial.
+pub struct Outcome {
+    pub code: u8,
+    pub out: str,
+    pub err: str,
+}
+
+priv fn ok_out(move out: str) -> Outcome {
+    Outcome { code: 0, out, err: "" }
+}
+
+priv fn err_out(code: u8, move err: str) -> Outcome {
+    Outcome { code, out: "", err }
+}
+
+/// The trailing path component (`/bin/echo` -> `echo`).
+priv fn leaf_name(path: str) -> str {
+    let bytes: [u8] = path
+    let n: u64 = bytes.len()
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        if bytes[i] == '/' { start = i + 1 }
+        i += 1
+    }
+    if start == 0u64 { path.clone() } else { path[start..].clone() }
+}
+
+/// Joins arguments with single spaces.
+priv fn join_args(args: Vec<str>) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < args.len() {
+        if i > 0u64 { out.push(" ") }
+        out.push(args[i].clone())
+        i += 1
+    }
+    out
+}
+
+/// `echo [-n] [-e] [ARGS...]`: the arguments joined by spaces,
+/// plus a trailing newline unless `-n` was given. `-e` expands
+/// the escapes `\n`, `\t`, `\r`, `\\` and `\0`.
+priv fn applet_echo(args: Vec<str>) -> Outcome {
+    let newline: bool = true
+    let escapes: bool = false
+    let rest: Vec<str> = []
+    let i: u64 = 0
+    let seen_dashdash: bool = false
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !seen_dashdash && a == "--" {
+            seen_dashdash = true
+        } else if !seen_dashdash && a == "-n" {
+            newline = false
+        } else if !seen_dashdash && a == "-e" {
+            escapes = true
+        } else if !seen_dashdash && a == "-ne" {
+            newline = false
+            escapes = true
+        } else if !seen_dashdash && a == "-en" {
+            newline = false
+            escapes = true
+        } else {
+            rest.push(a)
+        }
+        i += 1
+    }
+    let text: str = join_args(rest)
+    text = if escapes { expand_escapes(text) } else { text }
+    if newline { text.push("\n") }
+    ok_out(move text)
+}
+
+/// Expands the `echo -e` escapes in `text`.
+priv fn expand_escapes(text: str) -> str {
+    let codes: Vec<std.text.Char> = []
+    for c in text.chars() {
+        codes.push(c)
+    }
+    let out: str = ""
+    let i: u64 = 0
+    while i < codes.len() {
+        let c: std.text.Char = codes[i]
+        if c == '\\' && i + 1u64 < codes.len() {
+            let d: std.text.Char = codes[i + 1u64]
+            if d == 'n' {
+                out.push("\n")
+                i += 2u64
+                continue
+            }
+            if d == 't' {
+                out.push("\t")
+                i += 2u64
+                continue
+            }
+            if d == 'r' {
+                out.push("\r")
+                i += 2u64
+                continue
+            }
+            if d == '\\' {
+                out.push("\\")
+                i += 2u64
+                continue
+            }
+            if d == '0' {
+                out.push("\0")
+                i += 2u64
+                continue
+            }
+        }
+        std.text.push_char(mut out, c)
+        i += 1u64
+    }
+    out
+}
+
+/// Runs one applet by name. `supplied` is pending stdin bytes
+/// in a pipeline (`sh`), or `.None` to read real stdin lazily.
+/// `--help`/`-h` as the first argument prints the applet help
+/// (except `test`/`[`, where `-h` is a file test, and `sh`).
+priv fn run_applet(
+    name: str, args: Vec<str>, supplied: Option<Vec<u8>>,
+) -> Outcome
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    if !is_applet_name(name) {
+        return err_out(127, "bloodbox: applet not found: $name\n")
+    }
+    if name != "test" && name != "[" && name != "sh" && !args.is_empty() &&
+        (args[0] == "--help" || (args[0] == "-h" && name != "du"))
+    {
+        return ok_out(applet_help(name))
+    }
+    if name == "echo" {
+        applet_echo(args)
+    } else if name == "true" {
+        ok_out("")
+    } else if name == "false" {
+        err_out(1, "")
+    } else if name == "base64" {
+        applet_base64(args, supplied)
+    } else if name == "basename" {
+        applet_basename(args, supplied)
+    } else if name == "cat" {
+        applet_cat(args, supplied)
+    } else if name == "chmod" {
+        applet_chmod(args, supplied)
+    } else if name == "cksum" {
+        applet_cksum(args, supplied)
+    } else if name == "cmp" {
+        applet_cmp(args, supplied)
+    } else if name == "cp" {
+        applet_cp(args, supplied)
+    } else if name == "cut" {
+        applet_cut(args, supplied)
+    } else if name == "date" {
+        applet_date(args, supplied)
+    } else if name == "dd" {
+        applet_dd(args, supplied)
+    } else if name == "dirname" {
+        applet_dirname(args, supplied)
+    } else if name == "du" {
+        applet_du(args, supplied)
+    } else if name == "env" {
+        applet_env(args, supplied)
+    } else if name == "find" {
+        applet_find(args, supplied)
+    } else if name == "grep" {
+        applet_grep(args, supplied)
+    } else if name == "head" {
+        applet_head(args, supplied)
+    } else if name == "hexdump" {
+        applet_hexdump(args, supplied)
+    } else if name == "hostname" {
+        applet_hostname(args, supplied)
+    } else if name == "ln" {
+        applet_ln(args, supplied)
+    } else if name == "ls" {
+        applet_ls(args, supplied)
+    } else if name == "md5sum" {
+        applet_md5sum(args, supplied)
+    } else if name == "mkdir" {
+        applet_mkdir(args, supplied)
+    } else if name == "mv" {
+        applet_mv(args, supplied)
+    } else if name == "printf" {
+        applet_printf(args, supplied)
+    } else if name == "printenv" {
+        applet_printenv(args, supplied)
+    } else if name == "pwd" {
+        applet_pwd(args, supplied)
+    } else if name == "rev" {
+        applet_rev(args, supplied)
+    } else if name == "rm" {
+        applet_rm(args, supplied)
+    } else if name == "rmdir" {
+        applet_rmdir(args, supplied)
+    } else if name == "sed" {
+        applet_sed(args, supplied)
+    } else if name == "seq" {
+        applet_seq(args, supplied)
+    } else if name == "sh" {
+        applet_sh(args, supplied)
+    } else if name == "sha1sum" {
+        applet_sha1sum(args, supplied)
+    } else if name == "sha256sum" {
+        applet_sha256sum(args, supplied)
+    } else if name == "sha512sum" {
+        applet_sha512sum(args, supplied)
+    } else if name == "sleep" {
+        applet_sleep(args, supplied)
+    } else if name == "sort" {
+        applet_sort(args, supplied)
+    } else if name == "stat" {
+        applet_stat(args, supplied)
+    } else if name == "strings" {
+        applet_strings(args, supplied)
+    } else if name == "tac" {
+        applet_tac(args, supplied)
+    } else if name == "tail" {
+        applet_tail(args, supplied)
+    } else if name == "tee" {
+        applet_tee(args, supplied)
+    } else if name == "test" {
+        applet_test("test", args, supplied)
+    } else if name == "[" {
+        applet_test("[", args, supplied)
+    } else if name == "touch" {
+        applet_touch(args, supplied)
+    } else if name == "tr" {
+        applet_tr(args, supplied)
+    } else if name == "uname" {
+        applet_uname(args, supplied)
+    } else if name == "uniq" {
+        applet_uniq(args, supplied)
+    } else if name == "wc" {
+        applet_wc(args, supplied)
+    } else if name == "whoami" {
+        applet_whoami(args, supplied)
+    } else if name == "xargs" {
+        applet_xargs(args, supplied)
+    } else if name == "xxd" {
+        applet_xxd(args, supplied)
+    } else if name == "yes" {
+        applet_yes(args, supplied)
+    } else {
+        err_out(127, "bloodbox: applet not found: $name\n")
+    }
+}
+
+/// The one-line version banner.
+priv fn version_banner() -> str {
+    "bloodbox v${VERSION} (Blood multicall)\n"
+}
+
+/// Streams `yes` to real stdout (broken pipe ends it quietly,
+/// as SIGPIPE would end the C original).
+priv fn stream_yes(args: Vec<str>) -> u8
+needs { std.sys.Stdio, std.sys.Process } {
+    std.sys.Process.ignore_sigpipe()
+    let word: str = if args.is_empty() { "y" } else { join_args(args) }
+    let line: str = "$word\n"
+    let payload: Vec<u8> = std.bytes.of_str(line)
+    loop {
+        let written: Result<(), std.sys.IoError> = try {
+            std.sys.Stdio.write_out(payload.view_of())?
+            .Ok(())
+        } catch {
+            std.sys.IoError { .. } => .Err(std.sys.io(std.sys.IoKind.BrokenPipe, "<stdout>")),
+        }
+        match written {
+            .Ok(()) => (),
+            .Err(_) => return 0u8,
+        }
+    }
+}
+
+/// `bloodbox --install DIR`: symlink every applet into DIR.
+priv fn install_applets(dir: str) -> Outcome
+needs { std.sys.Fs, std.sys.Process } {
+    let self_path: str = try { std.sys.Process.self_path()? } catch {
+        std.sys.IoError { .. } => "bloodbox",
+    }
+    if !fs_exists(dir) {
+        let made: Result<(), str> = try {
+            std.sys.Fs.make_dir_all(dir)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+        match made {
+            .Ok(()) => (),
+            .Err(e) => return err_out(1, "bloodbox: --install: $e\n"),
+        }
+    }
+    let err_text: str = ""
+    let count: u64 = 0
+    for name in applet_names() {
+        let dest: str = std.path.join(dir, name)
+        if fs_exists(dest) {
+            let gone: Result<(), str> = try {
+                std.sys.Fs.remove_tree(dest)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+            match gone {
+                .Ok(()) => (),
+                .Err(e) => {
+                    err_text.push("bloodbox: --install: $e\n")
+                    continue
+                }
+            }
+        }
+        let linked: Result<(), str> = try {
+            std.sys.Fs.symlink(self_path, dest)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+        match linked {
+            .Ok(()) => count += 1u64,
+            .Err(e) => err_text.push("bloodbox: --install: $e\n"),
+        }
+    }
+    let code: u8 = if err_text.is_empty() { 0 } else { 1 }
+    Outcome {
+        code,
+        out: "installed $count applet links in $dir\n",
+        err: err_text,
+    }
+}
+
+/// Writes captured stdout and stderr, returning the exit code.
+priv fn emit(o: Outcome) -> u8 needs { std.sys.Stdio } {
+    if !o.err.is_empty() {
+        std.sys.Stdio.eprintln(o.err.trim())
+    }
+    let r: Option<u8> = try {
+        std.sys.Stdio.write_out(std.bytes.of_str(o.out))?
+        .Some(o.code)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match r {
+        .Some(c) => c,
+        .None => {
+            std.sys.Stdio.eprintln("bloodbox: write error")
+            1u8
+        }
+    }
+}
+
+/// The program body inside the host layers.
+priv fn run_main() -> u8
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    let args: Vec<str> = std.os.args()
+    let argv0: str = match std.sys.Env.arg0_bytes() {
+        .Some(b) => {
+            let bb: std.bytes.Bytes = b
+            bb.to_str() ?? ""
+        }
+        .None => "",
+    }
+    let base: str = leaf_name(argv0)
+    if is_applet_name(base) {
+        if base == "yes" {
+            return stream_yes(args)
+        }
+        return emit(run_applet(base, args, .None))
+    }
+    if args.is_empty() {
+        return emit(ok_out(root_help()))
+    }
+    let first: str = args[0].clone()
+    if first == "help" {
+        if args.len() > 1u64 {
+            let topic: str = args[1].clone()
+            if is_applet_name(topic) {
+                return emit(ok_out(applet_help(topic)))
+            }
+            return emit(err_out(1, "bloodbox: help: unknown applet '$topic'\n"))
+        }
+        return emit(ok_out(root_help()))
+    }
+    if first == "--help" || first == "-h" {
+        return emit(ok_out(root_help()))
+    }
+    if first == "--version" || first == "-V" {
+        return emit(ok_out(version_banner()))
+    }
+    if first == "--list" {
+        return emit(ok_out(join_lines(applet_names())))
+    }
+    if first == "--install" {
+        let dir: str = install_dir_of(args)
+        return emit(install_applets(dir))
+    }
+    let tail: Vec<str> = args.slice(1, args.len())
+    if first == "yes" {
+        return stream_yes(tail)
+    }
+    emit(run_applet(first, tail, .None))
+}
+
+/// The `--install` target directory (last bare arg, else `.`).
+priv fn install_dir_of(args: Vec<str>) -> str {
+    let dir: str = "."
+    let i: u64 = 1
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a != "-s" && !a.starts_with("-") {
+            dir = a
+        }
+        i += 1u64
+    }
+    dir
+}
+
+/// Whether `name` is a registered applet.
+priv fn is_applet_name(name: str) -> bool {
+    let names: Vec<str> = applet_names()
+    let i: u64 = 0
+    while i < names.len() {
+        if names[i] == name { return true }
+        i += 1
+    }
+    false
+}
+
+/// The program entry: wire the host layer, then run.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_main()
+    }
+}

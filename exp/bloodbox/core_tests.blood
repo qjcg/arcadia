@@ -1,0 +1,126 @@
+namespace bloodbox
+
+test "parse_sleep_ms.Main.Units fractions errors" {
+    assert parse_sleep_ms("5") == .Some(5000)
+    assert parse_sleep_ms("5s") == .Some(5000)
+    assert parse_sleep_ms("1m") == .Some(60000)
+    assert parse_sleep_ms("1h") == .Some(3600000)
+    assert parse_sleep_ms("1d") == .Some(86400000)
+    assert parse_sleep_ms("1.5s") == .Some(1500)
+    assert parse_sleep_ms("0.25m") == .Some(15000)
+    assert parse_sleep_ms("-1") is .None
+    assert parse_sleep_ms("x") is .None
+    assert parse_sleep_ms("") is .None
+    assert parse_sleep_ms("s") is .None
+}
+
+test "sleep_applet.Main.Fixed clock accepts operands" {
+    provide { std.sys.Clock.Fixed } {
+        let ok = applet_sleep(["0", "0.001s"], .None)
+        assert ok.code == 0u8
+        let bad = applet_sleep(["soon"], .None)
+        assert bad.code == 1u8
+        let missing = applet_sleep([], .None)
+        assert missing.code == 1u8
+    }
+}
+
+test "date_applet.Main.Fixed epoch formats" {
+    provide { std.sys.Clock.Fixed } {
+        let standard = applet_date([], .None)
+        assert standard.code == 0u8
+        assert standard.out.contains("1970")
+        assert standard.out.contains("UTC")
+        let epoch = applet_date(["+%s"], .None)
+        assert epoch.out == "0\n"
+        let iso = applet_date(["-I"], .None)
+        assert iso.out == "1970-01-01\n"
+        let rfc = applet_date(["-R"], .None)
+        assert rfc.out.contains("+0000")
+        let ymd = applet_date(["-d", "@1000000000", "+%Y-%m-%d %H:%M:%S"], .None)
+        assert ymd.out == "2001-09-09 01:46:40\n"
+        let bad = applet_date(["-d", "garbage"], .None)
+        assert bad.code == 1u8
+        let mixed: str = date_format("%s %Y", std.time.Timestamp { ns: 1000000000000000000 })
+        assert mixed == "1000000000 2001"
+    }
+}
+
+test "pwd_applet.Main.Virtual cwd falls back to PWD" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let bare = applet_pwd([], .None)
+        assert bare.code == 0u8
+        assert bare.out == ".\n"
+        std.sys.Env.Test.set("PWD", "/work")
+        let r = applet_pwd([], .None)
+        assert r.code == 0u8
+        assert r.out == "/work\n"
+    }
+}
+
+test "identity_applets.Main.Env-backed answers" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Fixed } {
+        std.sys.Env.Test.set("USER", "alice")
+        std.sys.Env.Test.set("HOSTNAME", "box1")
+        let who = applet_whoami([], .None)
+        assert who.code == 0u8
+        assert who.out == "alice\n"
+        let host = applet_hostname([], .None)
+        assert host.code == 0u8
+        assert host.out != "\n"
+        assert !host.out.contains("box1\n") || host.out == "box1\n"
+        let un = applet_uname(["-s"], .None)
+        assert un.code == 0u8
+        assert un.out.ends_with("\n")
+        assert !un.out.contains("  ")
+        let un_all = applet_uname(["-a"], .None)
+        assert un_all.code == 0u8
+        assert un_all.out.contains(" ")
+    }
+}
+
+test "uname_join.Main.Skips empties" {
+    assert uname_join(["Linux", "", "x86_64"]) == "Linux x86_64"
+    assert uname_join([]) == ""
+    assert uname_join([""]) == ""
+}
+
+test "apply_env_ops.Main.Set replace unset order" {
+    let entries: Vec<(str, str)> = [("A", "1"), ("B", "2")]
+    let ops: Vec<EnvOp> = [.Set("B", "9"), .Unset("A"), .Set("C", "3")]
+    let out: Vec<(str, str)> = apply_env_ops(entries, ops)
+    assert out == [("B", "9"), ("C", "3")]
+    let out2: Vec<(str, str)> = apply_env_ops(
+        [("X", "1")], [.Set("X", "2"), .Unset("X"), .Set("X", "3")],
+    )
+    assert out2 == [("X", "3")]
+}
+
+test "env_printenv.Main.Listing overlay and clear" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Fixed } {
+        std.sys.Env.Test.set("FOO", "bar")
+        std.sys.Env.Test.set("USER", "alice")
+        let listed = applet_printenv([], .None)
+        assert listed.code == 0u8
+        assert listed.out.contains("FOO=bar\n")
+        let one = applet_printenv(["FOO"], .None)
+        assert one.out == "bar\n"
+        assert one.code == 0u8
+        let missing = applet_printenv(["NOPE"], .None)
+        assert missing.code == 1u8
+        assert missing.out == ""
+        let overridden = applet_env(["FOO=override", "printenv", "FOO"], .None)
+        assert overridden.code == 0u8
+        assert overridden.out == "override\n"
+        let still = applet_printenv(["FOO"], .None)
+        assert still.out == "bar\n"
+        let cleared = applet_env(["-i", "printenv", "FOO"], .None)
+        assert cleared.code == 1u8
+        assert cleared.out == ""
+        let unset = applet_env(["-u", "FOO", "printenv", "FOO"], .None)
+        assert unset.code == 1u8
+        let listing = applet_env(["NEWKEY=newval"], .None)
+        assert listing.out.contains("NEWKEY=newval\n")
+        assert listing.out.contains("FOO=bar\n")
+    }
+}

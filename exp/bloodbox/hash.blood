@@ -1,0 +1,160 @@
+// Hash applets: md5sum, sha1sum, sha256sum, sha512sum and
+// cksum. Digests come from std.crypto (unaudited per the
+// Blood skill note; fine for v1 file fingerprinting) and
+// cksum uses a bitwise POSIX CRC-32.
+namespace bloodbox
+
+/// One CRC-32 step over a byte (MSB-first, poly 0x04C11DB7).
+priv fn cksum_step(crc: u32, byte: u8) -> u32 {
+    let c: u32 = crc ^ ((byte.to_u32()) << 24)
+    let rounds: u64 = 0
+    let state: u32 = c
+    while rounds < 8u64 {
+        state = if (state & 0x80000000) != 0 {
+            (state << 1) ^ 0x04C11DB7
+        } else {
+            state << 1
+        }
+        rounds += 1u64
+    }
+    state
+}
+
+/// The POSIX `cksum` CRC of `data` (length appended, final
+/// complement), matching coreutils.
+priv fn posix_cksum(data: [u8]) -> u32 {
+    let crc: u32 = 0
+    let i: u64 = 0
+    while i < data.len() {
+        crc = cksum_step(crc, data[i])
+        i += 1u64
+    }
+    let mut_len: u64 = data.len()
+    while mut_len > 0u64 {
+        crc = cksum_step(crc, (mut_len & 255u64).to_u8())
+        mut_len >>= 8u64
+    }
+    crc ^ 0xFFFFFFFF
+}
+
+/// The hex digest of `data` for a `*sum` applet name.
+priv fn digest_hex(applet: str, data: [u8]) -> str {
+    if applet == "md5sum" {
+        hex_bytes(std.crypto.md5(data))
+    } else if applet == "sha1sum" {
+        hex_bytes(std.crypto.sha1(data))
+    } else if applet == "sha256sum" {
+        hex_bytes(std.crypto.sha256(data))
+    } else {
+        hex_bytes(std.crypto.sha512(data))
+    }
+}
+
+/// Shared `*sum`/`cksum` wrapper over files or stdin.
+priv fn applet_hash(applet: str, args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
+            return usage_err(applet, "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    if files.is_empty() {
+        match dash_bytes(supplied) {
+            .Ok(data) => {
+                if applet == "cksum" {
+                    out.push("${posix_cksum(data.view_of())} ${data.len()}\n")
+                } else {
+                    out.push("${digest_hex(applet, data.view_of())}  -\n")
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: $applet: $e\n")
+            }
+        }
+    } else {
+        let idx: u64 = 0
+        while idx < files.len() {
+            let path: str = files[idx].clone()
+            if path == "-" {
+                match dash_bytes(supplied) {
+                    .Ok(data) => {
+                        if applet == "cksum" {
+                            out.push("${posix_cksum(data.view_of())} ${data.len()}\n")
+                        } else {
+                            out.push("${digest_hex(applet, data.view_of())}  -\n")
+                        }
+                    }
+                    .Err(e) => {
+                        had_error = true
+                        err_text.push("bloodbox: $applet: $e\n")
+                    }
+                }
+            } else {
+                let got: Result<Vec<u8>, str> = try {
+                    .Ok(std.sys.Fs.read(path)?)
+                } catch {
+                    std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+                }
+                match got {
+                    .Ok(data) => {
+                        if applet == "cksum" {
+                            out.push("${posix_cksum(data.view_of())} ${data.len()} $path\n")
+                        } else {
+                            out.push("${digest_hex(applet, data.view_of())}  $path\n")
+                        }
+                    }
+                    .Err(e) => {
+                        had_error = true
+                        err_text.push("bloodbox: $applet: $e\n")
+                    }
+                }
+            }
+            idx += 1u64
+        }
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}
+
+/// `md5sum [FILE...]`
+priv fn applet_md5sum(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_hash("md5sum", args, supplied)
+}
+
+/// `sha1sum [FILE...]`
+priv fn applet_sha1sum(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_hash("sha1sum", args, supplied)
+}
+
+/// `sha256sum [FILE...]`
+priv fn applet_sha256sum(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_hash("sha256sum", args, supplied)
+}
+
+/// `sha512sum [FILE...]`
+priv fn applet_sha512sum(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_hash("sha512sum", args, supplied)
+}
+
+/// `cksum [FILE...]` (POSIX CRC-32).
+priv fn applet_cksum(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_hash("cksum", args, supplied)
+}

@@ -1,0 +1,11 @@
+/// `bloodbox`: a BusyBox-style multicall binary written in Blood.
+/// One binary, many applets: call it by applet name (through a
+/// symlink) or as `bloodbox APPLET [ARGS...]`.
+Package {
+    name: "bloodbox"
+    version: "0.1.0"
+    src: "."
+    entry: "bloodbox.main"
+    ffi: Ffi {}
+    toolchain: "0.0.23"
+}

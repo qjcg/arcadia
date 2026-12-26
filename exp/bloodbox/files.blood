@@ -1,0 +1,2084 @@
+// File applets: ls, cp, mv, rm, mkdir, rmdir, touch, ln,
+// basename, dirname, find, du, stat, dd, cmp, test/[ and
+// chmod. All io goes through std.sys.Fs helpers here so the
+// applets stay one-liners over MemFs in tests.
+namespace bloodbox
+
+/// Lossless OS path for `path` (for the `*_os` Fs ops).
+priv fn os_path(path: str) -> std.path.OsPath {
+    std.path.OsPath.from_str(path)
+}
+
+/// Metadata of the link at `path`, or an error message.
+priv fn stat_or(path: str) -> Result<std.sys.Stat, str> needs { std.sys.Fs } {
+    try { .Ok(std.sys.Fs.stat(path)?) } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+}
+
+/// Metadata following symlinks at `path`, if reachable.
+priv fn follow_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    let followed: Option<std.sys.Stat> = try {
+        .Some(std.sys.Fs.stat_follow_os(os_path(path))?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match followed {
+        .Some(st) => .Some(st),
+        .None => {
+            let plain: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(path)?) } catch {
+                std.sys.IoError { .. } => .None,
+            }
+            plain
+        }
+    }
+}
+
+/// The `rwx` permission string for a `st_mode` word.
+priv fn perms_string(mode: u16) -> str {
+    let bits: u16 = mode & 511
+    let out: str = ""
+    let positions: Vec<u16> = [256, 128, 64, 32, 16, 8, 4, 2, 1]
+    let letters: str = "rwxrwxrwx"
+    let i: u64 = 0
+    while i < 9u64 {
+        if bits & positions[i] != 0 {
+            out.push_byte(letters.byte(i) & 127)
+        } else {
+            out.push("-")
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Recursion depth guard shared by the tree walkers.
+priv const MAX_TREE_DEPTH: u64 = 64
+
+/// Copies one file's bytes (following links), or a message.
+priv fn copy_file_or(src: str, dst: str) -> Result<(), str> needs { std.sys.Fs } {
+    let data: Result<Vec<u8>, str> = try { .Ok(std.sys.Fs.read(src)?) } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    match data {
+        .Ok(bytes) => write_bytes_or(dst, bytes),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// Recursive copy: directories recreated, symlinks preserved
+/// as links, regular files byte-copied.
+priv fn copy_tree_or(src: str, dst: str, depth: u64) -> Result<(), str>
+needs { std.sys.Fs } {
+    if depth > MAX_TREE_DEPTH {
+        return .Err("copy: maximum depth exceeded")
+    }
+    let st: std.sys.Stat = match stat_or(src) {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    }
+    if st.kind == std.sys.FileKind.Dir {
+        let made: Result<(), str> = try {
+            std.sys.Fs.make_dir_all(dst)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+        match made {
+            .Ok(()) => (),
+            .Err(e) => return .Err(e),
+        }
+        let entries: Result<Vec<std.sys.DirEntry>, str> = try {
+            .Ok(std.sys.Fs.list(src)?)
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+        match entries {
+            .Ok(list) => {
+                let idx: u64 = 0
+                while idx < list.len() {
+                    let name: str = list[idx].name.clone()
+                    let child_src: str = std.path.join(src, name)
+                    let child_dst: str = std.path.join(dst, name)
+                    match copy_tree_or(child_src, child_dst, depth + 1u64) {
+                        .Ok(()) => (),
+                        .Err(e) => return .Err(e),
+                    }
+                    idx += 1u64
+                }
+                .Ok(())
+            }
+            .Err(e) => .Err(e),
+        }
+    } else if st.kind == std.sys.FileKind.Symlink {
+        let target: Result<str, str> = try { .Ok(std.sys.Fs.read_link(src)?) } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+        match target {
+            .Ok(t) => {
+                let linked: Result<(), str> = try {
+                    std.sys.Fs.symlink(t, dst)?
+                    .Ok(())
+                } catch {
+                    std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+                }
+                linked
+            }
+            .Err(e) => .Err(e),
+        }
+    } else if st.kind == std.sys.FileKind.File {
+        copy_file_or(src, dst)
+    } else {
+        .Err("copy: unsupported file type at $src".clone())
+    }
+}
+
+/// Total size of a tree in bytes (links not followed).
+priv fn tree_size(path: str, depth: u64) -> Result<u64, str> needs { std.sys.Fs } {
+    if depth > MAX_TREE_DEPTH {
+        return .Err("du: maximum depth exceeded")
+    }
+    let st: std.sys.Stat = match stat_or(path) {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    }
+    if st.kind != std.sys.FileKind.Dir {
+        return .Ok(st.len)
+    }
+    let entries_res: Result<Vec<std.sys.DirEntry>, str> = try {
+        .Ok(std.sys.Fs.list(path)?)
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    let entries: Vec<std.sys.DirEntry> = match entries_res {
+        .Ok(list) => list,
+        .Err(e) => return .Err(e),
+    }
+    let total: u64 = 0
+    let idx: u64 = 0
+    while idx < entries.len() {
+        let child: str = std.path.join(path, entries[idx].name.clone())
+        match tree_size(child, depth + 1u64) {
+            .Ok(size) => total += size,
+            .Err(e) => return .Err(e),
+        }
+        idx += 1u64
+    }
+    .Ok(total)
+}
+
+/// Whether `kind` passes a `-type` filter letter ("" = any).
+priv fn type_matches(kind: std.sys.FileKind, filter: str) -> bool {
+    if filter.is_empty() { return true }
+    if filter == "f" { return kind == std.sys.FileKind.File }
+    if filter == "d" { return kind == std.sys.FileKind.Dir }
+    if filter == "l" { return kind == std.sys.FileKind.Symlink }
+    false
+}
+
+/// Depth-first `find` walk appending display paths to `out`.
+priv fn find_collect(
+    path: str, depth: u64, name_pat: str, type_filter: str,
+    max_depth: u64, have_max: bool, mut out: Vec<str>,
+) -> Result<(), str>
+needs { std.sys.Fs } {
+    let st: std.sys.Stat = match stat_or(path) {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    }
+    let name_ok: bool = name_pat.is_empty() || glob_match(name_pat, leaf_name(path))
+    if name_ok && type_matches(st.kind, type_filter) {
+        out.push(path.clone())
+    }
+    if st.kind != std.sys.FileKind.Dir { return .Ok(()) }
+    if have_max && depth >= max_depth { return .Ok(()) }
+    if depth > MAX_TREE_DEPTH { return .Err("find: maximum depth exceeded") }
+    let entries_res: Result<Vec<std.sys.DirEntry>, str> = try {
+        .Ok(std.sys.Fs.list(path)?)
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    let entries: Vec<std.sys.DirEntry> = match entries_res {
+        .Ok(list) => list,
+        .Err(e) => return .Err(e),
+    }
+    let names: Vec<str> = []
+    let idx: u64 = 0
+    while idx < entries.len() {
+        names.push(entries[idx].name.clone())
+        idx += 1u64
+    }
+    names.sort()
+    let j: u64 = 0
+    while j < names.len() {
+        let child: str = std.path.join(path, names[j].clone())
+        match find_collect(child, depth + 1u64, name_pat, type_filter, max_depth, have_max, mut out) {
+            .Ok(()) => (),
+            .Err(e) => return .Err(e),
+        }
+        j += 1u64
+    }
+    .Ok(())
+}
+
+/// One `ls -l` line for `path` (display name `name`).
+priv fn ls_line(path: str, name: str, long: bool) -> Result<str, str>
+needs { std.sys.Fs } {
+    if !long { return .Ok(name.clone()) }
+    let st: std.sys.Stat = match stat_or(path) {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    }
+    let kind_char: str = match st.kind {
+        std.sys.FileKind.Dir => "d",
+        std.sys.FileKind.File => "-",
+        std.sys.FileKind.Symlink => "l",
+        std.sys.FileKind.Other => "?",
+    }
+    let stamp: str = std.time.format_civil(
+        std.time.utc(st.modified), "%b %d %H:%M",
+    )
+    let size_s: str = pad_left("${st.len}", 8)
+    let line: str = "$kind_char${perms_string(st.mode)} $size_s $stamp $name"
+    if st.kind == std.sys.FileKind.Symlink {
+        let target: Option<str> = try { .Some(std.sys.Fs.read_link(path)?) } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        match target {
+            .Some(t) => return .Ok("$line -> $t"),
+            .None => return .Ok(line),
+        }
+    }
+    .Ok(line)
+}
+
+/// Recursive `ls` listing appended to `out` (for `-R`).
+priv fn ls_walk(
+    dir: str, show_all: bool, long: bool, header: str, recurse: bool, mut out: str,
+) -> Result<(), str>
+needs { std.sys.Fs } {
+    if !header.is_empty() {
+        out.push("$header:\n")
+    }
+    let entries_res: Result<Vec<std.sys.DirEntry>, str> = try {
+        .Ok(std.sys.Fs.list(dir)?)
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    let entries: Vec<std.sys.DirEntry> = match entries_res {
+        .Ok(list) => list,
+        .Err(e) => return .Err(e),
+    }
+    let names: Vec<str> = []
+    let kinds: Vec<std.sys.FileKind> = []
+    let idx: u64 = 0
+    while idx < entries.len() {
+        let entry_name: str = entries[idx].name.clone()
+        if show_all || !entry_name.starts_with(".") {
+            names.push(entry_name)
+            kinds.push(entries[idx].kind)
+        }
+        idx += 1u64
+    }
+    let order: Vec<u64> = []
+    let sidx: u64 = 0
+    while sidx < names.len() {
+        order.push(sidx)
+        sidx += 1u64
+    }
+    // Entries arrive sorted from SystemFs; sort names directly
+    // and rebuild kinds by re-statting is wasteful, so sort the
+    // parallel pair with a simple insertion pass on indices.
+    let a: u64 = 1
+    while a < order.len() {
+        let b: u64 = a
+        while b > 0u64 && names[order[b]] < names[order[b - 1u64]] {
+            let tmp: u64 = order[b]
+            order[b] = order[b - 1u64]
+            order[b - 1u64] = tmp
+            b -= 1u64
+        }
+        a += 1u64
+    }
+    let k: u64 = 0
+    while k < order.len() {
+        let at: u64 = order[k]
+        let child: str = std.path.join(dir, names[at].clone())
+        match ls_line(child, names[at].clone(), long) {
+            .Ok(line) => {
+                out.push(line)
+                out.push("\n")
+            }
+            .Err(e) => return .Err(e),
+        }
+        k += 1u64
+    }
+    let m: u64 = 0
+    while m < order.len() {
+        let at: u64 = order[m]
+        if recurse && kinds[at] == std.sys.FileKind.Dir {
+            let child: str = std.path.join(dir, names[at].clone())
+            out.push("\n")
+            match ls_walk(child, show_all, long, child, recurse, mut out) {
+                .Ok(()) => (),
+                .Err(e) => return .Err(e),
+            }
+        }
+        m += 1u64
+    }
+    .Ok(())
+}
+
+/// `ls [-al1dR] [PATH...]` (one entry per line; `-l` shows
+/// kind+perms, size and mtime, no owner/group columns).
+priv fn applet_ls(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let show_all: bool = false
+    let long: bool = false
+    let recursive: bool = false
+    let dir_only: bool = false
+    let paths: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            paths.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'a' {
+                    show_all = true
+                } else if f == 'l' {
+                    long = true
+                } else if f == 'R' {
+                    recursive = true
+                } else if f == 'd' {
+                    dir_only = true
+                } else if f == '1' {
+                    // one per line is our only layout
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("ls", "unknown option '$a'")
+            }
+        } else {
+            paths.push(a)
+        }
+        i += 1u64
+    }
+    let targets: Vec<str> = if paths.is_empty() { ["."] } else { paths }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < targets.len() {
+        let path: str = targets[idx].clone()
+        match stat_or(path) {
+            .Ok(st) => {
+                if st.kind == std.sys.FileKind.Dir && !dir_only {
+                    let header: str = if recursive || targets.len() > 1u64 {
+                        path.clone()
+                    } else {
+                        ""
+                    }
+                    match ls_walk(path, show_all, long, header, recursive, mut out) {
+                        .Ok(()) => (),
+                        .Err(e) => {
+                            had_error = true
+                            err_text.push("bloodbox: ls: $e\n")
+                        }
+                    }
+                } else {
+                    match ls_line(path, path, long) {
+                        .Ok(line) => {
+                            out.push(line)
+                            out.push("\n")
+                        }
+                        .Err(e) => {
+                            had_error = true
+                            err_text.push("bloodbox: ls: $e\n")
+                        }
+                    }
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: ls: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}
+
+/// Copies one source to one target (error text ready for
+/// the `bloodbox: ` prefix).
+priv fn cp_one(src: str, target: str, recursive: bool) -> Result<(), str>
+needs { std.sys.Fs } {
+    let info: std.sys.Stat = match stat_or(src) {
+        .Ok(s0) => s0,
+        .Err(e) => return .Err("cp: $e".clone()),
+    }
+    if info.kind == std.sys.FileKind.Dir {
+        if recursive {
+            copy_tree_or(src, target, 0)
+        } else {
+            .Err("cp: omitting directory '$src'".clone())
+        }
+    } else {
+        copy_file_or(src, target)
+    }
+}
+
+/// Renames one source to one target, falling back to
+/// copy+delete when rename fails (e.g. across devices).
+priv fn mv_one(src: str, target: str) -> Result<(), str> needs { std.sys.Fs } {
+    let renamed: Result<(), str> = try {
+        std.sys.Fs.rename_os(os_path(src), os_path(target))?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    match renamed {
+        .Ok(()) => .Ok(()),
+        .Err(_) => {
+            match copy_tree_or(src, target, 0) {
+                .Ok(()) => {
+                    let removed: Result<(), str> = try {
+                        std.sys.Fs.remove_tree(src)?
+                        .Ok(())
+                    } catch {
+                        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+                    }
+                    removed
+                }
+                .Err(e) => .Err(e),
+            }
+        }
+    }
+}
+
+/// `cp [-rRf] [SRC...] DEST` (file modes are not preserved).
+priv fn applet_cp(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let recursive: bool = false
+    let verbose: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            operands.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'r' || f == 'R' {
+                    recursive = true
+                } else if f == 'f' {
+                    // overwriting is our only mode
+                } else if f == 'v' {
+                    verbose = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("cp", "unknown option '$a'")
+            }
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.len() < 2u64 {
+        return usage_err("cp", "missing file operand")
+    }
+    let dest: str = operands[operands.len() - 1u64].clone()
+    let dest_is_dir: bool = fs_is_dir(dest) || operands.len() > 2u64
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx + 1u64 < operands.len() {
+        let src: str = operands[idx].clone()
+        let done: Result<(), str> = if dest_is_dir {
+            cp_one(src, std.path.join(dest, leaf_name(src)), recursive)
+        } else {
+            cp_one(src, dest, recursive)
+        }
+        match done {
+            .Ok(()) => {
+                if verbose {
+                    if dest_is_dir {
+                        out.push("'$src' -> '${std.path.join(dest, leaf_name(src))}'\n")
+                    } else {
+                        out.push("'$src' -> '$dest'\n")
+                    }
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}
+
+/// `mv [-fv] [SRC...] DEST` (rename, with copy+delete fallback).
+priv fn applet_mv(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let verbose: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            operands.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'f' {
+                    // overwriting is our only mode
+                } else if f == 'v' {
+                    verbose = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("mv", "unknown option '$a'")
+            }
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.len() < 2u64 {
+        return usage_err("mv", "missing file operand")
+    }
+    let dest: str = operands[operands.len() - 1u64].clone()
+    let dest_is_dir: bool = fs_is_dir(dest) || operands.len() > 2u64
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx + 1u64 < operands.len() {
+        let src: str = operands[idx].clone()
+        let done: Result<(), str> = if dest_is_dir {
+            mv_one(src, std.path.join(dest, leaf_name(src)))
+        } else {
+            mv_one(src, dest)
+        }
+        match done {
+            .Ok(()) => {
+                if verbose {
+                    if dest_is_dir {
+                        out.push("renamed '$src' -> '${std.path.join(dest, leaf_name(src))}'\n")
+                    } else {
+                        out.push("renamed '$src' -> '$dest'\n")
+                    }
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: mv: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}
+
+/// `rm [-rfd] [-v] PATH...`
+priv fn applet_rm(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let recursive: bool = false
+    let force: bool = false
+    let dir_flag: bool = false
+    let verbose: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            operands.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'r' || f == 'R' {
+                    recursive = true
+                } else if f == 'f' {
+                    force = true
+                } else if f == 'd' {
+                    dir_flag = true
+                } else if f == 'v' {
+                    verbose = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("rm", "unknown option '$a'")
+            }
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.is_empty() && !force {
+        return usage_err("rm", "missing operand")
+    }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < operands.len() {
+        let path: str = operands[idx].clone()
+        if path == "/" || path == "." || path == ".." || path.is_empty() {
+            had_error = true
+            err_text.push("bloodbox: rm: refusing to remove '$path'\n")
+            idx += 1u64
+            continue
+        }
+        if !fs_exists(path) {
+            if !force {
+                had_error = true
+                err_text.push("bloodbox: rm: $path: No such file or directory\n")
+            }
+            idx += 1u64
+            continue
+        }
+        let done: Result<(), str> = if recursive {
+            try {
+                std.sys.Fs.remove_tree(path)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+        } else if fs_is_dir(path) && !dir_flag {
+            .Err("rm: $path: Is a directory".clone())
+        } else {
+            try {
+                std.sys.Fs.remove_os(os_path(path))?
+                .Ok(())
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+        }
+        match done {
+            .Ok(()) => {
+                if verbose {
+                    out.push("removed '$path'\n")
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}
+
+/// `mkdir [-p] [-v] [-m MODE] DIR...`
+priv fn applet_mkdir(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let parents: bool = false
+    let verbose: bool = false
+    let mut_mode: u32 = 0
+    let have_mode: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-p" {
+            parents = true
+        } else if !stop_flags && a == "-v" {
+            verbose = true
+        } else if !stop_flags && a == "-m" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("mkdir", "option requires an argument: '-m'")
+            }
+            match parse_octal_mode(args[i].clone()) {
+                .Some(m) => {
+                    mut_mode = m
+                    have_mode = true
+                }
+                .None => return usage_err("mkdir", "invalid mode '${args[i]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-m") && a.len() > 2u64 {
+            match parse_octal_mode(a[2..].clone()) {
+                .Some(m) => {
+                    mut_mode = m
+                    have_mode = true
+                }
+                .None => return usage_err("mkdir", "invalid mode '${a[2..]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            operands.is_empty()
+        {
+            return usage_err("mkdir", "unknown option '$a'")
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.is_empty() {
+        return usage_err("mkdir", "missing operand")
+    }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < operands.len() {
+        let path: str = operands[idx].clone()
+        let done: Result<(), str> = if parents {
+            try {
+                std.sys.Fs.make_dir_all(path)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+        } else if have_mode {
+            try {
+                std.sys.Fs.create_dir_mode(path, mut_mode)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+        } else {
+            try {
+                std.sys.Fs.create_dir(path)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+        }
+        match done {
+            .Ok(()) => {
+                if verbose {
+                    out.push("mkdir: created directory '$path'\n")
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: mkdir: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}
+
+/// The parent operating on `path` for `rmdir -p` chains.
+priv fn parent_opt(path: str) -> Option<str> {
+    let got: Option<str> = try { .Some(std.path.parent(path)?) } catch {
+        std.NotFound { .. } => .None,
+    }
+    got
+}
+
+/// `rmdir [-p] [-v] DIR...`
+priv fn applet_rmdir(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let parents: bool = false
+    let verbose: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-p" {
+            parents = true
+        } else if !stop_flags && a == "-v" {
+            verbose = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            operands.is_empty()
+        {
+            return usage_err("rmdir", "unknown option '$a'")
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.is_empty() {
+        return usage_err("rmdir", "missing operand")
+    }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < operands.len() {
+        let path: str = operands[idx].clone()
+        let done: Result<(), str> = try {
+            std.sys.Fs.remove_os(os_path(path))?
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+        match done {
+            .Ok(()) => {
+                if verbose {
+                    out.push("removed directory '$path'\n")
+                }
+                if parents {
+                    let cur: str = path.clone()
+                    let stop: bool = false
+                    while !stop {
+                        match parent_opt(cur) {
+                            .Some(par) => {
+                                if par.is_empty() || par == "/" {
+                                    stop = true
+                                } else {
+                                    let gone: Result<(), str> = try {
+                                        std.sys.Fs.remove_os(os_path(par))?
+                                        .Ok(())
+                                    } catch {
+                                        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+                                    }
+                                    match gone {
+                                        .Ok(()) => {
+                                            if verbose {
+                                                out.push("removed directory '$par'\n")
+                                            }
+                                            cur = par
+                                        }
+                                        .Err(_) => stop = true,
+                                    }
+                                }
+                            }
+                            .None => stop = true,
+                        }
+                    }
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: rmdir: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}
+
+/// `touch [-amc] FILE...` (timestamps set to now; `-d` unused).
+priv fn applet_touch(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let no_create: bool = false
+    let atime_only: bool = false
+    let mtime_only: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            a.byte(1) != '-' && operands.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'c' {
+                    no_create = true
+                } else if f == 'a' {
+                    atime_only = true
+                } else if f == 'm' {
+                    mtime_only = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("touch", "unknown option '$a'")
+            }
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.is_empty() {
+        return usage_err("touch", "missing file operand")
+    }
+    let atime: std.sys.FileTime = if mtime_only {
+        std.sys.FileTime.Omit
+    } else {
+        std.sys.FileTime.Now
+    }
+    let mtime: std.sys.FileTime = if atime_only {
+        std.sys.FileTime.Omit
+    } else {
+        std.sys.FileTime.Now
+    }
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < operands.len() {
+        let path: str = operands[idx].clone()
+        if fs_exists(path) {
+            let done: Result<(), str> = try {
+                std.sys.Fs.set_times(path, atime, mtime)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+            match done {
+                .Ok(()) => (),
+                .Err(e) => {
+                    had_error = true
+                    err_text.push("bloodbox: touch: $e\n")
+                }
+            }
+        } else if !no_create {
+            match write_text_or(path, "") {
+                .Ok(()) => (),
+                .Err(e) => {
+                    had_error = true
+                    err_text.push("bloodbox: touch: $e\n")
+                }
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out: "", err: err_text }
+}
+
+/// Parses an octal mode (`755`, `4755`) to its bit value.
+priv fn parse_octal_mode(s: str) -> Option<u32> {
+    if s.is_empty() || s.len() > 4u64 { return .None }
+    let bytes: [u8] = s
+    let value: u32 = 0
+    let zero32: u32 = '0'
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b: u8 = bytes[i]
+        if b < '0' || b > '7' { return .None }
+        value = value * 8u32 + (b.to_u32() - zero32)
+        i += 1u64
+    }
+    .Some(value)
+}
+
+/// `ln [-sfv] TARGET LINKNAME`
+priv fn applet_ln(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let symbolic: bool = false
+    let force: bool = false
+    let verbose: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            a.byte(1) != '-' && operands.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 's' {
+                    symbolic = true
+                } else if f == 'f' {
+                    force = true
+                } else if f == 'v' {
+                    verbose = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("ln", "unknown option '$a'")
+            }
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.len() != 2u64 {
+        return usage_err("ln", "usage: ln [-s] TARGET LINKNAME")
+    }
+    let target: str = operands[0].clone()
+    let linkname: str = operands[1].clone()
+    let dest: str = if fs_is_dir(linkname) {
+        std.path.join(linkname, leaf_name(target))
+    } else {
+        linkname.clone()
+    }
+    if fs_exists(dest) {
+        if force {
+            let gone: Result<(), str> = try {
+                std.sys.Fs.remove_tree(dest)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+            match gone {
+                .Ok(()) => (),
+                .Err(e) => return err_out(1, "bloodbox: ln: $e\n"),
+            }
+        } else {
+            return err_out(1, "bloodbox: ln: $dest: File exists\n")
+        }
+    }
+    let done: Result<(), str> = if symbolic {
+        try {
+            std.sys.Fs.symlink(target, dest)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+    } else {
+        try {
+            std.sys.Fs.link_os(os_path(target), os_path(dest))?
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+    }
+    match done {
+        .Ok(()) => {
+            if verbose {
+                ok_out("'$dest' -> '$target'\n")
+            } else {
+                ok_out("")
+            }
+        }
+        .Err(e) => err_out(1, "bloodbox: ln: $e\n"),
+    }
+}
+
+/// `basename NAME [SUFFIX]`
+priv fn basename_path(name: str, suffix: str) -> str {
+    if name.is_empty() { return "" }
+    let bytes: [u8] = name
+    let mut_end: u64 = bytes.len()
+    while mut_end > 1u64 && bytes[mut_end - 1u64] == '/' {
+        mut_end -= 1u64
+    }
+    let trimmed: str = name[..mut_end].clone()
+    if trimmed == "/" { return "/" }
+    let leaf: str = leaf_name(trimmed)
+    if !suffix.is_empty() && leaf.len() > suffix.len() && leaf.ends_with(suffix) {
+        let cut: u64 = leaf.len() - suffix.len()
+        return leaf[..cut].clone()
+    }
+    leaf
+}
+
+/// `dirname NAME`
+priv fn dirname_path(name: str) -> str {
+    if name.is_empty() { return "." }
+    let bytes: [u8] = name
+    let mut_end: u64 = bytes.len()
+    while mut_end > 1u64 && bytes[mut_end - 1u64] == '/' {
+        mut_end -= 1u64
+    }
+    let trimmed: str = name[..mut_end].clone()
+    match parent_opt(trimmed) {
+        .Some(par) => {
+            if par.is_empty() { "." } else { par }
+        }
+        .None => {
+            if trimmed.starts_with("/") { "/" } else { "." }
+        }
+    }
+}
+
+/// `basename NAME [SUFFIX]` applet.
+priv fn applet_basename(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
+    if args.is_empty() {
+        return usage_err("basename", "missing operand")
+    }
+    if args.len() > 2u64 {
+        return usage_err("basename", "too many arguments")
+    }
+    let suffix: str = if args.len() == 2u64 { args[1].clone() } else { "" }
+    ok_out("${basename_path(args[0].clone(), suffix)}\n")
+}
+
+/// `dirname NAME...` applet.
+priv fn applet_dirname(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
+    if args.is_empty() {
+        return usage_err("dirname", "missing operand")
+    }
+    let out: str = ""
+    let i: u64 = 0
+    while i < args.len() {
+        out.push(dirname_path(args[i].clone()))
+        out.push("\n")
+        i += 1u64
+    }
+    ok_out(out)
+}
+
+/// `find [PATH] [-name GLOB] [-type f|d|l] [-maxdepth N]`
+priv fn applet_find(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let start: str = "."
+    let have_start: bool = false
+    let name_pat: str = ""
+    let type_filter: str = ""
+    let max_depth: u64 = 0
+    let have_max: bool = false
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && (a == "-name" || a == "-type" || a == "-maxdepth") {
+            let kind: str = a.clone()
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("find", "option requires an argument: '$kind'")
+            }
+            let value: str = args[i].clone()
+            if kind == "-name" {
+                name_pat = value
+            } else if kind == "-type" {
+                if value.len() != 1u64 || !(value == "f" || value == "d" || value == "l") {
+                    return usage_err("find", "unknown type '$value'")
+                }
+                type_filter = value
+            } else {
+                match parse_u64_opt(value) {
+                    .Some(v) => {
+                        max_depth = v
+                        have_max = true
+                    }
+                    .None => return usage_err("find", "invalid maxdepth '$value'"),
+                }
+            }
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            a.byte(1) != '-' && have_start == false && a != "-name" &&
+            a != "-type" && a != "-maxdepth"
+        {
+            // A dash-leading first operand is a path only via --.
+            if start == "." && !have_start && a.starts_with("/") {
+                start = a
+                have_start = true
+            } else {
+                return usage_err("find", "unknown option '$a'")
+            }
+        } else if !have_start {
+            start = a
+            have_start = true
+        } else if !stop_flags && a.starts_with("-") {
+            return usage_err("find", "unknown option '$a'")
+        } else {
+            return usage_err("find", "too many arguments")
+        }
+        i += 1u64
+    }
+    let collected: Vec<str> = []
+    match find_collect(start, 0, name_pat, type_filter, max_depth, have_max, mut collected) {
+        .Ok(()) => ok_out(join_lines(collected)),
+        .Err(e) => err_out(1, "bloodbox: find: $e\n"),
+    }
+}
+
+/// Human-readable size (`1023`, `1.5K`, `2.0M`, ...).
+priv fn human_size(n: u64) -> str {
+    if n < 1024u64 { return "$n" }
+    let units: str = "KMGT"
+    let v: f64 = n.to_f64()
+    let mut_f: f64 = v
+    let unit: u64 = 0
+    while mut_f >= 1024.0 && unit < 4u64 {
+        mut_f /= 1024.0
+        unit += 1u64
+    }
+    let num: str = std.text.fmt_f64_fixed(mut_f, 1)
+    let suffix: str = units[unit - 1u64..unit].clone()
+    "$num$suffix"
+}
+
+/// `du [-sh] [PATH...]` (byte totals; `-s` is the only layout).
+priv fn applet_du(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let human: bool = false
+    let paths: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            paths.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 's' {
+                    // only layout
+                } else if f == 'h' {
+                    human = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("du", "unknown option '$a'")
+            }
+        } else {
+            paths.push(a)
+        }
+        i += 1u64
+    }
+    let targets: Vec<str> = if paths.is_empty() { ["."] } else { paths }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < targets.len() {
+        let path: str = targets[idx].clone()
+        match tree_size(path, 0) {
+            .Ok(size) => {
+                let shown: str = if human { human_size(size) } else { "$size" }
+                out.push("$shown\t$path\n")
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: du: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}
+
+/// Default `stat` output for one path.
+priv fn stat_default(path: str, st: std.sys.Stat) -> str {
+    let stamp: str = std.time.format_civil(
+        std.time.utc(st.modified), "%Y-%m-%d %H:%M:%S",
+    )
+    "Path: $path\nSize: ${st.len}\nType: ${kind_word(st.kind)}\nLinks: ${st.nlink}\nInode: ${st.inode}\nModified: $stamp\n"
+}
+
+/// `stat -c FORMAT` expansion (subset: %s %n %F %h %i %y %%;
+/// unknown tokens are an error, never silently dropped).
+priv fn stat_format(fmt: str, path: str, st: std.sys.Stat) -> Result<str, str> {
+    let codes: Vec<std.text.Char> = []
+    for c in fmt.chars() {
+        codes.push(c)
+    }
+    let out: str = ""
+    let i: u64 = 0
+    while i < codes.len() {
+        let c: std.text.Char = codes[i]
+        if c == '%' && i + 1u64 < codes.len() {
+            let d: std.text.Char = codes[i + 1u64]
+            if d == 's' {
+                out.push("${st.len}")
+            } else if d == 'n' {
+                out.push(path)
+            } else if d == 'F' {
+                out.push(kind_word(st.kind))
+            } else if d == 'h' {
+                out.push("${st.nlink}")
+            } else if d == 'i' {
+                out.push("${st.inode}")
+            } else if d == 'y' {
+                out.push(std.time.format_civil(
+                    std.time.utc(st.modified), "%Y-%m-%d %H:%M:%S",
+                ))
+            } else if d == '%' {
+                out.push("%")
+            } else if d == 'b' || d == 'B' {
+                out.push("512")
+            } else {
+                let bad2: str = "%"
+                std.text.push_char(mut bad2, d)
+                return .Err("unknown stat format '$bad2'".clone())
+            }
+            i += 2u64
+            continue
+        }
+        std.text.push_char(mut out, c)
+        i += 1u64
+    }
+    .Ok(out)
+}
+
+/// `stat [-c FORMAT] PATH...`
+priv fn applet_stat(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let fmt: str = ""
+    let have_fmt: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-c" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("stat", "option requires an argument: '-c'")
+            }
+            fmt = args[i].clone()
+            have_fmt = true
+        } else if !stop_flags && a.starts_with("-c") && a.len() > 2u64 {
+            fmt = a[2..].clone()
+            have_fmt = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            operands.is_empty()
+        {
+            return usage_err("stat", "unknown option '$a'")
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.is_empty() {
+        return usage_err("stat", "missing operand")
+    }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < operands.len() {
+        let path: str = operands[idx].clone()
+        match stat_or(path) {
+            .Ok(st) => {
+                if have_fmt {
+                    match stat_format(fmt, path, st) {
+                        .Ok(line) => {
+                            out.push(line)
+                            out.push("\n")
+                        }
+                        .Err(e) => {
+                            had_error = true
+                            err_text.push("bloodbox: stat: $e\n")
+                        }
+                    }
+                } else {
+                    out.push(stat_default(path, st))
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: stat: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}
+
+/// Saturating u64 multiplication.
+priv fn mul_cap(a: u64, b: u64) -> u64 {
+    if a == 0u64 || b == 0u64 { return 0 }
+    if a > std.u64.MAX / b { std.u64.MAX } else { a * b }
+}
+
+/// Parses a dd count: digits with an optional K/M/G suffix.
+priv fn parse_dd_num(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let bytes: [u8] = s
+    let last: u8 = bytes[bytes.len() - 1u64]
+    let mult: u64 = 1
+    let core_end: u64 = bytes.len()
+    if last == 'K' || last == 'M' || last == 'G' {
+        mult = if last == 'K' {
+            1024
+        } else if last == 'M' {
+            1048576
+        } else {
+            1073741824
+        }
+        core_end = bytes.len() - 1u64
+    } else if last == 'B' && bytes.len() > 1u64 {
+        let prev: u8 = bytes[bytes.len() - 2u64]
+        if prev == 'K' || prev == 'M' || prev == 'G' {
+            mult = if prev == 'K' {
+                1024
+            } else if prev == 'M' {
+                1048576
+            } else {
+                1073741824
+            }
+            core_end = bytes.len() - 2u64
+        }
+    }
+    if core_end == 0u64 { return .None }
+    match parse_u64_opt(s[..core_end].clone()) {
+        .Some(v) => .Some(mul_cap(v, mult)),
+        .None => .None,
+    }
+}
+
+/// `dd [if=FILE] [of=FILE] [bs=N] [count=N] [skip=N] [seek=N]
+/// [conv=notrunc]` — whole-file, block-count based.
+priv fn applet_dd(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let if_path: str = ""
+    let of_path: str = ""
+    let bs: u64 = 512
+    let count: u64 = 0
+    let have_count: bool = false
+    let skip_blocks: u64 = 0
+    let seek_blocks: u64 = 0
+    let notrunc: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        let eq: Option<u64> = try { .Some(a.find("=")?) } catch {
+            std.NotFound { .. } => .None,
+        }
+        match eq {
+            .Some(at) => {
+                let key: str = a[..at].clone()
+                let value: str = a[at + 1u64..].clone()
+                if key == "if" {
+                    if_path = value
+                } else if key == "of" {
+                    of_path = value
+                } else if key == "conv" {
+                    if value.contains("notrunc") { notrunc = true }
+                } else if key == "bs" || key == "count" || key == "skip" || key == "seek" {
+                    match parse_dd_num(value) {
+                        .Some(v) => {
+                            if key == "bs" {
+                                if v == 0u64 {
+                                    return usage_err("dd", "bs must be positive")
+                                }
+                                bs = v
+                            } else if key == "count" {
+                                count = v
+                                have_count = true
+                            } else if key == "skip" {
+                                skip_blocks = v
+                            } else {
+                                seek_blocks = v
+                            }
+                        }
+                        .None => return usage_err("dd", "invalid number '$value'"),
+                    }
+                } else {
+                    return usage_err("dd", "unknown operand '$key'")
+                }
+            }
+            .None => return usage_err("dd", "bad operand '$a' (want key=value)"),
+        }
+        i += 1u64
+    }
+    let input: Result<Vec<u8>, str> = if if_path.is_empty() || if_path == "-" {
+        dash_bytes(supplied)
+    } else {
+        try { .Ok(std.sys.Fs.read(if_path)?) } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+    }
+    let data: Vec<u8> = match input {
+        .Ok(d) => d,
+        .Err(e) => return err_out(1, "bloodbox: dd: $e\n"),
+    }
+    let start: u64 = mul_cap(skip_blocks, bs)
+    let from: u64 = if start < data.len() { start } else { data.len() }
+    let want_end: u64 = if have_count {
+        let cap_end: u64 = mul_cap(count, bs)
+        if cap_end > data.len() - from { data.len() } else { from + cap_end }
+    } else {
+        data.len()
+    }
+    let picked: Vec<u8> = data.slice(from, want_end)
+    if of_path.is_empty() {
+        return ok_out(std.text.from_utf8_lossy(picked.view_of()))
+    }
+    let seek_off: u64 = mul_cap(seek_blocks, bs)
+    let base: Vec<u8> = if notrunc && fs_exists(of_path) {
+        let prior_res: Result<Vec<u8>, str> = try {
+            .Ok(std.sys.Fs.read(of_path)?)
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+        match prior_res {
+            .Ok(b) => b,
+            .Err(e) => return err_out(1, "bloodbox: dd: $e\n"),
+        }
+    } else {
+        []
+    }
+    let combined: Vec<u8> = base
+    if combined.len() < seek_off {
+        combined.resize_u8(seek_off, 0)
+    }
+    let pos: u64 = seek_off
+    let k: u64 = 0
+    while k < picked.len() {
+        if pos + k < combined.len() {
+            combined[pos + k] = picked[k]
+        } else {
+            combined.push(picked[k])
+        }
+        k += 1u64
+    }
+    match write_bytes_or(of_path, combined) {
+        .Ok(()) => ok_out(""),
+        .Err(e) => err_out(1, "bloodbox: dd: $e\n"),
+    }
+}
+
+/// `cmp [-s] FILE1 FILE2` (`-` is stdin; silent on equality).
+priv fn applet_cmp(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    let silent: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-s" {
+            silent = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            operands.is_empty()
+        {
+            return usage_err("cmp", "unknown option '$a'")
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.len() != 2u64 {
+        return usage_err("cmp", "usage: cmp [-s] FILE1 FILE2")
+    }
+    let read_one: str = operands[0].clone()
+    let read_two: str = operands[1].clone()
+    let bytes_one: Result<Vec<u8>, str> = if read_one == "-" {
+        dash_bytes(supplied)
+    } else {
+        try { .Ok(std.sys.Fs.read(read_one)?) } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+    }
+    let bytes_two: Result<Vec<u8>, str> = if read_two == "-" {
+        dash_bytes(supplied)
+    } else {
+        try { .Ok(std.sys.Fs.read(read_two)?) } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+    }
+    let first: Vec<u8> = match bytes_one {
+        .Ok(b) => b,
+        .Err(e) => return err_out(2, "bloodbox: cmp: $e\n"),
+    }
+    let second: Vec<u8> = match bytes_two {
+        .Ok(b) => b,
+        .Err(e) => return err_out(2, "bloodbox: cmp: $e\n"),
+    }
+    let common: u64 = if first.len() < second.len() { first.len() } else { second.len() }
+    let diff_at: u64 = common
+    let k: u64 = 0
+    while k < common {
+        if first[k] != second[k] {
+            diff_at = k
+            break
+        }
+        k += 1u64
+    }
+    if diff_at == common && first.len() == second.len() {
+        err_out(0, "")
+    } else if silent {
+        err_out(1, "")
+    } else {
+        let upto: u64 = if diff_at < first.len() { diff_at } else { first.len() }
+        let line_no: u64 = 1u64
+        let j: u64 = 0
+        while j < upto {
+            if first[j] == '\n' { line_no += 1u64 }
+            j += 1u64
+        }
+        err_out(
+            1,
+            "bloodbox: cmp: $read_one $read_two differ: byte ${diff_at + 1u64}, line $line_no\n",
+        )
+    }
+}
+
+/// Unary test operators (`-e`, `-f`, `-z`, ...).
+priv fn test_unary(op: str, arg: str) -> Result<bool, str> needs { std.sys.Fs } {
+    if op == "-z" { return .Ok(arg.is_empty()) }
+    if op == "-n" { return .Ok(!arg.is_empty()) }
+    if op == "-e" { return .Ok(follow_stat(arg).is_some()) }
+    if op == "-f" || op == "-d" || op == "-s" {
+        return match follow_stat(arg) {
+            .Some(st) => {
+                if op == "-f" {
+                    .Ok(st.kind == std.sys.FileKind.File)
+                } else if op == "-d" {
+                    .Ok(st.kind == std.sys.FileKind.Dir)
+                } else {
+                    .Ok(st.len > 0u64)
+                }
+            }
+            .None => .Ok(false),
+        }
+    }
+    if op == "-L" || op == "-h" {
+        return match stat_or(arg) {
+            .Ok(st) => .Ok(st.kind == std.sys.FileKind.Symlink),
+            .Err(_) => .Ok(false),
+        }
+    }
+    if op == "-r" || op == "-w" || op == "-x" {
+        return match follow_stat(arg) {
+            .Some(st) => {
+                if st.mode == 0u16 {
+                    .Ok(op != "-x")
+                } else if op == "-r" {
+                    .Ok(st.mode & 292 != 0)
+                } else if op == "-w" {
+                    .Ok(st.mode & 146 != 0)
+                } else {
+                    .Ok(st.mode & 73 != 0)
+                }
+            }
+            .None => .Ok(false),
+        }
+    }
+    .Err("unknown unary operator '$op'".clone())
+}
+
+/// Binary test operators (strings and integers).
+priv fn test_binary(a: str, op: str, b: str) -> Result<bool, str> {
+    if op == "=" || op == "==" { return .Ok(a == b) }
+    if op == "!=" { return .Ok(a != b) }
+    if op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" ||
+        op == "-gt" || op == "-ge"
+    {
+        let na: Option<i64> = parse_i64_opt(a)
+        let nb: Option<i64> = parse_i64_opt(b)
+        match na {
+            .Some(x) => {
+                match nb {
+                    .Some(y) => {
+                        if op == "-eq" { return .Ok(x == y) }
+                        if op == "-ne" { return .Ok(x != y) }
+                        if op == "-lt" { return .Ok(x < y) }
+                        if op == "-le" { return .Ok(x <= y) }
+                        if op == "-gt" { return .Ok(x > y) }
+                        return .Ok(x >= y)
+                    }
+                    .None => return .Err("integer expression expected: '$b'".clone()),
+                }
+            }
+            .None => return .Err("integer expression expected: '$a'".clone()),
+        }
+    }
+    .Err("unknown binary operator '$op'".clone())
+}
+
+/// Recursive `test` expression evaluator (`!`, `-a`, `-o`,
+/// parentheses; `-a` binds tighter than `-o`).
+priv fn test_eval(tokens: Vec<str>) -> Result<bool, str> needs { std.sys.Fs } {
+    if tokens.is_empty() { return .Ok(false) }
+    if tokens.len() >= 2u64 && tokens[0] == "(" &&
+        tokens[tokens.len() - 1u64] == ")"
+    {
+        let inner: Vec<str> = tokens.slice(1, tokens.len() - 1u64)
+        return test_eval(inner)
+    }
+    if tokens.len() == 1u64 {
+        return .Ok(!tokens[0].is_empty())
+    }
+    if tokens[0] == "!" {
+        let rest: Vec<str> = tokens.slice(1, tokens.len())
+        return match test_eval(rest) {
+            .Ok(v) => .Ok(!v),
+            .Err(e) => .Err(e),
+        }
+    }
+    let or_at: i64 = -1
+    let i: u64 = 1
+    while i < tokens.len() {
+        if tokens[i] == "-o" {
+            or_at = i.to_i64()
+            break
+        }
+        i += 1u64
+    }
+    if or_at >= 0i64 {
+        let at: u64 = or_at.to_u64()
+        let left: Vec<str> = tokens.slice(0, at)
+        let right: Vec<str> = tokens.slice(at + 1u64, tokens.len())
+        let lv: bool = match test_eval(left) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        if lv { return .Ok(true) }
+        return test_eval(right)
+    }
+    let and_at: i64 = -1
+    let j: u64 = 1
+    while j < tokens.len() {
+        if tokens[j] == "-a" {
+            and_at = j.to_i64()
+            break
+        }
+        j += 1u64
+    }
+    if and_at >= 0i64 {
+        let at: u64 = and_at.to_u64()
+        let left: Vec<str> = tokens.slice(0, at)
+        let right: Vec<str> = tokens.slice(at + 1u64, tokens.len())
+        let lv: bool = match test_eval(left) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        if !lv { return .Ok(false) }
+        return test_eval(right)
+    }
+    if tokens.len() == 2u64 {
+        return test_unary(tokens[0].clone(), tokens[1].clone())
+    }
+    if tokens.len() == 3u64 {
+        return test_binary(tokens[0].clone(), tokens[1].clone(), tokens[2].clone())
+    }
+    .Err("bad test expression")
+}
+
+/// `test EXPR` / `[ EXPR ]` (exit 0 true, 1 false, 2 error).
+priv fn applet_test(
+    name: str, args: Vec<str>, supplied: Option<Vec<u8>>,
+) -> Outcome
+needs { std.sys.Fs } {
+    let tokens: Vec<str> = args.clone()
+    if name == "[" {
+        if tokens.is_empty() || tokens[tokens.len() - 1u64] != "]" {
+            return err_out(2, "bloodbox: [: missing ']'\n")
+        }
+        tokens = tokens.slice(0, tokens.len() - 1u64)
+    }
+    match test_eval(tokens) {
+        .Ok(true) => err_out(0, ""),
+        .Ok(false) => err_out(1, ""),
+        .Err(e) => err_out(2, "bloodbox: test: $e\n"),
+    }
+}
+
+/// Permission bits contributed by one symbolic-chmod letter
+/// run (`rwxX` within one class, before shifting).
+priv fn chmod_perm_bits(perms: str) -> Result<u32, str> {
+    let bits: u32 = 0
+    let i: u64 = 0
+    let bytes: [u8] = perms
+    while i < bytes.len() {
+        let b: u8 = bytes[i]
+        if b == 'r' {
+            bits |= 4u32
+        } else if b == 'w' {
+            bits |= 2u32
+        } else if b == 'x' || b == 'X' {
+            bits |= 1u32
+        } else if b == 's' || b == 't' {
+            // setuid/setgid/sticky bits are accepted and ignored
+        } else {
+            return .Err("chmod: invalid permission '${perms}'".clone())
+        }
+        i += 1u64
+    }
+    .Ok(bits)
+}
+
+/// Computes a chmod mode from an octal or symbolic spec.
+priv fn parse_chmod_mode(spec: str, current: u32) -> Result<u32, str> {
+    match parse_octal_mode(spec) {
+        .Some(v) => return .Ok(v),
+        .None => (),
+    }
+    if spec.is_empty() {
+        return .Err("chmod: empty mode")
+    }
+    let mode: u32 = current
+    for clause in spec.split(",") {
+        if clause.is_empty() {
+            return .Err("chmod: empty clause in '$spec'".clone())
+        }
+        let bytes: [u8] = clause
+        let who_end: u64 = 0
+        let scanning: bool = true
+        while scanning && who_end < bytes.len() {
+            let b: u8 = bytes[who_end]
+            if b == 'u' || b == 'g' || b == 'o' || b == 'a' {
+                who_end += 1u64
+            } else {
+                scanning = false
+            }
+        }
+        if who_end >= bytes.len() {
+            return .Err("chmod: missing operator in '$clause'".clone())
+        }
+        let op: u8 = bytes[who_end]
+        if op != '+' && op != '-' && op != '=' {
+            return .Err("chmod: invalid operator in '$clause'".clone())
+        }
+        let perms: str = clause[who_end + 1u64..].clone()
+        let pbits: u32 = match chmod_perm_bits(perms) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        let who: str = if who_end == 0u64 { "a" } else { clause[..who_end].clone() }
+        let classes: Vec<u32> = []
+        if who.contains("a") {
+            classes.push(6)
+            classes.push(3)
+            classes.push(0)
+        } else {
+            if who.contains("u") { classes.push(6) }
+            if who.contains("g") { classes.push(3) }
+            if who.contains("o") { classes.push(0) }
+        }
+        let ci: u64 = 0
+        while ci < classes.len() {
+            let shift: u32 = classes[ci]
+            let class_mask: u32 = 7u32 << shift
+            let class_bits: u32 = pbits << shift
+            if op == '+' {
+                mode |= class_bits
+            } else if op == '-' {
+                mode = mode ^ (mode & class_bits)
+            } else {
+                mode = (mode ^ (mode & class_mask)) | class_bits
+            }
+            ci += 1u64
+        }
+    }
+    .Ok(mode & 4095u32)
+}
+
+/// Four-digit octal rendering of a mode.
+priv fn format_octal4(mode: u32) -> str {
+    let out: str = ""
+    let shift: u32 = 0
+    let zero32: u32 = '0'
+    let ci: u64 = 0
+    while ci < 4u64 {
+        let digit: u32 = (mode >> (9u32 - shift)) & 7u32
+        let dc: std.text.Char = std.text.Char(digit + zero32)
+        std.text.push_char(mut out, dc)
+        shift += 3u32
+        ci += 1u64
+    }
+    out
+}
+
+/// Applies `spec` to one path; returns the new mode rendered.
+priv fn chmod_one(path: str, spec: str) -> Result<u32, str> needs { std.sys.Fs } {
+    let st: std.sys.Stat = match follow_stat(path) {
+        .Some(s) => s,
+        .None => match stat_or(path) {
+            .Ok(s) => s,
+            .Err(e) => return .Err(e),
+        },
+    }
+    let new_mode: u32 = match parse_chmod_mode(spec, st.mode.to_u32()) {
+        .Ok(m) => m,
+        .Err(e) => return .Err(e),
+    }
+    let opened: Option<std.os.Fd> = try {
+        .Some(std.sys.Fs.open(path, std.sys.OpenHow.ReadWrite)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let fd: std.os.Fd = match opened {
+        .Some(f) => f,
+        .None => {
+            let ro: Result<std.os.Fd, str> = try {
+                .Ok(std.sys.Fs.open(path, std.sys.OpenHow.Read)?)
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+            match ro {
+                .Ok(f2) => f2,
+                .Err(e) => return .Err(e),
+            }
+        }
+    }
+    let applied: Result<(), str> = try {
+        std.sys.set_file_mode(fd, new_mode)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    std.sys.Fs.close_quiet(move fd)
+    match applied {
+        .Ok(()) => .Ok(new_mode),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// Recursive chmod over a tree.
+priv fn chmod_tree(
+    path: str, spec: str, recursive: bool, verbose: bool,
+    mut out: str, depth: u64,
+) -> Result<(), str>
+needs { std.sys.Fs } {
+    if depth > MAX_TREE_DEPTH {
+        return .Err("chmod: maximum depth exceeded")
+    }
+    match chmod_one(path, spec) {
+        .Ok(new_mode) => {
+            if verbose {
+                out.push("$path: mode set to ${format_octal4(new_mode)}\n")
+            }
+        }
+        .Err(e) => return .Err(e),
+    }
+    if !recursive { return .Ok(()) }
+    let st: std.sys.Stat = match stat_or(path) {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    }
+    if st.kind != std.sys.FileKind.Dir { return .Ok(()) }
+    let entries_res: Result<Vec<std.sys.DirEntry>, str> = try {
+        .Ok(std.sys.Fs.list(path)?)
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    let entries: Vec<std.sys.DirEntry> = match entries_res {
+        .Ok(list) => list,
+        .Err(e) => return .Err(e),
+    }
+    let idx: u64 = 0
+    while idx < entries.len() {
+        let child: str = std.path.join(path, entries[idx].name.clone())
+        match chmod_tree(child, spec, recursive, verbose, mut out, depth + 1u64) {
+            .Ok(()) => (),
+            .Err(e) => return .Err(e),
+        }
+        idx += 1u64
+    }
+    .Ok(())
+}
+
+/// `chmod [-Rv] MODE FILE...` (octal or symbolic modes;
+/// setuid/setgid/sticky letters accepted but not applied).
+priv fn applet_chmod(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let recursive: bool = false
+    let verbose: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
+            a.byte(1) != '-' && operands.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'R' {
+                    recursive = true
+                } else if f == 'v' {
+                    verbose = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("chmod", "unknown option '$a'")
+            }
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.len() < 2u64 {
+        return usage_err("chmod", "missing operand (want MODE FILE...)")
+    }
+    let spec: str = operands[0].clone()
+    // Validate the spec shape early against a zero mode.
+    match parse_chmod_mode(spec, 0) {
+        .Ok(_) => (),
+        .Err(e) => return err_out(1, "bloodbox: $e\n"),
+    }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 1
+    while idx < operands.len() {
+        let path: str = operands[idx].clone()
+        match chmod_tree(path, spec, recursive, verbose, mut out, 0) {
+            .Ok(()) => (),
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: chmod: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out, err: err_text }
+}

@@ -1,0 +1,66 @@
+# https://taskfile.dev
+
+version: "3"
+
+vars:
+  BLOOD: '{{default "blood" .BLOOD_BIN}}'
+  BIN_DIR: bin
+  BIN: '{{.BIN_DIR}}/bloodbox'
+
+tasks:
+  default: [{ task: build }]
+
+  build:
+    desc: Build the binary with blood
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - "{{.BLOOD}} build -o {{.BIN}} ."
+    generates:
+      - "{{.BIN}}"
+
+  build-static:
+    desc: >-
+      Build a fully static musl binary (needs a musl
+      development sysroot or BLOOD_MUSL_SYSROOT; on
+      Arch, /usr/lib/musl is auto-detected)
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - >-
+        if [ -z "${BLOOD_MUSL_SYSROOT:-}" ] &&
+        [ -f /usr/lib/musl/lib/crt1.o ] &&
+        [ -f /usr/lib/musl/lib/libc.a ] &&
+        [ -f /usr/lib/musl/include/stdlib.h ];
+        then export BLOOD_MUSL_SYSROOT=/usr/lib/musl;
+        fi;
+        "{{.BLOOD}}" build --target x86_64-unknown-linux-musl
+        -o {{.BIN_DIR}}/bloodbox-static .
+    sources:
+      - '**/*.blood'
+    generates:
+      - "{{.BIN_DIR}}/bloodbox-static"
+
+  test:
+    desc: Run the blood test suites
+    cmds:
+      - "{{.BLOOD}} test"
+
+  check:
+    desc: Type-check (and ownership-check) the package
+    cmds:
+      - "{{.BLOOD}} check"
+
+  lint:
+    desc: Lint the package
+    cmds:
+      - "{{.BLOOD}} lint"
+
+  run:
+    desc: Run the built binary (args after -- pass through)
+    deps: [build]
+    cmds:
+      - ./{{.BIN}} {{.CLI_ARGS}}
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - rm -rf {{.BIN_DIR}} .blood

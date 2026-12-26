@@ -1,0 +1,197 @@
+namespace bloodbox
+
+test "registry.Main.Every applet dispatches" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let failures: str = ""
+        for name in applet_names() {
+            let o: Outcome = run_applet(name, ["--help"], .None)
+            if o.code == 127u8 {
+                failures.push("$name ")
+            }
+        }
+        assert failures == ""
+        assert applet_names().len() == 56u64
+        assert root_help().contains("--list")
+        assert applet_help("grep").contains("PATTERN")
+        assert applet_help("nope") == ""
+    }
+}
+
+test "text_wrappers.Main.Cat tac rev head tail" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/a.txt", "one\ntwo\nthree\n")?
+        let cat = run_applet("cat", ["/a.txt"], .None)
+        assert cat.out == "one\ntwo\nthree\n"
+        let numbered = run_applet("cat", ["-n", "/a.txt"], .None)
+        assert numbered.out.contains("two")
+        assert numbered.out.contains("1\tone\n")
+        let tac = run_applet("tac", ["/a.txt"], .None)
+        assert tac.out == "three\ntwo\none\n"
+        let rev = run_applet("rev", [], .Some(std.bytes.of_str("abc\nxy\n")))
+        assert rev.out == "cba\nyx\n"
+        let head = run_applet("head", ["-n", "2", "/a.txt"], .None)
+        assert head.out == "one\ntwo\n"
+        let head_num = run_applet("head", ["-1", "/a.txt"], .None)
+        assert head_num.out == "one\n"
+        let tail = run_applet("tail", ["-n", "1", "/a.txt"], .None)
+        assert tail.out == "three\n"
+        let tail_bytes = run_applet("tail", ["-c", "3", "/a.txt"], .None)
+        assert tail_bytes.out == "ee\n"
+        let missing = run_applet("cat", ["/nope"], .None)
+        assert missing.code == 1u8
+    }
+}
+
+test "text_wrappers.Main.Wc cut tr sort uniq" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/a.txt", "one two\nthree\n")?
+        std.sys.write_text("/b.txt", "four\n")?
+        let wc = run_applet("wc", ["/a.txt"], .None)
+        assert wc.out == "2 3 14 /a.txt\n"
+        let wc_both = run_applet("wc", ["/a.txt", "/b.txt"], .None)
+        assert wc_both.out.contains("total")
+        assert wc_both.out.contains("3 4 19 total")
+        let wc_lines = run_applet("wc", ["-l"], .Some(std.bytes.of_str("x\ny\n")))
+        assert wc_lines.out == "2\n"
+        let cut = run_applet(
+            "cut", ["-d", ":", "-f", "2"], .Some(std.bytes.of_str("a:b:c\n")),
+        )
+        assert cut.out == "b\n"
+        let cut_chars = run_applet(
+            "cut", ["-c", "2-3"], .Some(std.bytes.of_str("abcd\n")),
+        )
+        assert cut_chars.out == "bc\n"
+        let cut_bad = run_applet("cut", ["-f", "zz"], .Some(std.bytes.of_str("a\n")))
+        assert cut_bad.code == 1u8
+        let translated = run_applet(
+            "tr", ["a-c", "x-z"], .Some(std.bytes.of_str("abcabd\n")),
+        )
+        assert translated.out == "xyzxyd\n"
+        let deleted = run_applet(
+            "tr", ["-d", "a-c"], .Some(std.bytes.of_str("abcabd\n")),
+        )
+        assert deleted.out == "d\n"
+        let sorted = run_applet(
+            "sort", ["-rn"], .Some(std.bytes.of_str("1\n10\n2\n")),
+        )
+        assert sorted.out == "10\n2\n1\n"
+        let uniq_out = run_applet("uniq", ["/a.txt", "/u.txt"], .None)
+        assert uniq_out.code == 0u8
+        assert uniq_out.out == ""
+        assert std.sys.Fs.read_text("/u.txt")? == "one two\nthree\n"
+        let uniq_count = run_applet(
+            "uniq", ["-c"], .Some(std.bytes.of_str("a\na\nb\n")),
+        )
+        assert uniq_count.out == "2 a\n1 b\n"
+    }
+}
+
+test "text_wrappers.Main.Grep codes sed tee" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/g.txt", "alpha\nbeta\nalphabet\n")?
+        let hit = run_applet("grep", ["alpha", "/g.txt"], .None)
+        assert hit.code == 0u8
+        assert hit.out == "alpha\nalphabet\n"
+        let numbered = run_applet("grep", ["-n", "beta", "/g.txt"], .None)
+        assert numbered.out == "2:beta\n"
+        let counted = run_applet("grep", ["-c", "alpha", "/g.txt"], .None)
+        assert counted.out == "/g.txt:2\n"
+        let quiet_hit = run_applet("grep", ["-q", "alpha", "/g.txt"], .None)
+        assert quiet_hit.code == 0u8
+        assert quiet_hit.out == ""
+        let miss = run_applet("grep", ["zzz", "/g.txt"], .None)
+        assert miss.code == 1u8
+        let bad_file = run_applet("grep", ["x", "/nope"], .None)
+        assert bad_file.code == 2u8
+        let inverted = run_applet(
+            "grep", ["-v", "alpha"], .Some(std.bytes.of_str("alpha\nbeta\n")),
+        )
+        assert inverted.out == "beta\n"
+        let sedded = run_applet(
+            "sed", ["s/l/L/g"], .Some(std.bytes.of_str("hello\n")),
+        )
+        assert sedded.out == "heLLo\n"
+        let sed_quiet = run_applet(
+            "sed", ["-n", "s/l/L/p"], .Some(std.bytes.of_str("hello\nxyz\n")),
+        )
+        assert sed_quiet.out == "heLlo\n"
+        let sed_bad = run_applet("sed", ["y/a/b/"], .Some(std.bytes.of_str("a\n")))
+        assert sed_bad.code == 1u8
+        let teed = run_applet(
+            "tee", ["/tee.txt"], .Some(std.bytes.of_str("payload")),
+        )
+        assert teed.code == 0u8
+        assert teed.out == "payload"
+        assert std.sys.Fs.read_text("/tee.txt")? == "payload"
+        let appended = run_applet(
+            "tee", ["-a", "/tee.txt"], .Some(std.bytes.of_str("+more")),
+        )
+        assert appended.code == 0u8
+        assert std.sys.Fs.read_text("/tee.txt")? == "payload+more"
+    }
+}
+
+test "text_wrappers.Main.Strings xxd base64 printf seq yes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let strings = run_applet(
+            "strings", ["-n", "3"], .Some(std.bytes.of_str("ab\u{1}cdef\u{2}xy\n")),
+        )
+        assert strings.out == "cdef\n"
+        let xxd_plain = run_applet(
+            "xxd", ["-p"], .Some(std.bytes.of_str("hi")),
+        )
+        assert xxd_plain.out == "6869\n"
+        let xxd_skip = run_applet(
+            "xxd", ["-p", "-s", "2", "-l", "2"], .Some(std.bytes.of_str("abcdef")),
+        )
+        assert xxd_skip.out == "6364\n"
+        let encoded = run_applet(
+            "base64", [], .Some(std.bytes.of_str("foobar")),
+        )
+        assert encoded.out == "Zm9vYmFy\n"
+        let decoded = run_applet(
+            "base64", ["-d"], .Some(std.bytes.of_str("Zm9vYmFy\n")),
+        )
+        assert decoded.out == "foobar"
+        let decode_bad = run_applet(
+            "base64", ["-d"], .Some(std.bytes.of_str("!!")),
+        )
+        assert decode_bad.code == 1u8
+        let printed = run_applet("printf", ["%s=%03d\n", "n", "7"], .None)
+        assert printed.out == "n=007\n"
+        let printed_missing = run_applet("printf", [], .None)
+        assert printed_missing.code == 1u8
+        let seqd = run_applet("seq", ["3"], .None)
+        assert seqd.out == "1\n2\n3\n"
+        let seq_down = run_applet("seq", ["5", "-2", "1"], .None)
+        assert seq_down.out == "5\n3\n1\n"
+        let seq_padded = run_applet("seq", ["-w", "8", "10"], .None)
+        assert seq_padded.out == "08\n09\n10\n"
+        let seq_bad = run_applet("seq", ["a"], .None)
+        assert seq_bad.code == 1u8
+        let yessed = run_applet("yes", ["ha"], .None)
+        assert yessed.code == 0u8
+        assert wc_counts(yessed.out).0 == 10000u64
+        assert yessed.out.starts_with("ha\n")
+    }
+}
+
+test "core_wrappers.Main.Sleep basename dirname via dispatch" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let slept = run_applet("sleep", ["0s"], .None)
+        assert slept.code == 0u8
+        let base = run_applet("basename", ["/a/b/c.txt", ".txt"], .None)
+        assert base.out == "c\n"
+        let dir = run_applet("dirname", ["/a/b/c", "file"], .None)
+        assert dir.out == "/a/b\n.\n"
+        let who = run_applet("date", ["+%s"], .None)
+        assert who.out == "0\n"
+        std.sys.write_text("/a.txt", "one two\nthree\n")?
+        let du_human = run_applet("du", ["-h", "/a.txt"], .None)
+        assert du_human.code == 0u8
+        assert du_human.out == "14\t/a.txt\n"
+        let linked = run_applet("ln", ["-s", "/a.txt", "/link1"], .None)
+        assert linked.code == 0u8
+        assert std.sys.Fs.read_link("/link1")? == "/a.txt"
+    }
+}

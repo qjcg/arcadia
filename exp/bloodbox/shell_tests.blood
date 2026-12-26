@@ -1,0 +1,149 @@
+namespace bloodbox
+
+priv fn word_at(tokens: Vec<ShToken>, i: u64) -> str {
+    match tokens[i].clone() {
+        .Word(w) => w,
+        _ => "<op>",
+    }
+}
+
+test "sh_tokenize.Main.Words quotes operators comments" {
+    let t1: Vec<ShToken> = match sh_tokenize("echo  hello   world") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert t1.len() == 3u64
+    assert word_at(t1, 0) == "echo"
+    assert word_at(t1, 2) == "world"
+    let t2: Vec<ShToken> = match sh_tokenize("echo 'a b' \"c d\"") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert t2.len() == 3u64
+    assert word_at(t2, 1) == "a b"
+    assert word_at(t2, 2) == "c d"
+    let t3: Vec<ShToken> = match sh_tokenize("echo hi>f") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert t3.len() == 4u64
+    assert word_at(t3, 1) == "hi"
+    assert word_at(t3, 3) == "f"
+    let t4: Vec<ShToken> = match sh_tokenize("echo a>>b") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    match t4[2].clone() {
+        .GtGt => assert true,
+        _ => assert false,
+    }
+    let t5: Vec<ShToken> = match sh_tokenize("echo hi # comment") {
+        .Ok(t) => t,
+        .Err(_) => [],
+    }
+    assert t5.len() == 2u64
+    match sh_tokenize("echo 'oops") {
+        .Err(e) => assert e.contains("unterminated"),
+        .Ok(_) => assert false,
+    }
+}
+
+test "sh_exec_line.Main.Pipes sequences redirects exit" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let simple = sh_exec_line("echo hello", .None)
+        assert simple.code == 0u8
+        assert simple.out == "hello\n"
+        let seq = sh_exec_line("echo a; echo b", .None)
+        assert seq.out == "a\nb\n"
+        let piped = sh_exec_line("echo hello | tr a-z A-Z", .None)
+        assert piped.out == "HELLO\n"
+        let piped_grep = sh_exec_line("echo hi | grep zzz", .None)
+        assert piped_grep.code == 1u8
+        let redir = sh_exec_line("echo data > /out.txt", .None)
+        assert redir.code == 0u8
+        assert redir.out == ""
+        assert std.sys.Fs.read_text("/out.txt")? == "data\n"
+        let appended = sh_exec_line("echo more >> /out.txt", .None)
+        assert appended.code == 0u8
+        assert std.sys.Fs.read_text("/out.txt")? == "data\nmore\n"
+        let read_back = sh_exec_line("cat < /out.txt", .None)
+        assert read_back.out == "data\nmore\n"
+        let exited = sh_exec_line("echo a; exit 3; echo b", .None)
+        assert exited.code == 3u8
+        assert exited.out == "a\n"
+        assert exited.exited
+        let unknown = sh_exec_line("frobnicate x", .None)
+        assert unknown.code == 127u8
+        let cd = sh_exec_line("cd /tmp", .None)
+        assert cd.code == 1u8
+        assert cd.err.contains("cd")
+        let empty = sh_exec_line("# just a comment", .None)
+        assert empty.code == 0u8
+        assert empty.out == ""
+        let printf_line = sh_exec_line("printf '%s-%s\\n' x y", .None)
+        assert printf_line.out == "x-y\n"
+    }
+}
+
+test "applet_sh.Main.Script file stdin and -c" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/script.sh", "echo fromscript\n")?
+        let from_file = applet_sh(["/script.sh"], .None)
+        assert from_file.code == 0u8
+        assert from_file.out == "fromscript\n"
+        let from_stdin = applet_sh([], .Some(std.bytes.of_str("echo piped\n")))
+        assert from_stdin.out == "piped\n"
+        let dash_c = applet_sh(["-c", "echo one\necho two"], .None)
+        assert dash_c.out == "one\ntwo\n"
+        let missing = applet_sh(["/nope.sh"], .None)
+        assert missing.code == 1u8
+    }
+}
+
+test "xargs_applet.Main.Batching defaults failures" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let words: Vec<str> = xargs_words("a b\nc\nd e\n", false)
+        assert words.len() == 5u64
+        let nul_words: Vec<str> = xargs_words("a\0b c\0", true)
+        assert nul_words.len() == 2u64
+        assert nul_words[1] == "b c"
+        let all = applet_xargs(["echo"], .Some(std.bytes.of_str("a b\nc\n")))
+        assert all.code == 0u8
+        assert all.out == "a b c\n"
+        let per_item = applet_xargs(
+            ["-n", "1", "echo"], .Some(std.bytes.of_str("a b\nc\n")),
+        )
+        assert per_item.out == "a\nb\nc\n"
+        let defaulted = applet_xargs([], .Some(std.bytes.of_str("x y\n")))
+        assert defaulted.out == "x y\n"
+        let fixed = applet_xargs(
+            ["echo", "pre"], .Some(std.bytes.of_str("x y\n")),
+        )
+        assert fixed.out == "pre x y\n"
+        let failed = applet_xargs(["false"], .Some(std.bytes.of_str("x\n")))
+        assert failed.code == 123u8
+        let unknown = applet_xargs(["nope"], .Some(std.bytes.of_str("x\n")))
+        assert unknown.code == 127u8
+    }
+}
+
+test "dispatch.Main.Applets via run_applet with pipeline input" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let counted = run_applet(
+            "wc", ["-l"], .Some(std.bytes.of_str("a\nb\nc\n")),
+        )
+        assert counted.code == 0u8
+        assert counted.out == "3\n"
+        let sorted = run_applet(
+            "sort", [], .Some(std.bytes.of_str("b\na\n")),
+        )
+        assert sorted.out == "a\nb\n"
+        let helped = run_applet("wc", ["--help"], .None)
+        assert helped.code == 0u8
+        assert helped.out.contains("wc")
+        let bracket = run_applet("[", ["-n", "x", "]"], .None)
+        assert bracket.code == 0u8
+        let file_test = run_applet("test", ["-h", "/etc/hosts"], .None)
+        assert file_test.code == 0u8 || file_test.code == 1u8
+    }
+}

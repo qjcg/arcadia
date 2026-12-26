@@ -1,0 +1,327 @@
+// Shared plumbing for every applet: argument and number
+// parsing, stdin/file slurping, and small text helpers.
+// Applets are pure where it counts (text.blood) and only
+// touch services through the helpers here.
+namespace bloodbox
+
+/// Parses a u64, or `.None` when malformed or overflowing.
+priv fn parse_u64_opt(s: str) -> Option<u64> {
+    let v: Option<u64> = try { .Some(std.num.parse_u64(s)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    v
+}
+
+/// Parses an i64, or `.None` when malformed or overflowing.
+priv fn parse_i64_opt(s: str) -> Option<i64> {
+    let v: Option<i64> = try { .Some(std.num.parse_i64(s)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    v
+}
+
+/// Parses a u64 with a fallback default.
+priv fn parse_u64_or(s: str, fallback: u64) -> u64 {
+    match parse_u64_opt(s) {
+        .Some(v) => v,
+        .None => fallback,
+    }
+}
+
+/// A usage-error outcome: message on stderr, exit code 1.
+priv fn usage_err(applet: str, msg: str) -> Outcome {
+    err_out(1, "bloodbox: $applet: $msg\n")
+}
+
+/// An io-error outcome naming `path`.
+priv fn io_err(applet: str, path: str, kind: std.sys.IoKind) -> Outcome {
+    let m: str = std.sys.IoKind.message(kind)
+    err_out(1, "bloodbox: $applet: $path: $m\n")
+}
+
+/// Formats an io failure as `path: message` (for Result errs).
+priv fn io_message(path: str, kind: std.sys.IoKind) -> str {
+    let m: str = std.sys.IoKind.message(kind)
+    "$path: $m"
+}
+
+/// Whether anything stands at `path`, false on any io error.
+priv fn fs_exists(path: str) -> bool needs { std.sys.Fs } {
+    let ex: bool = try { std.sys.Fs.exists(path)? } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ex
+}
+
+/// Whether `path` names a directory (link itself), false on error.
+priv fn fs_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let isd: bool = try { std.sys.Fs.stat(path)?.kind == std.sys.FileKind.Dir } catch {
+        std.sys.IoError { .. } => false,
+    }
+    isd
+}
+
+/// Whether `path` names a regular file (link itself).
+priv fn fs_is_file(path: str) -> bool needs { std.sys.Fs } {
+    let isf: bool = try { std.sys.Fs.stat(path)?.kind == std.sys.FileKind.File } catch {
+        std.sys.IoError { .. } => false,
+    }
+    isf
+}
+
+/// Reads all of stdin as bytes, or an error message.
+priv fn read_stdin_bytes() -> Result<Vec<u8>, str> needs { std.sys.Stdio } {
+    try {
+        let b: std.bytes.Bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+        .Ok(std.bytes.Bytes.into_vec(move b))
+    } catch {
+        std.sys.IoError { path: p, .. } => .Err("stdin: $p".clone()),
+    }
+}
+
+/// Bytes for path `-` (the supplied pipeline input, else stdin).
+priv fn dash_bytes(supplied: Option<Vec<u8>>) -> Result<Vec<u8>, str>
+needs { std.sys.Stdio } {
+    match supplied {
+        .Some(b) => .Ok(b.clone()),
+        .None => read_stdin_bytes(),
+    }
+}
+
+/// Slurps the named files (or stdin when the list is empty, or
+/// the supplied pipeline bytes) into one byte string. `-` is
+/// stdin. Fails fast on the first unreadable file.
+priv fn slurp_input(files: Vec<str>, supplied: Option<Vec<u8>>) -> Result<Vec<u8>, str>
+needs { std.sys.Fs, std.sys.Stdio } {
+    if files.is_empty() {
+        return dash_bytes(supplied)
+    }
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < files.len() {
+        let path: str = files[i].clone()
+        if path == "-" {
+            match dash_bytes(supplied) {
+                .Ok(b) => out.append_move(b),
+                .Err(e) => return .Err(e),
+            }
+        } else {
+            let got: Result<Vec<u8>, str> = try {
+                .Ok(std.sys.Fs.read(path)?)
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+            match got {
+                .Ok(b) => out.append_move(b),
+                .Err(e) => return .Err(e),
+            }
+        }
+        i += 1
+    }
+    .Ok(out)
+}
+
+/// Like `slurp_input`, decoded as UTF-8 text (lossy).
+priv fn slurp_text(files: Vec<str>, supplied: Option<Vec<u8>>) -> Result<str, str>
+needs { std.sys.Fs, std.sys.Stdio } {
+    match slurp_input(files, supplied) {
+        .Ok(b) => .Ok(std.text.from_utf8_lossy(b.view_of())),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// Writes text to `path`, with io failures as plain messages.
+priv fn write_text_or(path: str, text: str) -> Result<(), str>
+needs { std.sys.Fs } {
+    try {
+        std.sys.write_text(path, text)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+}
+
+/// Writes bytes to `path`, with io failures as plain messages.
+priv fn write_bytes_or(path: str, bytes: Vec<u8>) -> Result<(), str>
+needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write(path, bytes)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+}
+
+/// The lines of `text` (no line terminators, no trailing empty
+/// line for a final newline).
+priv fn lines_of(text: str) -> Vec<str> {
+    text.lines()
+}
+
+/// Joins lines each followed by a newline.
+priv fn join_lines(lines: Vec<str>) -> str {
+    let out: str = ""
+    for line in lines {
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}
+
+/// Lowercase hex encoding of raw bytes.
+priv fn hex_bytes(data: [u8]) -> str {
+    let digits: str = "0123456789abcdef"
+    let dbytes: [u8] = digits
+    let out: str = ""
+    let i: u64 = 0
+    while i < data.len() {
+        let b: u8 = data[i]
+        let hi: u8 = dbytes[(b >> 4).to_u64()]
+        let lo: u8 = dbytes[(b & 15).to_u64()]
+        out.push_byte(hi & 127)
+        out.push_byte(lo & 127)
+        i += 1u64
+    }
+    out
+}
+
+/// Pads `s` on the left to `width` columns with spaces.
+priv fn pad_left(s: str, width: u64) -> str {
+    let out: str = s.clone()
+    while out.len() < width {
+        let grown: str = " $out"
+        out = grown
+    }
+    out
+}
+
+/// Pads `s` on the left with zeros to `width` columns.
+priv fn pad_zero_left(s: str, width: u64) -> str {
+    let out: str = s.clone()
+    while out.len() < width {
+        let grown: str = "0$out"
+        out = grown
+    }
+    out
+}
+
+/// The decimal digit count of `n` (1 for zero).
+priv fn digits_of(n: u64) -> u64 {
+    let d: u64 = 1
+    let m: u64 = n
+    while m >= 10u64 {
+        m /= 10u64
+        d += 1u64
+    }
+    d
+}
+
+/// ASCII-lowercases `s`.
+priv fn ascii_lower(s: str) -> str {
+    let bytes: [u8] = s
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < bytes.len() {
+        let c: u8 = bytes[i]
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+        i += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// ASCII-uppercases `s`.
+priv fn ascii_upper(s: str) -> str {
+    let bytes: [u8] = s
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < bytes.len() {
+        let c: u8 = bytes[i]
+        out.push_byte(if c >= 'a' && c <= 'z' { c - 32 } else { c })
+        i += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Glob match with `*` (any run) and `?` (one byte), bytewise.
+priv fn glob_match(pattern: str, text: str) -> bool {
+    let p: [u8] = pattern
+    let t: [u8] = text
+    let plen: u64 = p.len()
+    let tlen: u64 = t.len()
+    let pi: u64 = 0
+    let ti: u64 = 0
+    let star_pi: u64 = 0
+    let star_ti: u64 = 0
+    let have_star: bool = false
+    while ti < tlen {
+        if pi < plen && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1u64
+            ti += 1u64
+            continue
+        }
+        if pi < plen && p[pi] == '*' {
+            star_pi = pi
+            star_ti = ti
+            have_star = true
+            pi += 1u64
+            continue
+        }
+        if have_star {
+            pi = star_pi + 1u64
+            star_ti += 1u64
+            ti = star_ti
+            continue
+        }
+        return false
+    }
+    while pi < plen && p[pi] == '*' {
+        pi += 1u64
+    }
+    pi == plen
+}
+
+/// Splits `line` on runs of spaces and tabs.
+priv fn split_fields(line: str) -> Vec<str> {
+    let bytes: [u8] = line
+    let out: Vec<str> = []
+    let n: u64 = bytes.len()
+    let i: u64 = 0
+    let start: u64 = 0
+    let in_word: bool = false
+    while i <= n {
+        let at_end: bool = i == n
+        let is_space: bool = !at_end && (bytes[i] == ' ' || bytes[i] == '\t')
+        if is_space || at_end {
+            if in_word {
+                out.push(line[start..i].clone())
+                in_word = false
+            }
+        } else if !in_word {
+            start = i
+            in_word = true
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Drops a trailing `"\n"` (and `"\r"`) from `s`.
+priv fn chomp(s: str) -> str {
+    let bytes: [u8] = s
+    let n: u64 = bytes.len()
+    if n == 0u64 { return s.clone() }
+    let mut_end: u64 = n
+    if bytes[n - 1u64] == '\n' { mut_end = n - 1u64 }
+    if mut_end > 0u64 && bytes[mut_end - 1u64] == '\r' { mut_end -= 1u64 }
+    if mut_end == n { s.clone() } else { s[..mut_end].clone() }
+}
+
+/// The file kind word busybox-style (`file`, `directory`, ...).
+priv fn kind_word(kind: std.sys.FileKind) -> str {
+    match kind {
+        std.sys.FileKind.File => "file",
+        std.sys.FileKind.Dir => "directory",
+        std.sys.FileKind.Symlink => "symlink",
+        std.sys.FileKind.Other => "other",
+    }
+}
