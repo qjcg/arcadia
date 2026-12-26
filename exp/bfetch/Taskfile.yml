@@ -1,0 +1,58 @@
+# https://taskfile.dev
+
+version: "3"
+
+vars:
+  BLOOD: '{{default "blood" .BLOOD_BIN}}'
+  BIN_DIR: bin
+  BIN: '{{.BIN_DIR}}/bfetch'
+  FASTFETCH_SRC: '{{default "" .FASTFETCH_SRC}}'
+
+tasks:
+  default: [{ task: build }]
+
+  build:
+    desc: Build the binary with blood
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - "{{.BLOOD}} build -o {{.BIN}} ."
+    generates:
+      - "{{.BIN}}"
+
+  test:
+    desc: Run the blood test suites
+    cmds:
+      - "{{.BLOOD}} test"
+
+  check:
+    desc: Type-check (and ownership-check) the package
+    cmds:
+      - "{{.BLOOD}} check"
+
+  lint:
+    desc: Lint the package
+    cmds:
+      - "{{.BLOOD}} lint"
+
+  gate:
+    desc: "Full finish gate: check, lint, test, build"
+    deps: [check, lint, test]
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - "{{.BLOOD}} build -o {{.BIN}} ."
+
+  run:
+    desc: Run bfetch (args after -- pass through)
+    deps: [build]
+    cmds:
+      - ./{{.BIN}} {{.CLI_ARGS}}
+
+  logos:sync:
+    desc: Regenerate logos.blood from a fastfetch checkout ($FASTFETCH_SRC)
+    cmds:
+      - python3 scripts/gen_logos.py {{.FASTFETCH_SRC}}
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - rm -rf {{.BIN_DIR}} .blood

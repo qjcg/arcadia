@@ -1,0 +1,126 @@
+namespace bfetch
+
+test "parse_os_release.Main.KV pairs" {
+    let os: OsInfo = parse_os_release("NAME=\"Test OS\"\nPRETTY_NAME=\"Test OS 1.0\"\nID=testos\nVERSION_ID=\"1.0\"\n# comment\nBUILD_ID=b1\n")
+    assert os.name == "Test OS"
+    assert os.pretty_name == "Test OS 1.0"
+    assert os.id == "testos"
+    assert os.version_id == "1.0"
+    assert os.build_id == "b1"
+    assert os_display(os.clone(), "x86_64") == "Test OS 1.0 x86_64"
+}
+
+test "parse_meminfo.Main.Totals and used" {
+    let m: MemInfo = parse_meminfo("MemTotal:       16384000 kB\nMemAvailable:    8192000 kB\nSwapTotal:       4096000 kB\nSwapFree:        1024000 kB\n")
+    assert m.total == 16777216000u64
+    assert m.used == 8388608000u64
+    assert m.swap_total == 4194304000u64
+    assert m.swap_used == 3145728000u64
+}
+
+test "parse_cpuinfo.Main.Name cores freq" {
+    let text: str = "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD Ryzen 9 8945HS w/ Radeon 780M Graphics\ncpu MHz\t\t: 1394.399\nphysical id\t: 0\ncpu cores\t: 8\n\nprocessor\t: 1\ncpu MHz\t\t: 5263.0\nphysical id\t: 0\n"
+    let cpu: CpuInfo = parse_cpuinfo(text)
+    assert cpu.name == "AMD Ryzen 9 8945HS"
+    assert cpu.vendor == "AuthenticAMD"
+    assert cpu.logical == 2
+    assert cpu.physical == 8
+    assert cpu.packages == 1
+    assert cpu.base_mhz == 1394
+    assert cpu.max_mhz == 5263
+}
+
+test "parse_kernel_version.Main.Release and version" {
+    let (rel, ver) = parse_kernel_version("Linux version 6.9.3-arch1 (linux@archlinux) (gcc) #1 SMP PREEMPT_DYNAMIC Mon, 14 Dec 2026\n")
+    assert rel == "6.9.3-arch1"
+    assert ver == "#1 SMP PREEMPT_DYNAMIC Mon, 14 Dec 2026"
+}
+
+test "parse_proc_misc.Main.Uptime loadavg stat passwd" {
+    assert parse_uptime_secs("207560.26 735522.67") == 207560
+    let la: Vec<f64> = parse_loadavg("0.74 1.30 1.42 3/1855 99")
+    assert la.len() == 3
+    assert fmt2(la[0]) == "0.74"
+    assert parse_stat_ppid("123 (bfetch) S 456 123 0") == 456
+    assert parse_status_uid("Uid:\t1000\t1000\t1000\t1000") == 1000
+    let (nm, gecos, home, shell) = parse_passwd("root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice L:/home/alice:/bin/zsh\n", 1000)
+    assert nm == "alice"
+    assert gecos == "Alice L"
+    assert home == "/home/alice"
+    assert shell == "/bin/zsh"
+}
+
+test "parse_df.Main.Device rows only" {
+    let text: str = "Filesystem     1024-blocks    Used Available Capacity Mounted on\n/dev/sda1       1024000  512000    512000      50% /\ntmpfs             10240       0     10240       0% /run\n/dev/sdb1       2048000 1024000   1024000      50% /boot\n"
+    let disks: Vec<DiskInfo> = parse_df(text)
+    assert disks.len() == 2
+    assert disks[0].mountpoint == "/"
+    assert disks[0].total == 1048576000u64
+    assert disks[1].mountpoint == "/boot"
+}
+
+test "parse_ip.Main.Addr and route" {
+    let text: str = "2: wlan0    inet 192.168.1.5/24 brd 192.168.1.255 scope global wlan0\n3: lo    inet 127.0.0.1/8 scope host lo\n"
+    let ips: Vec<IpInfo> = parse_ip_addr(text, false)
+    assert ips.len() == 1
+    assert ips[0].name == "wlan0"
+    assert ips[0].addr == "192.168.1.5"
+    assert ips[0].prefix == 24
+    assert !ips[0].is_v6
+    let route: str = "Iface Destination Gateway\nwlan0 00000000 0112A8C0\n"
+    assert parse_default_route(route) == "wlan0"
+    assert parse_default_route("") == ""
+}
+
+test "parse_battery.Main.Fields" {
+    let b: BatteryInfo = parse_battery("42\n", "Discharging\n", "BAT-1\n", "ACME\n", "Li-ion\n", "95\n")
+    assert b.percent == 42
+    assert b.status == "Discharging"
+    assert b.model == "BAT-1"
+    assert b.minutes == 95
+    assert b.has_minutes
+    let none_b: BatteryInfo = parse_battery("", "", "", "", "", "")
+    assert !none_b.has_minutes
+}
+
+test "pci_lookup.Main.Vendor sections" {
+    let text: str = "10de  NVIDIA Corporation\n\t1f05  GeForce RTX 2070\n\t1f06  GeForce RTX 2080\n1002  AMD\n\t15e7  Vega\n"
+    assert pci_lookup(text.clone(), "10de", "1f05") == "GeForce RTX 2070"
+    assert pci_lookup(text.clone(), "1002", "15e7") == "Vega"
+    assert pci_lookup(text.clone(), "8086", "1234") == ""
+    assert gpu_vendor("0x10de") == "NVIDIA"
+    assert gpu_vendor("0x1002") == "AMD"
+}
+
+test "format_helpers.Main.Bytes uptime minutes" {
+    assert format_bytes(512) == "512 B"
+    assert format_bytes(1536) == "1.50 KiB"
+    assert format_bytes(23622320128u64) == "22.00 GiB"
+    assert format_bytes(1048576000u64) == "1000.00 MiB"
+    assert format_uptime(207560) == "2 days, 9 hours, 39 mins"
+    assert format_uptime(3661) == "1 hour, 1 min"
+    assert format_uptime(45) == "45 secs"
+    assert format_uptime(0) == "0 secs"
+    assert format_minutes(108) == "1 hour, 48 mins"
+    assert format_minutes(60) == "1 hour"
+    assert format_minutes(5) == "5 mins"
+    assert fmt2(5.263) == "5.26"
+    assert fmt2(0.5) == "0.50"
+    assert percent_of(50, 200) == 25
+    assert percent_of(1, 0) == 0
+}
+
+test "text_helpers.Main.Fields lower unquote" {
+    let f: Vec<str> = fields_of("  a  b\tc  ")
+    assert f.len() == 3
+    assert lower_ascii("AbC-XY") == "abc-xy"
+    assert unquote("\"hi\"") == "hi"
+    assert unquote("'hi'") == "hi"
+    assert unquote("hi") == "hi"
+    assert join_spaces(["a", "", "b"]) == "a b"
+}
+
+test "os_display.Main.Variant and codename" {
+    let os: OsInfo = parse_os_release("NAME=Foo\nPRETTY_NAME=Foo 2\nID=foo\nVERSION_CODENAME=jammy\nVARIANT=Server\n")
+    assert os_display(os.clone(), "") == "Foo 2 jammy (Server)"
+}

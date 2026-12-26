@@ -1,0 +1,741 @@
+// Pure text parsers for the /proc, /sys and os-release
+// payloads bfetch probes, plus the small formatting helpers
+// the renderers share. Everything here is pure string work so
+// it can be unit-tested without touching the host.
+namespace bfetch
+
+/// Parses a u64, or `.None` when malformed or overflowing.
+priv fn parse_u64_opt(s: str) -> Option<u64> {
+    let v: Option<u64> = try { .Some(std.num.parse_u64(s)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    v
+}
+
+/// Parses an i64, or `.None` when malformed or overflowing.
+priv fn parse_i64_opt(s: str) -> Option<i64> {
+    let v: Option<i64> = try { .Some(std.num.parse_i64(s)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    v
+}
+
+/// Parses an f64, or `.None` when malformed.
+priv fn parse_f64_opt(s: str) -> Option<f64> {
+    let v: Option<f64> = try { .Some(std.num.parse_f64(s)?) } catch {
+        std.Malformed { .. } => .None,
+    }
+    v
+}
+
+/// The byte index of the first `needle` in `s`, if any.
+priv fn index_of(s: str, needle: u8) -> Option<u64> {
+    for i in 0..s.len() {
+        if s.byte(i) == needle { return .Some(i) }
+    }
+    .None
+}
+
+/// The value before the first `sep` (or all of `s`).
+priv fn before_char(s: str, sep: u8) -> str {
+    match index_of(s, sep) {
+        .Some(i) => s[0..i].clone(),
+        .None => s.clone(),
+    }
+}
+
+/// The value after the first `sep` (or empty).
+priv fn after_char(s: str, sep: u8) -> str {
+    match index_of(s, sep) {
+        .Some(i) => s[i + 1..].clone(),
+        .None => "",
+    }
+}
+
+/// Strips one pair of surrounding double quotes, if present.
+priv fn unquote(s: str) -> str {
+    if s.len() >= 2 && s.starts_with("\"") && s.ends_with("\"") {
+        s[1..s.len() - 1].clone()
+    } else if s.len() >= 2 && s.starts_with("'") && s.ends_with("'") {
+        s[1..s.len() - 1].clone()
+    } else {
+        s.clone()
+    }
+}
+
+/// Lowercases ASCII letters in `s`.
+priv fn lower_ascii(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        if c >= 65 && c <= 90 {
+            std.text.push_char(mut out, std.text.Char(c + 32))
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// Whitespace-separated fields of `s` (runs collapsed).
+priv fn fields_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur: str = ""
+    for c in s.chars() {
+        if c == 32 || c == 9 {
+            if !cur.is_empty() {
+                out.push(cur.clone())
+                cur = ""
+            }
+        } else {
+            std.text.push_char(mut cur, c)
+        }
+    }
+    if !cur.is_empty() { out.push(cur) }
+    out
+}
+
+/// Joins `parts` with `sep`, skipping empty parts.
+priv fn join_nonempty(parts: Vec<str>, sep: str) -> str {
+    let out: str = ""
+    let first: bool = true
+    for p in parts {
+        if p.len() > 0 {
+            if !first { out.push(sep) }
+            out.push(p.clone())
+            first = false
+        }
+    }
+    out
+}
+
+/// Joins non-empty `fields` with single spaces.
+priv fn join_spaces(fields: Vec<str>) -> str {
+    join_nonempty(fields, " ")
+}
+
+/// Formats `x` with exactly two decimals (fastfetch style:
+/// sizes and GHz always carry two fractional digits).
+priv fn fmt2(x: f64) -> str {
+    let scaled: u64 = (x * 100.0 + 0.5).to_u64()
+    let whole: u64 = scaled / 100
+    let frac: u64 = scaled % 100
+    let fs: str = "$frac"
+    let frac_txt: str = if frac < 10 { "0$fs" } else { fs.clone() }
+    "$whole.$frac_txt"
+}
+
+/// Formats a byte count the fastfetch way: two decimals in
+/// the largest binary unit that keeps the value >= 1.
+priv fn format_bytes(n: u64) -> str {
+    if n < 1024 {
+        return "$n B"
+    }
+    let units: Vec<str> = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
+    let mut_val: f64 = n.to_f64()
+    let idx: u64 = 0
+    while idx < units.len() {
+        mut_val = mut_val / 1024.0
+        if mut_val < 1024.0 || idx + 1 == units.len() {
+            return "${fmt2(mut_val)} ${units[idx].clone()}"
+        }
+        idx += 1
+    }
+    "$n B"
+}
+
+/// Whole percent `num` of `den`, or 0 when `den` is 0.
+priv fn percent_of(num: u64, den: u64) -> u64 {
+    if den == 0 { return 0 }
+    (num * 100 + den / 2) / den
+}
+
+/// "2 days, 9 hours, 39 mins" (or "39 mins" under an hour).
+priv fn format_uptime(secs: u64) -> str {
+    let days: u64 = secs / 86400
+    let hours: u64 = (secs % 86400) / 3600
+    let mins: u64 = (secs % 3600) / 60
+    let rem: u64 = secs % 60
+    let parts: Vec<str> = []
+    if days > 0 {
+        let w: str = if days == 1 { "day" } else { "days" }
+        parts.push("$days $w")
+    }
+    if hours > 0 {
+        let w: str = if hours == 1 { "hour" } else { "hours" }
+        parts.push("$hours $w")
+    }
+    if mins > 0 {
+        let w: str = if mins == 1 { "min" } else { "mins" }
+        parts.push("$mins $w")
+    }
+    if parts.is_empty() {
+        let w: str = if rem == 1 { "sec" } else { "secs" }
+        parts.push("$rem $w")
+    }
+    join_nonempty(parts, ", ")
+}
+
+/// A minute count as "1 hour, 48 mins" (battery estimates).
+priv fn format_minutes(mins: u64) -> str {
+    let hours: u64 = mins / 60
+    let rem: u64 = mins % 60
+    let parts: Vec<str> = []
+    if hours > 0 {
+        let w: str = if hours == 1 { "hour" } else { "hours" }
+        parts.push("$hours $w")
+    }
+    if rem > 0 || parts.is_empty() {
+        let w: str = if rem == 1 { "min" } else { "mins" }
+        parts.push("$rem $w")
+    }
+    join_nonempty(parts, ", ")
+}
+
+/// Operating system identity from `/etc/os-release`.
+pub struct OsInfo {
+    pub name: str,
+    pub pretty_name: str,
+    pub id: str,
+    pub id_like: str,
+    pub version: str,
+    pub version_id: str,
+    pub codename: str,
+    pub variant: str,
+    pub variant_id: str,
+    pub build_id: str,
+}
+
+/// An empty `OsInfo` (fields filled by the parser).
+priv fn empty_os() -> OsInfo {
+    OsInfo {
+        name: "", pretty_name: "", id: "", id_like: "",
+        version: "", version_id: "", codename: "", variant: "",
+        variant_id: "", build_id: "",
+    }
+}
+
+/// Parses os-release text into an `OsInfo`.
+pub fn parse_os_release(text: str) -> OsInfo {
+    let os: OsInfo = empty_os()
+    for line in text.lines() {
+        if line.starts_with("#") || line.is_empty() { continue }
+        match index_of(line, '=') {
+            .Some(eq) => {
+                let key: str = line[0..eq].clone()
+                let val: str = unquote(line[eq + 1..].clone())
+                if key == "NAME" { os.name = val }
+                else if key == "PRETTY_NAME" { os.pretty_name = val }
+                else if key == "ID" { os.id = val }
+                else if key == "ID_LIKE" { os.id_like = val }
+                else if key == "VERSION" { os.version = val }
+                else if key == "VERSION_ID" { os.version_id = val }
+                else if key == "VERSION_CODENAME" { os.codename = val }
+                else if key == "VARIANT" { os.variant = val }
+                else if key == "VARIANT_ID" { os.variant_id = val }
+                else if key == "BUILD_ID" { os.build_id = val }
+            }
+            .None => (),
+        }
+    }
+    os
+}
+
+/// The display string for the OS module: pretty name (or
+/// name), then codename / version, then variant, mirroring
+/// fastfetch's default OS format.
+pub fn os_display(os: OsInfo, arch: str) -> str {
+    let base: str = if !os.pretty_name.is_empty() {
+        os.pretty_name.clone()
+    } else if !os.name.is_empty() {
+        os.name.clone()
+    } else {
+        os.id.clone()
+    }
+    let out: str = base.clone()
+    if !os.codename.is_empty() && !contains_icase(base.clone(), os.codename.clone()) {
+        out.push(" ${os.codename}")
+    }
+    if !os.version_id.is_empty() && !contains_icase(base.clone(), os.version_id.clone()) {
+        out.push(" ${os.version_id}")
+    } else if os.version_id.is_empty() && !os.version.is_empty()
+        && !contains_icase(base.clone(), os.version.clone()) {
+        out.push(" ${os.version}")
+    }
+    if !os.variant.is_empty() && !contains_icase(base.clone(), os.variant.clone()) {
+        out.push(" (${os.variant})")
+    } else if os.variant.is_empty() && !os.variant_id.is_empty()
+        && !contains_icase(base.clone(), os.variant_id.clone()) {
+        out.push(" (${os.variant_id})")
+    }
+    if !arch.is_empty() && !contains_icase(out.clone(), arch.clone()) {
+        out.push(" $arch")
+    }
+    out
+}
+
+/// Case-insensitive substring test.
+priv fn contains_icase(hay: str, needle: str) -> bool {
+    lower_ascii(hay).contains(lower_ascii(needle))
+}
+
+/// Memory and swap totals from `/proc/meminfo` (bytes).
+pub struct MemInfo {
+    pub total: u64,
+    pub used: u64,
+    pub swap_total: u64,
+    pub swap_used: u64,
+}
+
+/// Parses meminfo text; used = total - available.
+pub fn parse_meminfo(text: str) -> MemInfo {
+    let total: u64 = 0
+    let avail: u64 = 0
+    let swap_total: u64 = 0
+    let swap_free: u64 = 0
+    for line in text.lines() {
+        let f: Vec<str> = fields_of(line)
+        if f.len() >= 2 {
+            match parse_u64_opt(f[1].clone()) {
+                .Some(kb) => {
+                    if f[0] == "MemTotal:" { total = kb * 1024 }
+                    else if f[0] == "MemAvailable:" { avail = kb * 1024 }
+                    else if f[0] == "SwapTotal:" { swap_total = kb * 1024 }
+                    else if f[0] == "SwapFree:" { swap_free = kb * 1024 }
+                }
+                .None => (),
+            }
+        }
+    }
+    let used: u64 = if total > avail { total - avail } else { 0 }
+    let swap_used: u64 = if swap_total > swap_free {
+        swap_total - swap_free
+    } else { 0 }
+    MemInfo { total, used, swap_total, swap_used }
+}
+
+/// CPU identity and counts from `/proc/cpuinfo`.
+pub struct CpuInfo {
+    pub name: str,
+    pub vendor: str,
+    pub packages: u64,
+    pub physical: u64,
+    pub logical: u64,
+    pub base_mhz: u64,
+    pub max_mhz: u64,
+}
+
+/// Trims a trailing " w/ ... Graphics" marketing suffix the
+/// way fastfetch does for the headline CPU name.
+priv fn cpu_clean_name(name: str) -> str {
+    if name.contains(" w/ ") {
+        let needle: str = " w/ "
+        let start: u64 = 0
+        let i: u64 = 0
+        let hay: [u8] = name
+        let ndl: [u8] = needle
+        while i + ndl.len() <= hay.len() {
+            let mut_ok: bool = true
+            let j: u64 = 0
+            while j < ndl.len() {
+                if hay[i + j] != ndl[j] { mut_ok = false }
+                j += 1
+            }
+            if mut_ok {
+                start = i
+                break
+            }
+            i += 1
+        }
+        name[0..start].clone()
+    } else {
+        name.clone()
+    }
+}
+
+/// Parses cpuinfo text. Frequency base/max come from the
+/// min/max `cpu MHz` readings across processors.
+pub fn parse_cpuinfo(text: str) -> CpuInfo {
+    let cpu: CpuInfo = CpuInfo {
+        name: "", vendor: "", packages: 0, physical: 0,
+        logical: 0, base_mhz: 0, max_mhz: 0,
+    }
+    let phys_ids: Vec<str> = []
+    let base: u64 = 0
+    let top: u64 = 0
+    for line in text.lines() {
+        match index_of(line, ':') {
+            .Some(c) => {
+                let key: str = line[0..c].trim().clone()
+                let val: str = line[c + 1..].trim().clone()
+                if key == "model name" && cpu.name.is_empty() {
+                    cpu.name = cpu_clean_name(val)
+                } else if key == "Hardware" && cpu.name.is_empty() {
+                    cpu.name = val.clone()
+                } else if key == "vendor_id" && cpu.vendor.is_empty() {
+                    cpu.vendor = val.clone()
+                } else if key == "processor" {
+                    cpu.logical += 1
+                } else if key == "physical id" {
+                    if !phys_ids.contains(val.clone()) {
+                        phys_ids.push(val.clone())
+                        cpu.packages += 1
+                    }
+                } else if key == "cpu cores" && cpu.physical == 0 {
+                    match parse_u64_opt(val.clone()) {
+                        .Some(n) => cpu.physical = n,
+                        .None => (),
+                    }
+                } else if key == "cpu MHz" {
+                    match parse_f64_opt(val.clone()) {
+                        .Some(mhz) => {
+                            let m: u64 = (mhz + 0.5).to_u64()
+                            if base == 0 || m < base { base = m }
+                            if m > top { top = m }
+                        }
+                        .None => (),
+                    }
+                }
+            }
+            .None => (),
+        }
+    }
+    if cpu.physical == 0 { cpu.physical = cpu.logical }
+    if cpu.packages == 0 { cpu.packages = 1 }
+    cpu.base_mhz = base
+    cpu.max_mhz = top
+    cpu
+}
+
+/// Kernel release and version from `/proc/version` text
+/// ("Linux version 6.9.3-arch1 #1 SMP ...").
+pub fn parse_kernel_version(text: str) -> (str, str) {
+    let f: Vec<str> = fields_of(text.trim().clone())
+    // fields: Linux version <release> <version...>
+    if f.len() >= 4 && f[0] == "Linux" && f[1] == "version" {
+        // version starts at the "#1 SMP ..." token (uname -v)
+        let start: u64 = 3
+        let i: u64 = 3
+        while i < f.len() {
+            if f[i].starts_with("#") {
+                start = i
+                break
+            }
+            i += 1
+        }
+        let rest: Vec<str> = f.slice(start, f.len())
+        (f[2].clone(), join_spaces(rest))
+    } else {
+        ("", "")
+    }
+}
+
+/// Uptime seconds from `/proc/uptime` text (first field).
+pub fn parse_uptime_secs(text: str) -> u64 {
+    let f: Vec<str> = fields_of(text)
+    if f.is_empty() { return 0 }
+    match parse_f64_opt(f[0].clone()) {
+        .Some(v) => v.to_u64(),
+        .None => 0,
+    }
+}
+
+/// The three load averages from `/proc/loadavg` text.
+pub fn parse_loadavg(text: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let f: Vec<str> = fields_of(text)
+    let i: u64 = 0
+    while i < 3 && i < f.len() {
+        match parse_f64_opt(f[i].clone()) {
+            .Some(v) => out.push(v),
+            .None => out.push(0.0),
+        }
+        i += 1
+    }
+    out
+}
+
+/// The parent pid from `/proc/<pid>/stat` text.
+pub fn parse_stat_ppid(text: str) -> u64 {
+    // comm may contain spaces/parens; ppid follows the last ')'.
+    let close: u64 = 0
+    let found: bool = false
+    let i: u64 = 0
+    let bs: [u8] = text
+    while i < bs.len() {
+        if bs[i] == ')' {
+            close = i
+            found = true
+        }
+        i += 1
+    }
+    if !found { return 0 }
+    let f: Vec<str> = fields_of(text[close + 1..].clone())
+    // after ')': state ppid ...
+    if f.len() >= 2 {
+        match parse_u64_opt(f[1].clone()) {
+            .Some(p) => p,
+            .None => 0,
+        }
+    } else {
+        0
+    }
+}
+
+/// The uid from `/proc/<pid>/status` text (`Uid:` line).
+pub fn parse_status_uid(text: str) -> u64 {
+    for line in text.lines() {
+        if line.starts_with("Uid:") {
+            let f: Vec<str> = fields_of(line)
+            if f.len() >= 2 {
+                match parse_u64_opt(f[1].clone()) {
+                    .Some(u) => return u,
+                    .None => (),
+                }
+            }
+        }
+    }
+    0
+}
+
+
+/// The thread count from `/proc/<pid>/status` (`Threads:`).
+pub fn parse_status_threads(text: str) -> u64 {
+    for line in text.lines() {
+        if line.starts_with("Threads:") {
+            let f: Vec<str> = fields_of(line)
+            if f.len() >= 2 {
+                match parse_u64_opt(f[1].clone()) {
+                    .Some(n) => return n,
+                    .None => (),
+                }
+            }
+        }
+    }
+    0
+}
+
+/// A passwd record for `uid`: (name, gecos-name, home, shell).
+pub fn parse_passwd(text: str, uid: u64) -> (str, str, str, str) {
+    let want: str = "$uid"
+    for line in text.lines() {
+        let f: Vec<str> = line.split(":")
+        if f.len() >= 7 && f[2] == want {
+            let gecos: str = before_char(f[4].clone(), ',')
+            return (f[0].clone(), gecos, f[5].clone(), f[6].clone())
+        }
+    }
+    ("", "", "", "")
+}
+
+/// One mounted filesystem from `df -P` output.
+pub struct DiskInfo {
+    pub filesystem: str,
+    pub mountpoint: str,
+    pub total: u64,
+    pub free: u64,
+    pub fstype: str,
+}
+
+/// Parses `df -P` output (1024-byte blocks), keeping only
+/// real device rows (`/dev/...`). Free is total-used (the
+/// Used column), matching fastfetch's statvfs accounting.
+pub fn parse_df(text: str) -> Vec<DiskInfo> {
+    let out: Vec<DiskInfo> = []
+    let seen: Vec<str> = []
+    let first: bool = true
+    for line in text.lines() {
+        if first {
+            first = false
+            continue
+        }
+        let f: Vec<str> = fields_of(line)
+        if f.len() < 6 { continue }
+        if !f[0].starts_with("/dev/") { continue }
+        let mount: Vec<str> = f.slice(5, f.len())
+        let mp: str = join_spaces(mount)
+        if seen.contains(mp.clone()) { continue }
+        seen.push(mp.clone())
+        match parse_u64_opt(f[1].clone()) {
+            .Some(blocks) => match parse_u64_opt(f[2].clone()) {
+                .Some(used_blocks) => {
+                    let total_b: u64 = blocks * 1024
+                    let used_b: u64 = used_blocks * 1024
+                    let free_b: u64 = if total_b > used_b { total_b - used_b } else { 0 }
+                    out.push(DiskInfo {
+                        filesystem: f[0].clone(),
+                        mountpoint: mp,
+                        total: total_b,
+                        free: free_b,
+                        fstype: "",
+                    })
+                }
+                .None => (),
+            },
+            .None => (),
+        }
+    }
+    out
+}
+
+/// One network interface address from `ip -o addr` output.
+pub struct IpInfo {
+    pub name: str,
+    pub addr: str,
+    pub prefix: u64,
+    pub is_v6: bool,
+}
+
+/// Parses `ip -o -4 addr show` / `-6` output lines.
+pub fn parse_ip_addr(text: str, v6: bool) -> Vec<IpInfo> {
+    let out: Vec<IpInfo> = []
+    for line in text.lines() {
+        let f: Vec<str> = fields_of(line)
+        // "2: wlan0    inet 192.168.1.5/24 brd ..." (or inet6)
+        if f.len() < 4 { continue }
+        let fam: str = if v6 { "inet6" } else { "inet" }
+        let i: u64 = 0
+        let at: u64 = 0
+        let found: bool = false
+        while i < f.len() {
+            if f[i] == fam {
+                at = i
+                found = true
+                break
+            }
+            i += 1
+        }
+        if !found || at + 1 >= f.len() { continue }
+        let name: str = f[1].clone()
+        if name == "lo" { continue }
+        let cidr: str = f[at + 1].clone()
+        let addr: str = before_char(cidr.clone(), '/')
+        let prefix: u64 = 0
+        match index_of(cidr, '/') {
+            .Some(slash) => match parse_u64_opt(cidr[slash + 1..].clone()) {
+                .Some(p) => prefix = p,
+                .None => (),
+            },
+            .None => (),
+        }
+        out.push(IpInfo { name, addr, prefix, is_v6: v6 })
+    }
+    out
+}
+
+/// The interface carrying the IPv4 default route, from
+/// `/proc/net/route` text (destination 00000000).
+pub fn parse_default_route(text: str) -> str {
+    for line in text.lines() {
+        let f: Vec<str> = fields_of(line)
+        if f.len() >= 2 && f[1] == "00000000" {
+            return f[0].clone()
+        }
+    }
+    ""
+}
+
+/// One battery from `/sys/class/power_supply/<BAT>/*`.
+pub struct BatteryInfo {
+    pub model: str,
+    pub manufacturer: str,
+    pub technology: str,
+    pub percent: u64,
+    pub status: str,
+    pub minutes: u64,
+    pub has_minutes: bool,
+}
+
+/// Builds a `BatteryInfo` from the raw sysfs field texts
+/// (empty string means the file was absent).
+pub fn parse_battery(capacity: str, status: str, model: str,
+                     manufacturer: str, technology: str,
+                     minutes_text: str) -> BatteryInfo {
+    let pct: u64 = 0
+    match parse_u64_opt(capacity.trim().clone()) {
+        .Some(p) => pct = p,
+        .None => (),
+    }
+    let mins: u64 = 0
+    let has: bool = false
+    match parse_u64_opt(minutes_text.trim().clone()) {
+        .Some(m) => {
+            if m > 0 {
+                mins = m
+                has = true
+            }
+        }
+        .None => (),
+    }
+    BatteryInfo {
+        model: model.trim().clone(),
+        manufacturer: manufacturer.trim().clone(),
+        technology: technology.trim().clone(),
+        percent: pct,
+        status: status.trim().clone(),
+        minutes: mins,
+        has_minutes: has,
+    }
+}
+
+/// A GPU found under `/sys/class/drm/card*`.
+pub struct GpuInfo {
+    pub name: str,
+    pub vendor: str,
+    pub kind: str,
+}
+
+/// A lowercase hex string of exactly `digits` hex chars?
+priv fn is_hex(s: str, digits: u64) -> bool {
+    if s.len() != digits { return false }
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let ok: bool = (b >= 48u8 && b <= 57u8)
+            || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+        if !ok { return false }
+    }
+    true
+}
+
+/// Looks `vendor:device` up in pci.ids text ("10de  1f05  GeForce...").
+/// Returns the product name, or empty when not found.
+pub fn pci_lookup(text: str, vendor: str, device: str) -> str {
+    let in_vendor: bool = false
+    for line in text.lines() {
+        if line.starts_with("\t") {
+            if in_vendor {
+                let t: str = line.trim().clone()
+                let f: Vec<str> = fields_of(t)
+                if f.len() >= 2 && f[0] == device {
+                    // name is the rest of the line after the id
+                    let rest: Vec<str> = f.slice(1, f.len())
+                    return join_spaces(rest)
+                }
+            }
+        } else if !line.is_empty() {
+            let f: Vec<str> = fields_of(line.clone())
+            if f.len() >= 2 && f[0] == vendor && is_hex(f[0].clone(), 4) {
+                in_vendor = true
+            } else if f.len() >= 1 && is_hex(f[0].clone(), 4) {
+                in_vendor = false
+            }
+        }
+    }
+    ""
+}
+
+/// Vendor display name for a PCI vendor id.
+pub fn gpu_vendor(vendor_id: str) -> str {
+    if vendor_id == "0x10de" { "NVIDIA" }
+    else if vendor_id == "0x1002" { "AMD" }
+    else if vendor_id == "0x8086" { "Intel" }
+    else if vendor_id == "0x1a03" { "ASPEED" }
+    else { vendor_id.clone() }
+}
+
+/// Parses a u64 with a 0 fallback.
+priv fn parse_u64_or(s: str) -> u64 {
+    match parse_u64_opt(s) {
+        .Some(n) => n,
+        .None => 0,
+    }
+}

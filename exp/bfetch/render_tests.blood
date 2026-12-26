@@ -1,0 +1,131 @@
+namespace bfetch
+
+/// A fake host for render tests.
+priv fn fake_info() -> SysInfo {
+    let info: SysInfo = empty_sysinfo()
+    info.os = parse_os_release("NAME=Test OS\nPRETTY_NAME=Test OS\nID=testos\n")
+    info.kernel_name = "Linux"
+    info.kernel_release = "6.0-test"
+    info.kernel_version = "#1 SMP"
+    info.arch = "x86_64"
+    info.hostname = "testbox"
+    info.user = "alice"
+    info.mem = MemInfo { total: 17179869184, used: 8589934592, swap_total: 0, swap_used: 0 }
+    info.uptime_secs = 3661
+    info.cpu = CpuInfo { name: "Fake CPU 3000", vendor: "Fake", packages: 1, physical: 4, logical: 8, base_mhz: 400, max_mhz: 3000 }
+    info.theme_name = "Adwaita"
+    info.locale = "en_US.UTF-8"
+    info
+}
+
+test "apply_format.Main.Placeholders" {
+    let pairs: Vec<(str, str)> = [("name", "foo"), ("id", "bar")]
+    assert apply_format("{name} [{id}] {unknown}", pairs.clone()) == "foo [bar] {unknown}"
+    assert apply_format("plain", pairs) == "plain"
+    assert apply_format("{name", pairs) == "{name"
+}
+
+test "paint_logo.Main.Placeholders stripped and colored" {
+    let plain: str = paint_logo_line("a$1b$2c", ["<1>", "<2>"], false)
+    assert plain == "abc"
+    let painted: str = paint_logo_line("a$1b", ["\u{1b}[36m"], true)
+    assert painted.contains("\u{1b}[36m")
+    assert painted.ends_with("\u{1b}[0m")
+    assert !painted.contains("$1")
+    assert logo_plain_width("a$1b$${c2}c") == 3
+    assert logo_plain_width("") == 0
+}
+
+test "color_ansi.Main.Names numbers hex" {
+    assert color_ansi("red") == "\u{1b}[31m"
+    assert color_ansi("bright-blue") == "\u{1b}[94m"
+    assert color_ansi("bold green") == "\u{1b}[1m\u{1b}[32m"
+    assert color_ansi("196") == "\u{1b}[38;5;196m"
+    assert color_ansi("#ff8800") == "\u{1b}[38;2;255;136;0m"
+    assert color_ansi("nosuchcolor") == ""
+    assert color_ansi("") == ""
+}
+
+test "find_logo.Main.Aliases" {
+    match find_logo("ARCH") {
+        .Some(l) => assert l.art.contains("-`") || l.art.len() > 10,
+        .None => assert false,
+    }
+    match find_logo("nosuchlogo") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+    let auto: Logo = auto_logo("arch")
+    assert auto.names.contains("arch")
+    let generic: Logo = auto_logo("nosuchos")
+    assert generic.names.contains("Linux")
+}
+
+test "module_lines.Main.Fake host" {
+    provide { std.sys.Host } {
+        let info: SysInfo = fake_info()
+        let os_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "os", key: "", format: "", text: "" }, info.clone())
+        assert os_lines.len() == 1
+        assert os_lines[0].0 == "OS"
+        assert os_lines[0].1 == "Test OS x86_64"
+        let mem_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "memory", key: "", format: "{used} / {total}", text: "" }, info.clone())
+        assert mem_lines[0].1 == "8.00 GiB / 16.00 GiB"
+        let cpu_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "cpu", key: "", format: "", text: "" }, info.clone())
+        assert cpu_lines[0].1 == "Fake CPU 3000 (8) @ 3.00 GHz"
+        let swap_lines: Vec<(str, str)> = module_lines(ModuleSpec { kind: "swap", key: "", format: "", text: "" }, info.clone())
+        assert swap_lines[0].1 == "Disabled"
+        assert title_text(info.clone()) == "alice@testbox"
+    }
+}
+
+test "render_text.Main.Logo beside info" {
+    provide { std.sys.Host } {
+        let info: SysInfo = fake_info()
+        let opts: RenderOpts = RenderOpts { color: false, key_color: "", title_color: "", separator: ": ", pad_left: 0, pad_right: 2, logo_pad_top: 0, logo_raw: false }
+        let text: str = render_text("AA\nBBBB", [], parse_structure("title:os"), info.clone(), opts)
+        let lines: Vec<str> = text.lines()
+        assert lines.len() == 2
+        assert lines[0] == "AA    alice@testbox"
+        assert lines[1] == "BBBB  OS: Test OS x86_64"
+    }
+}
+
+test "render_text.Main.No logo and top padding" {
+    provide { std.sys.Host } {
+        let info: SysInfo = fake_info()
+        let opts: RenderOpts = RenderOpts { color: false, key_color: "", title_color: "", separator: ": ", pad_left: 0, pad_right: 2, logo_pad_top: 1, logo_raw: false }
+        let text: str = render_text("X", [], parse_structure("os"), info.clone(), opts)
+        assert text.contains("OS: Test OS x86_64")
+        assert !text.starts_with("X")
+    }
+}
+
+test "module_json.Main.Shapes" {
+    provide { std.sys.Host } {
+        let info: SysInfo = fake_info()
+        let os_json: str = module_json(ModuleSpec { kind: "os", key: "", format: "", text: "" }, info.clone())
+        assert os_json.contains("\"OS\"")
+        assert os_json.contains("\"testos\"")
+        let sep: str = module_json(ModuleSpec { kind: "separator", key: "", format: "", text: "" }, info.clone())
+        assert sep.contains("Unsupported for JSON format")
+        let unk: str = module_json(ModuleSpec { kind: "nosuch", key: "", format: "", text: "" }, info.clone())
+        assert unk.contains("Unknown module type")
+        let doc: str = render_json(parse_structure("os:memory"), info.clone())
+        assert doc.starts_with("[")
+        assert doc.ends_with("]")
+    }
+}
+
+test "colors_lines.Main.Two rows" {
+    let rows: Vec<str> = colors_lines()
+    assert rows.len() == 2
+    assert rows[0].contains("\u{1b}[40m")
+    assert rows[1].contains("\u{1b}[100m")
+    assert rows[1].starts_with("\u{1b}[5m")
+}
+
+test "json_escape.Main.Quotes and controls" {
+    assert json_escape("a\"b") == "a\\\"b"
+    assert json_escape("x\u{a}y") == "x\u{5c}ny"
+    assert json_str("hi") == "\"hi\""
+}

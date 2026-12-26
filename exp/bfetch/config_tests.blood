@@ -1,0 +1,71 @@
+namespace bfetch
+
+test "parse_structure.Main.Colons and case" {
+    let specs: Vec<ModuleSpec> = parse_structure("Title:OS: kernel ::CPU")
+    assert specs.len() == 4
+    assert specs[0].kind == "title"
+    assert specs[3].kind == "cpu"
+    assert parse_structure("").is_empty()
+    assert module_display_name("os") == "OS"
+    assert module_display_name("localip") == "LocalIp"
+    assert module_display_name("nosuch") == ""
+    assert is_supported("memory")
+    assert !is_supported("bios")
+}
+
+test "parse_config_modules.Main.Strings objects comments" {
+    let text: str = "// a comment\n{ \"modules\": [ \"title\", {\"type\": \"os\", \"format\": \"{id}\"}, /* block */ {\"type\": \"custom\", \"key\": \"Hi\", \"text\": \"there\"}, ], }\n"
+    let mods: Vec<ModuleSpec> = parse_config_modules(text)
+    assert mods.len() == 3
+    assert mods[0].kind == "title"
+    assert mods[1].kind == "os"
+    assert mods[1].format == "{id}"
+    assert mods[2].kind == "custom"
+    assert mods[2].key == "Hi"
+    assert mods[2].text == "there"
+    assert parse_config_modules("{}").is_empty()
+}
+
+test "parse_config_logo.Main.Type source padding" {
+    let text: str = "{\"logo\": {\"type\": \"builtin\", \"source\": \"arch\", \"padding\": {\"top\": 2}}}"
+    let (typ, src, top) = parse_config_logo(text)
+    assert typ == "builtin"
+    assert src == "arch"
+    assert top == 2
+    let (t2, s2, n2) = parse_config_logo("{}")
+    assert t2 == "" && s2 == "" && n2 == 0
+}
+
+test "parse_config_pipe.Main.Display flag" {
+    assert parse_config_pipe("{\"display\": {\"pipe\": true}}")
+    assert !parse_config_pipe("{\"display\": {\"pipe\": false}}")
+    assert !parse_config_pipe("{}")
+}
+
+test "presets.Main.Filtered to supported" {
+    let all: Vec<ModuleSpec> = preset_modules("all")
+    assert !all.is_empty()
+    for m in all {
+        assert is_supported(m.kind.clone())
+    }
+    assert preset_modules("nosuchpreset").is_empty()
+    let neo: Vec<ModuleSpec> = preset_modules("neofetch")
+    assert neo.len() > 10
+    assert neo[4].kind == "kernel"
+    assert neo[4].format == "{release}"
+}
+
+test "gen_config_text.Main.Schema and modules" {
+    let text: str = gen_config_text(parse_structure("os:kernel"))
+    assert text.contains("\"modules\"")
+    assert text.contains("\"os\"")
+    assert text.contains("\"kernel\"")
+    assert text.starts_with("{")
+    assert gen_config_text([]).contains("\"title\"")
+}
+
+test "strip_comments.Main.Strings preserved" {
+    let out: str = strip_comments("\"a//b\" // gone\nx /* gone */ y")
+    assert out.contains("a//b")
+    assert !out.contains("gone")
+}

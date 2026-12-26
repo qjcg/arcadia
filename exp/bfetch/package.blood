@@ -1,0 +1,12 @@
+/// `bfetch`: a Blood clone of fastfetch, the neofetch-like
+/// system information tool. It probes Linux /proc, /sys and
+/// the environment, then prints an ASCII logo beside labelled
+/// info lines (or JSON with `--format json`).
+Package {
+    name: "bfetch"
+    version: "0.1.0"
+    src: "."
+    entry: "bfetch.main"
+    ffi: Ffi {}
+    toolchain: "0.0.23"
+}

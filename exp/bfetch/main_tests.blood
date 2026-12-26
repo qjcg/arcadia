@@ -1,0 +1,85 @@
+namespace bfetch
+
+test "parse_args.Main.Basic flags" {
+    let cli: Cli = match parse_args(["-s", "os:kernel", "--format", "json"]) {
+        .Ok(c) => c,
+        .Err(_) => empty_cli(),
+    }
+    assert cli.structure == "os:kernel"
+    assert cli.json
+    let cli2: Cli = match parse_args(["--version"]) {
+        .Ok(c) => c,
+        .Err(_) => empty_cli(),
+    }
+    assert cli2.version
+    let cli3: Cli = match parse_args(["-l", "none", "--pipe", "true", "-j"]) {
+        .Ok(c) => c,
+        .Err(_) => empty_cli(),
+    }
+    assert cli3.logo == "none"
+    assert cli3.pipe == .Some(true)
+    assert cli3.json
+}
+
+test "parse_args.Main.Values and overrides" {
+    let cli: Cli = match parse_args(["--structure=os", "--logo-color-1", "red", "--os-format", "{id}", "--structure-disabled", "kernel", "--gen-config", "-"]) {
+        .Ok(c) => c,
+        .Err(_) => empty_cli(),
+    }
+    assert cli.structure == "os"
+    assert cli.logo_colors[0] == "\u{1b}[31m"
+    assert !cli.format_overrides.is_empty()
+    assert cli.disabled.contains("kernel")
+    match cli.gen_config.clone() {
+        .Some(dest) => assert dest == "-",
+        .None => assert false,
+    }
+}
+
+test "parse_args.Main.Errors" {
+    match parse_args(["--nosuchflag"]) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("unknown option"),
+    }
+    match parse_args(["--format", "xml"]) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("invalid format"),
+    }
+    match parse_args(["-s"]) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("needs an argument"),
+    }
+}
+
+test "parse_args.Main.Help topic" {
+    let cli: Cli = match parse_args(["-h", "color"]) {
+        .Ok(c) => c,
+        .Err(_) => empty_cli(),
+    }
+    match cli.help.clone() {
+        .Some(t) => assert t == "color",
+        .None => assert false,
+    }
+    match topic_help("color") {
+        .Some(t) => assert t.contains("bright"),
+        .None => assert false,
+    }
+    match topic_help("os-format") {
+        .Some(t) => assert t.contains("pretty-name"),
+        .None => assert false,
+    }
+    match topic_help("nosuchtopic") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+}
+
+test "list_texts.Main.Listings" {
+    assert list_modules_text().contains("OS")
+    assert list_logos_text().contains("arch")
+    assert list_presets_text().contains("all.jsonc")
+    assert list_features_text().contains("bfetch")
+    assert print_logos_text(false).contains("arch")
+    assert USAGE.contains("bfetch")
+    assert BANNER.starts_with("bfetch 0.1.0")
+}

@@ -1,0 +1,477 @@
+// Configuration: the module list (`-s` structure or a JSONC
+// config's `modules` array), the logo settings, and the
+// display options. The JSONC reader is a deliberately small
+// subset: it understands the `modules` array (strings and
+// `{type, key, format, text}` objects) and a `logo` object
+// with `type`/`source`/`padding.top`. Comments (`//`, `/* */`)
+// and trailing commas are tolerated.
+namespace bfetch
+
+/// One requested module, e.g. `os` or a formatted `cpu`.
+pub struct ModuleSpec {
+    pub kind: str,
+    pub key: str,
+    pub format: str,
+    pub text: str,
+}
+
+/// The effective configuration for a run.
+pub struct Config {
+    pub modules: Vec<ModuleSpec>,
+    pub logo: str,
+    pub logo_type: str,
+    pub logo_pad_top: u64,
+    pub logo_pad_left: u64,
+    pub logo_pad_right: u64,
+    pub json: bool,
+    pub color: bool,
+    pub color_keys: str,
+    pub color_title: str,
+    pub key_separator: str,
+}
+
+/// The default module structure (fastfetch's own default).
+pub fn default_modules() -> Vec<ModuleSpec> {
+    parse_structure("Title:Separator:OS:Host:Kernel:Uptime:Packages:Shell:Display:DE:WM:WMTheme:Theme:Icons:Font:Cursor:Terminal:CPU:GPU:Memory:Swap:Disk:LocalIp:Battery:PowerAdapter:Locale:Break:Colors")
+}
+
+/// Splits a `A:B:C` structure string into module specs,
+/// lowercasing kind names (fastfetch is case-insensitive).
+pub fn parse_structure(s: str) -> Vec<ModuleSpec> {
+    let out: Vec<ModuleSpec> = []
+    if s.trim().is_empty() { return out }
+    for part in s.split(":") {
+        let name: str = part.trim().clone()
+        if name.is_empty() { continue }
+        out.push(ModuleSpec {
+            kind: lower_ascii(name), key: "", format: "", text: "",
+        })
+    }
+    out
+}
+
+/// Canonical display names for the supported modules,
+/// keyed by lowercase id. Empty for unsupported kinds.
+pub fn module_display_name(kind: str) -> str {
+    let k: str = lower_ascii(kind)
+    if k == "title" { "Title" }
+    else if k == "separator" { "Separator" }
+    else if k == "os" { "OS" }
+    else if k == "host" { "Host" }
+    else if k == "kernel" { "Kernel" }
+    else if k == "uptime" { "Uptime" }
+    else if k == "loadavg" { "Loadavg" }
+    else if k == "processes" { "Processes" }
+    else if k == "packages" { "Packages" }
+    else if k == "shell" { "Shell" }
+    else if k == "editor" { "Editor" }
+    else if k == "display" { "Display" }
+    else if k == "de" { "DE" }
+    else if k == "wm" { "WM" }
+    else if k == "wmtheme" { "WMTheme" }
+    else if k == "theme" { "Theme" }
+    else if k == "icons" { "Icons" }
+    else if k == "font" { "Font" }
+    else if k == "cursor" { "Cursor" }
+    else if k == "terminal" { "Terminal" }
+    else if k == "terminalsize" { "TerminalSize" }
+    else if k == "cpu" { "CPU" }
+    else if k == "gpu" { "GPU" }
+    else if k == "memory" { "Memory" }
+    else if k == "swap" { "Swap" }
+    else if k == "disk" { "Disk" }
+    else if k == "localip" { "LocalIp" }
+    else if k == "battery" { "Battery" }
+    else if k == "poweradapter" { "PowerAdapter" }
+    else if k == "locale" { "Locale" }
+    else if k == "datetime" { "DateTime" }
+    else if k == "users" { "Users" }
+    else if k == "dns" { "DNS" }
+    else if k == "initsystem" { "InitSystem" }
+    else if k == "version" { "Version" }
+    else if k == "break" { "Break" }
+    else if k == "colors" { "Colors" }
+    else if k == "custom" { "Custom" }
+    else if k == "command" { "Command" }
+    else { "" }
+}
+
+/// Whether `kind` is a module bfetch implements.
+pub fn is_supported(kind: str) -> bool {
+    !module_display_name(kind).is_empty()
+}
+
+/// The supported module ids, in upstream listing order.
+pub fn supported_modules() -> Vec<str> {
+    [
+        "battery", "break", "colors", "command", "cpu", "cursor",
+        "custom", "datetime", "de", "display", "disk", "dns",
+        "editor", "font", "gpu", "host", "icons", "initsystem",
+        "kernel", "loadavg", "locale", "localip", "memory", "os",
+        "packages", "poweradapter", "processes", "separator",
+        "shell", "swap", "terminal", "terminalsize", "theme",
+        "title", "uptime", "users", "version", "wm", "wmtheme",
+    ]
+}
+
+/// Skips JSONC comments, preserving string contents.
+priv fn strip_comments(text: str) -> str {
+    let out_b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let bs: [u8] = text
+    let in_str: bool = false
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        if in_str {
+            out_b.push_byte(b)
+            if b == '\\' && i + 1 < bs.len() {
+                out_b.push_byte(bs[i + 1])
+                i += 2
+                continue
+            }
+            if b == '\"' { in_str = false }
+            i += 1
+            continue
+        }
+        if b == '\"' {
+            in_str = true
+            out_b.push_byte(b)
+            i += 1
+            continue
+        }
+        if b == '/' && i + 1 < bs.len() && bs[i + 1] == '/' {
+            while i < bs.len() && bs[i] != '\n' { i += 1 }
+            continue
+        }
+        if b == '/' && i + 1 < bs.len() && bs[i + 1] == '*' {
+            i += 2
+            while i + 1 < bs.len() && !(bs[i] == '*' && bs[i + 1] == '/') {
+                i += 1
+            }
+            i += 2
+            continue
+        }
+        out_b.push_byte(b)
+        i += 1
+    }
+    let r: Option<str> = try { .Some(out_b.to_str()?) } catch {
+        std.Malformed { .. } => .None,
+    }
+    match r {
+        .Some(t) => t,
+        .None => std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move out_b).view_of()),
+    }
+}
+
+/// Reads a JSON string starting at byte `i` (the opening
+/// quote); returns (value, index after closing quote).
+priv fn read_json_string(text: str, start: u64) -> (str, u64) {
+    let out_b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = start + 1
+    let bs: [u8] = text
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        if b == '\"' {
+            let r: Option<str> = try { .Some(out_b.to_str()?) } catch {
+                std.Malformed { .. } => .None,
+            }
+            let text_out: str = match r {
+                .Some(t) => t,
+                .None => std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move out_b).view_of()),
+            }
+            return (text_out, i + 1)
+        }
+        if b == '\\' && i + 1 < bs.len() {
+            let e: u8 = bs[i + 1]
+            if e == 'n' { out_b.push_byte(10u8) }
+            else if e == 't' { out_b.push_byte(9u8) }
+            else if e == 'r' { out_b.push_byte(13u8) }
+            else { out_b.push_byte(e) }
+            i += 2
+            continue
+        }
+        out_b.push_byte(b)
+        i += 1
+    }
+    let r2: Option<str> = try { .Some(out_b.to_str()?) } catch {
+        std.Malformed { .. } => .None,
+    }
+    let tail: str = match r2 {
+        .Some(t) => t,
+        .None => std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move out_b).view_of()),
+    }
+    (tail, i)
+}
+
+/// Finds `"key"` in `text` starting at `from`; returns the
+/// index just past the following `:` (or len when absent).
+priv fn find_key_value(text: str, key: str, from: u64) -> u64 {
+    let pat: str = "\"$key\""
+    let plen: u64 = pat.len()
+    let bs: [u8] = text
+    let pb: [u8] = pat
+    let i: u64 = from
+    while i + plen <= bs.len() {
+        let mut_ok: bool = true
+        let j: u64 = 0
+        while j < plen {
+            if bs[i + j] != pb[j] { mut_ok = false }
+            j += 1
+        }
+        if mut_ok {
+            let k: u64 = i + plen
+            while k < bs.len() && (bs[k] == ' ' || bs[k] == '\t' || bs[k] == '\n' || bs[k] == '\r') {
+                k += 1
+            }
+            if k < bs.len() && bs[k] == ':' {
+                return k + 1
+            }
+            return bs.len()
+        }
+        i += 1
+    }
+    bs.len()
+}
+
+/// The string value of `key` within `span`, or empty.
+priv fn span_string(span: str, key: str) -> str {
+    let at: u64 = find_key_value(span.clone(), key, 0)
+    if at >= span.len() { return "" }
+    let bs: [u8] = span
+    let i: u64 = at
+    while i < bs.len() && (bs[i] == ' ' || bs[i] == '\t' || bs[i] == '\n' || bs[i] == '\r') {
+        i += 1
+    }
+    if i < bs.len() && bs[i] == '"' {
+        let (val, _end) = read_json_string(span.clone(), i)
+        return val
+    }
+    ""
+}
+
+/// The unsigned number value of `key` within `span`, or 0.
+priv fn span_number(span: str, key: str) -> u64 {
+    let at: u64 = find_key_value(span.clone(), key, 0)
+    if at >= span.len() { return 0 }
+    let bs: [u8] = span
+    let i: u64 = at
+    while i < bs.len() && (bs[i] == ' ' || bs[i] == '\t' || bs[i] == '\n' || bs[i] == '\r') {
+        i += 1
+    }
+    let start: u64 = i
+    while i < bs.len() && bs[i] >= 48u8 && bs[i] <= 57u8 { i += 1 }
+    if i == start { return 0 }
+    match parse_u64_opt(span[start..i].clone()) {
+        .Some(n) => n,
+        .None => 0,
+    }
+}
+
+/// The balanced `{...}` span starting at `open` (a `{`).
+priv fn balanced_span(text: str, open: u64) -> str {
+    let bs: [u8] = text
+    let depth: u64 = 0
+    let in_str: bool = false
+    let i: u64 = open
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        if in_str {
+            if b == '\\' {
+                i += 2
+                continue
+            }
+            if b == '"' { in_str = false }
+        } else if b == '"' {
+            in_str = true
+        } else if b == '{' || b == '[' {
+            depth += 1
+        } else if b == '}' || b == ']' {
+            depth -= 1
+            if depth == 0 {
+                return text[open..i + 1].clone()
+            }
+        }
+        i += 1
+    }
+    text[open..].clone()
+}
+
+/// Parses the `modules` array of a JSONC config text.
+/// Returns an empty list when there is no modules array.
+pub fn parse_config_modules(text: str) -> Vec<ModuleSpec> {
+    let clean: str = strip_comments(text)
+    let out: Vec<ModuleSpec> = []
+    let at: u64 = find_key_value(clean.clone(), "modules", 0)
+    if at >= clean.len() { return out }
+    let bs: [u8] = clean
+    let i: u64 = at
+    while i < bs.len() && bs[i] != '[' { i += 1 }
+    if i >= bs.len() { return out }
+    i += 1
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        if b == ']' { break }
+        if b == '"' {
+            let (val, end) = read_json_string(clean, i)
+            out.push(ModuleSpec {
+                kind: lower_ascii(val), key: "", format: "", text: "",
+            })
+            i = end
+            continue
+        }
+        if b == '{' {
+            let span: str = balanced_span(clean, i)
+            out.push(ModuleSpec {
+                kind: lower_ascii(span_string(span.clone(), "type")),
+                key: span_string(span.clone(), "key"),
+                format: span_string(span.clone(), "format"),
+                text: span_string(span.clone(), "text"),
+            })
+            i += span.len()
+            continue
+        }
+        i += 1
+    }
+    out
+}
+
+/// The `logo` settings of a JSONC config text:
+/// (type, source, padding-top).
+pub fn parse_config_logo(text: str) -> (str, str, u64) {
+    let clean: str = strip_comments(text)
+    let at: u64 = find_key_value(clean.clone(), "logo", 0)
+    if at >= clean.len() { return ("", "", 0) }
+    let bs: [u8] = clean
+    let i: u64 = at
+    while i < bs.len() && bs[i] != '{' { i += 1 }
+    if i >= bs.len() { return ("", "", 0) }
+    let span: str = balanced_span(clean.clone(), i)
+    let pad_at: u64 = find_key_value(span.clone(), "padding", 0)
+    let top: u64 = 0
+    if pad_at < span.len() {
+        let pbs: [u8] = span
+        let j: u64 = pad_at
+        while j < pbs.len() && pbs[j] != '{' { j += 1 }
+        if j < pbs.len() {
+            let pspan: str = balanced_span(span.clone(), j)
+            top = span_number(pspan.clone(), "top")
+        }
+    }
+    (span_string(span.clone(), "type"), span_string(span.clone(), "source"), top)
+}
+
+/// The display `pipe` flag of a JSONC config (top-level).
+pub fn parse_config_pipe(text: str) -> bool {
+    let clean: str = strip_comments(text)
+    let disp_at: u64 = find_key_value(clean.clone(), "display", 0)
+    if disp_at >= clean.len() { return false }
+    let bs: [u8] = clean
+    let i: u64 = disp_at
+    while i < bs.len() && bs[i] != '{' { i += 1 }
+    if i >= bs.len() { return false }
+    let span: str = balanced_span(clean.clone(), i)
+    span.contains("\"pipe\": true") || span.contains("\"pipe\":true")
+}
+
+/// Parses a structure string like `os:kernel:cpu` into specs.
+priv fn specs_of_list(names: Vec<str>) -> Vec<ModuleSpec> {
+    let out: Vec<ModuleSpec> = []
+    for n in names {
+        let k: str = lower_ascii(n.clone())
+        if is_supported(k.clone()) {
+            out.push(ModuleSpec { kind: k, key: "", format: "", text: "" })
+        }
+    }
+    out
+}
+
+/// Builtin presets (fastfetch's all/ci/neofetch, filtered to
+/// the modules bfetch implements; empty for unknown names).
+pub fn preset_modules(name: str) -> Vec<ModuleSpec> {
+    let n: str = lower_ascii(name.clone())
+    if n == "all" {
+        specs_of_list([
+            "title", "separator", "os", "host", "kernel",
+            "initsystem", "uptime", "loadavg", "processes",
+            "packages", "shell", "editor", "display", "de", "wm",
+            "wmtheme", "theme", "icons", "font", "cursor",
+            "terminal", "terminalsize", "cpu", "gpu", "memory",
+            "swap", "disk", "battery", "poweradapter", "localip",
+            "dns", "datetime", "locale", "users", "version",
+            "break", "colors",
+        ])
+    } else if n == "ci" {
+        specs_of_list([
+            "title", "separator", "os", "host", "kernel",
+            "initsystem", "uptime", "loadavg", "processes",
+            "packages", "shell", "editor", "display", "de", "wm",
+            "wmtheme", "theme", "icons", "font", "cursor",
+            "terminal", "terminalsize", "cpu", "gpu", "memory",
+            "swap", "disk", "battery", "poweradapter", "localip",
+            "dns", "datetime", "locale", "users", "version",
+            "break", "colors",
+        ])
+    } else if n == "neofetch" {
+        [
+            ModuleSpec { kind: "title", key: "", format: "", text: "" },
+            ModuleSpec { kind: "separator", key: "", format: "", text: "" },
+            ModuleSpec { kind: "os", key: "", format: "", text: "" },
+            ModuleSpec { kind: "host", key: "", format: "", text: "" },
+            ModuleSpec { kind: "kernel", key: "", format: "{release}", text: "" },
+            ModuleSpec { kind: "uptime", key: "", format: "", text: "" },
+            ModuleSpec { kind: "packages", key: "", format: "", text: "" },
+            ModuleSpec { kind: "shell", key: "", format: "", text: "" },
+            ModuleSpec { kind: "display", key: "Resolution", format: "{width}x{height}", text: "" },
+            ModuleSpec { kind: "de", key: "DE", format: "", text: "" },
+            ModuleSpec { kind: "wm", key: "WM", format: "", text: "" },
+            ModuleSpec { kind: "wmtheme", key: "", format: "", text: "" },
+            ModuleSpec { kind: "theme", key: "", format: "", text: "" },
+            ModuleSpec { kind: "icons", key: "", format: "", text: "" },
+            ModuleSpec { kind: "terminal", key: "", format: "", text: "" },
+            ModuleSpec { kind: "cpu", key: "", format: "", text: "" },
+            ModuleSpec { kind: "gpu", key: "GPU", format: "{name}", text: "" },
+            ModuleSpec { kind: "memory", key: "", format: "{used} / {total}", text: "" },
+            ModuleSpec { kind: "break", key: "", format: "", text: "" },
+            ModuleSpec { kind: "colors", key: "", format: "", text: "" },
+        ]
+    } else {
+        []
+    }
+}
+
+/// The preset names bfetch ships.
+pub fn preset_names() -> Vec<str> {
+    ["all", "ci", "neofetch"]
+}
+
+/// The generated config text for `--gen-config`, listing
+/// `modules` (the requested kinds, or the defaults).
+pub fn gen_config_text(modules: Vec<ModuleSpec>) -> str {
+    let list: Vec<ModuleSpec> = if modules.is_empty() {
+        default_modules()
+    } else {
+        modules
+    }
+    let out: str = "{\n"
+    out.push("  \"$$schema\": \"https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json\",\n")
+    out.push("  \"modules\": [\n")
+    let idx: u64 = 0
+    let total: u64 = list.len()
+    for m in list {
+        idx += 1
+        let comma: str = if idx < total { "," } else { "" }
+        out.push("    \"${m.kind}\"$comma\n")
+    }
+    out.push("  ]\n}\n")
+    out
+}
+
+/// A fresh default `Config` (no modules chosen yet).
+pub fn default_config() -> Config {
+    Config {
+        modules: [], logo: "", logo_type: "auto",
+        logo_pad_top: 0, logo_pad_left: 0, logo_pad_right: 0,
+        json: false, color: true, color_keys: "", color_title: "",
+        key_separator: ": ",
+    }
+}

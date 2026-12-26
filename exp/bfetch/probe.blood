@@ -1,0 +1,834 @@
+// Host probing: gather everything the modules need from
+// /proc, /sys, the environment and a few child processes
+// (`df`, `ip`, `who`, version probes). The pure parsers live
+// in parse.blood; this file only does the reading.
+namespace bfetch
+
+/// One connected display from `/sys/class/drm`.
+pub struct DisplayInfo {
+    pub name: str,
+    pub mode: str,
+    pub builtin: bool,
+}
+
+/// A logged-in user from `who` output.
+pub struct UserInfo {
+    pub name: str,
+    pub session: str,
+    pub login_time: str,
+}
+
+/// Everything bfetch knows about the host, gathered once.
+pub struct SysInfo {
+    pub os: OsInfo,
+    pub kernel_name: str,
+    pub kernel_release: str,
+    pub kernel_version: str,
+    pub arch: str,
+    pub page_size: u64,
+    pub host_family: str,
+    pub host_name: str,
+    pub host_version: str,
+    pub host_vendor: str,
+    pub host_serial: str,
+    pub host_uuid: str,
+    pub host_sku: str,
+    pub cpu: CpuInfo,
+    pub mem: MemInfo,
+    pub uptime_secs: u64,
+    pub boot_rfc3339: str,
+    pub loadavg: Vec<f64>,
+    pub processes: u64,
+    pub threads: u64,
+    pub packages: Vec<(str, u64)>,
+    pub shell_name: str,
+    pub shell_exe: str,
+    pub shell_version: str,
+    pub editor_name: str,
+    pub terminal_name: str,
+    pub de_name: str,
+    pub de_version: str,
+    pub wm_name: str,
+    pub wm_protocol: str,
+    pub theme_name: str,
+    pub icon_name: str,
+    pub font_name: str,
+    pub cursor_name: str,
+    pub cursor_size: u64,
+    pub locale: str,
+    pub user: str,
+    pub full_user: str,
+    pub user_id: u64,
+    pub hostname: str,
+    pub home: str,
+    pub cwd: str,
+    pub pid: u64,
+    pub user_shell: str,
+    pub exe_path: str,
+    pub disks: Vec<DiskInfo>,
+    pub local_ips: Vec<IpInfo>,
+    pub batteries: Vec<BatteryInfo>,
+    pub adapters: Vec<str>,
+    pub gpus: Vec<GpuInfo>,
+    pub displays: Vec<DisplayInfo>,
+    pub users: Vec<UserInfo>,
+    pub dns: Vec<str>,
+    pub init_name: str,
+    pub init_exe: str,
+    pub datetime: str,
+    pub datetime_rfc3339: str,
+}
+
+/// Reads `path` trimmed, or empty when unreadable.
+priv fn read_trim(path: str) -> str needs { std.sys.Fs } {
+    let r: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => .None,
+    }
+    match r {
+        .Some(t) => t.trim().clone(),
+        .None => "",
+    }
+}
+
+/// Reads `path`, or empty when unreadable.
+priv fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
+    let r: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => .None,
+    }
+    r ?? ""
+}
+
+/// Lists `path` entry names, or empty when unreadable.
+priv fn list_names(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let r: Option<Vec<str>> = try {
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(path)?
+        let names: Vec<str> = []
+        for e in entries { names.push(e.name.clone()) }
+        .Some(names)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match r {
+        .Some(n) => n,
+        .None => out,
+    }
+}
+
+/// Runs `program` with `args` (2s budget); stdout or empty.
+priv fn run_capture(program: str, args: Vec<str>) -> str
+needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a.clone()) }
+    std.sys.timeout(mut cmd, 2000000000)
+    let r: Option<str> = try {
+        let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+        .Some(out.stdout.clone())
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    r ?? ""
+}
+
+/// Runs a shell command line (`sh -c`); stdout or empty.
+priv fn run_shell(shell_line: str) -> str needs { std.sys.Process } {
+    run_capture("sh", ["-c", shell_line.clone()])
+}
+
+/// Whether `tok` looks like a dotted version ("5.3.20").
+priv fn looks_version(tok: str) -> bool {
+    if tok.len() < 3 { return false }
+    if tok.byte(0) < 48u8 || tok.byte(0) > 57u8 { return false }
+    if index_of(tok, '.') is .None { return false }
+    true
+}
+
+/// The first dotted-version token in `text`, or empty.
+priv fn extract_version(text: str) -> str {
+    for line in text.lines() {
+        let f: Vec<str> = fields_of(line)
+        let i: u64 = 0
+        while i < f.len() {
+            let raw: str = f[i].clone()
+            // strip leading non-digit and trailing ')' / ','
+            let start: u64 = 0
+            while start < raw.len() {
+                let b: u8 = raw.byte(start)
+                if b >= 48u8 && b <= 57u8 { break }
+                start += 1
+            }
+            let end: u64 = raw.len()
+            while end > start {
+                let b: u8 = raw.byte(end - 1)
+                if b == ')' || b == ',' || b == ';' {
+                    end -= 1
+                } else {
+                    break
+                }
+            }
+            let tok: str = raw[start..end].clone()
+            let cut: u64 = tok.len()
+            let ci: u64 = 0
+            let tbs: [u8] = tok
+            while ci < tbs.len() {
+                if tbs[ci] == '(' || tbs[ci] == '-' {
+                    cut = ci
+                    break
+                }
+                ci += 1
+            }
+            if cut < tok.len() { tok = tok[0..cut].clone() }
+            if looks_version(tok.clone()) { return tok }
+            i += 1
+        }
+        // only the first line carries the banner
+        break
+    }
+    ""
+}
+
+/// `<exe> --version`, first dotted version found.
+priv fn probe_version(exe: str) -> str needs { std.sys.Process } {
+    if exe.is_empty() { return "" }
+    extract_version(run_capture(exe, ["--version"]))
+}
+
+/// Ancestor process names, nearest first (self excluded),
+/// walking `/proc/<pid>/stat` ppid links up to 8 deep.
+priv fn ancestor_names() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let self_stat: str = read_or_empty("/proc/self/stat")
+    let pid: u64 = parse_stat_ppid(self_stat.clone())
+    let depth: u64 = 0
+    while pid > 1 && depth < 8 {
+        let comm: str = read_trim("/proc/$pid/comm")
+        if !comm.is_empty() { out.push(comm) }
+        let st: str = read_or_empty("/proc/$pid/stat")
+        pid = parse_stat_ppid(st)
+        depth += 1
+    }
+    out
+}
+
+/// Whether `name` is a known shell process name.
+priv fn is_shell_name(name: str) -> bool {
+    match name {
+        "bash" | "zsh" | "fish" | "sh" | "dash" | "ash" | "ksh"
+        | "tcsh" | "csh" | "pwsh" | "powershell" | "nu" | "xonsh"
+        | "elvish" => true,
+        _ => false,
+    }
+}
+
+/// The shell: nearest shell ancestor, else `$SHELL` basename.
+priv fn detect_shell(ancestors: Vec<str>) -> (str, str)
+needs { std.sys.Env } {
+    for a in ancestors {
+        if is_shell_name(a.clone()) {
+            let exe: str = std.sys.Env.var("SHELL") ?? a.clone()
+            return (a.clone(), exe)
+        }
+    }
+    let from_env: str = std.sys.Env.var("SHELL") ?? ""
+    if from_env.is_empty() { return ("", "") }
+    (leaf_of(from_env.clone()), from_env)
+}
+
+/// The last path component (`/bin/bash` -> `bash`).
+priv fn leaf_of(path: str) -> str {
+    let idx: u64 = 0
+    let found: bool = false
+    let i: u64 = 0
+    let bs: [u8] = path
+    while i < bs.len() {
+        if bs[i] == '/' {
+            idx = i + 1
+            found = true
+        }
+        i += 1
+    }
+    if found { path[idx..].clone() } else { path.clone() }
+}
+
+/// The terminal: `$TERM_PROGRAM`, else the first ancestor
+/// that is not a shell or session process.
+priv fn detect_terminal(ancestors: Vec<str>) -> str
+needs { std.sys.Env } {
+    let tp: str = std.sys.Env.var("TERM_PROGRAM") ?? ""
+    if !tp.is_empty() { return tp }
+    for a in ancestors {
+        if is_shell_name(a.clone()) { continue }
+        match a.clone() {
+            "systemd" | "init" | "gnome-session" | "gnome-session-binary"
+            | "klaunch" | "dbus-daemon" | "" => continue,
+            _ => return a.clone(),
+        }
+    }
+    ""
+}
+
+
+/// Counts directory entries directly under `path`.
+priv fn count_dirs(path: str) -> u64 needs { std.sys.Fs } {
+    let r: Option<u64> = try {
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(path)?
+        let n: u64 = 0
+        for e in entries {
+            if e.kind == std.sys.FileKind.Dir { n += 1 }
+        }
+        .Some(n)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    r ?? 0
+}
+
+/// Package counts per manager found on the host.
+priv fn detect_packages(home: str) -> Vec<(str, u64)>
+needs { std.sys.Fs } {
+    let out: Vec<(str, u64)> = []
+    let pacman_n: u64 = count_dirs("/var/lib/pacman/local")
+    if pacman_n > 0 { out.push(("pacman", pacman_n)) }
+    let dpkg: str = read_or_empty("/var/lib/dpkg/status")
+    if !dpkg.is_empty() {
+        let n: u64 = 0
+        for line in dpkg.lines() {
+            if line.starts_with("Package:") { n += 1 }
+        }
+        if n > 0 { out.push(("dpkg", n)) }
+    }
+    let apk: str = read_or_empty("/lib/apk/db/installed")
+    if !apk.is_empty() {
+        let n: u64 = 0
+        for line in apk.lines() {
+            if line.starts_with("P:") { n += 1 }
+        }
+        if n > 0 { out.push(("apk", n)) }
+    }
+    let flat: u64 = 0
+    flat += count_dirs("/var/lib/flatpak/app")
+    flat += count_dirs("$home/.local/share/flatpak/app")
+    if flat > 0 { out.push(("flatpak", flat)) }
+    out
+}
+
+/// Filesystem type for `mountpoint` from `/proc/mounts`.
+priv fn fstype_of(mounts: str, mountpoint: str) -> str {
+    for line in mounts.lines() {
+        let f: Vec<str> = fields_of(line)
+        if f.len() >= 3 && f[1] == mountpoint {
+            return f[2].clone()
+        }
+    }
+    ""
+}
+
+/// Disk rows from `df -P`, fstypes filled from /proc/mounts.
+priv fn detect_disks() -> Vec<DiskInfo>
+needs { std.sys.Fs, std.sys.Process } {
+    let disks: Vec<DiskInfo> = parse_df(run_capture("df", ["-P"]))
+    let mounts: str = read_or_empty("/proc/mounts")
+    let i: u64 = 0
+    while i < disks.len() {
+        disks[i].fstype = fstype_of(mounts, disks[i].mountpoint.clone())
+        i += 1
+    }
+    disks
+}
+
+/// Batteries and AC adapters from `/sys/class/power_supply`.
+priv fn detect_power() -> (Vec<BatteryInfo>, Vec<str>)
+needs { std.sys.Fs } {
+    let bats: Vec<BatteryInfo> = []
+    let adapters: Vec<str> = []
+    for name in list_names("/sys/class/power_supply") {
+        let base: str = "/sys/class/power_supply/$name"
+        let typ: str = read_trim("$base/type")
+        if typ == "Battery" {
+            let status: str = read_trim("$base/status")
+            let mins_text: str = if status == "Discharging" {
+                read_trim("$base/time_to_empty_now")
+            } else {
+                read_trim("$base/time_to_full_now")
+            }
+            if mins_text.is_empty() {
+                mins_text = battery_minutes_from_charge(base.clone(), status.clone())
+            }
+            bats.push(parse_battery(
+                read_trim("$base/capacity"), status,
+                read_trim("$base/model_name"),
+                read_trim("$base/manufacturer"),
+                read_trim("$base/technology"), mins_text,
+            ))
+        } else if typ == "Mains" || typ == "USB" {
+            let online: str = read_trim("$base/online")
+            if online == "1" {
+                let mfr: str = read_trim("$base/manufacturer")
+                adapters.push(if mfr.is_empty() {
+                    "Connected"
+                } else {
+                    mfr
+                })
+            }
+        }
+    }
+    (bats, adapters)
+}
+
+
+/// Estimates minutes from charge/current sysfs files when
+/// the kernel exposes no time_to_* estimate.
+priv fn battery_minutes_from_charge(base: str, status: str) -> str
+needs { std.sys.Fs } {
+    let now: u64 = parse_u64_or(read_trim("$base/charge_now"))
+    let full: u64 = parse_u64_or(read_trim("$base/charge_full"))
+    let cur: u64 = parse_u64_or(read_trim("$base/current_now"))
+    if cur == 0 { return "" }
+    let amount: u64 = if status == "Charging" && full > now {
+        full - now
+    } else {
+        now
+    }
+    if amount == 0 { return "" }
+    "${amount * 60 / cur}"
+}
+
+/// Strips a trailing "[Product]" or vendor prefix from a
+/// pci.ids device name.
+priv fn gpu_clean_name(name: str) -> str {
+    let open: u64 = 0
+    let has_open: bool = false
+    let i: u64 = 0
+    let bs: [u8] = name
+    while i < bs.len() {
+        if bs[i] == '[' {
+            open = i
+            has_open = true
+        }
+        i += 1
+    }
+    if has_open && name.ends_with("]") {
+        return name[open + 1..name.len() - 1].clone()
+    }
+    name.clone()
+}
+
+/// GPUs from `/sys/class/drm/cardN/device` + pci.ids.
+priv fn detect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
+    let out: Vec<GpuInfo> = []
+    let pci: str = read_or_empty("/usr/share/hwdata/pci.ids")
+    for name in list_names("/sys/class/drm") {
+        if name.contains("-") { continue }
+        if !name.starts_with("card") { continue }
+        let base: str = "/sys/class/drm/$name/device"
+        let vendor_id: str = read_trim("$base/vendor")
+        let device_id: str = read_trim("$base/device")
+        if vendor_id.is_empty() { continue }
+        let vendor: str = gpu_vendor(vendor_id.clone())
+        let dev_hex: str = if device_id.starts_with("0x") {
+            device_id[2..].clone()
+        } else {
+            device_id.clone()
+        }
+        let ven_hex: str = if vendor_id.starts_with("0x") {
+            vendor_id[2..].clone()
+        } else {
+            vendor_id.clone()
+        }
+        let pname: str = pci_lookup(pci, ven_hex, lower_ascii(dev_hex.clone()))
+        if pname.is_empty() {
+            pname = pci_lookup(pci, ven_hex, dev_hex)
+        }
+        if pname.is_empty() {
+            pname = "$vendor GPU"
+        }
+        pname = gpu_clean_name(pname.clone())
+        let kind: str = if vendor == "NVIDIA" {
+            "Discrete"
+        } else if vendor == "AMD" || vendor == "Intel" {
+            "Integrated"
+        } else {
+            ""
+        }
+        out.push(GpuInfo { name: pname, vendor, kind })
+    }
+    out
+}
+
+/// Connected displays from `/sys/class/drm/cardN-CONN`.
+priv fn detect_displays() -> Vec<DisplayInfo> needs { std.sys.Fs } {
+    let out: Vec<DisplayInfo> = []
+    for name in list_names("/sys/class/drm") {
+        if !name.contains("-") { continue }
+        let base: str = "/sys/class/drm/$name"
+        let status: str = read_trim("$base/status")
+        if status != "connected" { continue }
+        let modes: str = read_or_empty("$base/modes")
+        let mode: str = ""
+        for line in modes.lines() {
+            if !line.is_empty() {
+                mode = line.clone()
+                break
+            }
+        }
+        let conn: str = after_char(name.clone(), '-')
+        let builtin: bool = conn.starts_with("eDP") || conn.starts_with("DSI")
+        let dname: str = if builtin {
+            "Built-in display"
+        } else {
+            conn.clone()
+        }
+        out.push(DisplayInfo { name: dname, mode, builtin })
+    }
+    out
+}
+
+/// Logged-in users from `who` output.
+priv fn detect_users() -> Vec<UserInfo>
+needs { std.sys.Process } {
+    let out: Vec<UserInfo> = []
+    for line in run_capture("who", []).lines() {
+        let f: Vec<str> = fields_of(line.clone())
+        if f.len() >= 3 {
+            // who: user tty date time [..]
+            let login: str = if f.len() >= 4 {
+                "${f[2]} ${f[3]}"
+            } else {
+                ""
+            }
+            out.push(UserInfo {
+                name: f[0].clone(), session: f[1].clone(),
+                login_time: login,
+            })
+        }
+    }
+    out
+}
+
+/// DNS servers from `/etc/resolv.conf`.
+priv fn detect_dns() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for line in read_or_empty("/etc/resolv.conf").lines() {
+        let f: Vec<str> = fields_of(line.clone())
+        if f.len() >= 2 && f[0] == "nameserver" {
+            if !out.contains(f[1].clone()) { out.push(f[1].clone()) }
+        }
+    }
+    out
+}
+
+/// The desktop environment and window manager from the
+/// session environment (fastfetch asks the session itself;
+/// on a remote shell this is the honest subset).
+priv fn detect_de_wm() -> (str, str, str, str) needs { std.sys.Env } {
+    let de: str = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
+    if de.is_empty() { de = std.sys.Env.var("DESKTOP_SESSION") ?? "" }
+    if de.contains(":") {
+        de = before_char(de.clone(), ':')
+    }
+    let pretty: str = de.clone()
+    let wm: str = ""
+    if de == "GNOME" {
+        wm = "Mutter"
+    } else if de == "KDE" {
+        pretty = "KDE Plasma"
+        wm = "KWin"
+    } else if de == "XFCE" {
+        wm = "Xfwm4"
+    } else if de == "LXQt" {
+        wm = "LXQt"
+    } else if de == "MATE" {
+        wm = "Marco"
+    } else if de == "Cinnamon" {
+        wm = "Muffin"
+    } else if de == "Hyprland" {
+        wm = "Hyprland"
+    } else if de == "i3" {
+        wm = "i3"
+    } else if de.contains("sway") || de == "Sway" {
+        pretty = "Sway"
+        wm = "Sway"
+    }
+    if wm.is_empty() {
+        if !(std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? "").is_empty() {
+            pretty = "Hyprland"
+            wm = "Hyprland"
+        } else if !(std.sys.Env.var("SWAYSOCK") ?? "").is_empty() {
+            pretty = "Sway"
+            wm = "Sway"
+        } else if !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() && de == "GNOME" {
+            wm = "Mutter"
+        }
+    }
+    let proto: str = if !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() {
+        "Wayland"
+    } else if !(std.sys.Env.var("DISPLAY") ?? "").is_empty() {
+        "X11"
+    } else {
+        ""
+    }
+    (pretty, de, wm, proto)
+}
+
+/// Gathers the full `SysInfo` snapshot from the host.
+pub fn gather_sysinfo() -> SysInfo
+needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let info: SysInfo = empty_sysinfo()
+    info.os = parse_os_release(read_or_empty("/etc/os-release"))
+    let (krel, kver) = parse_kernel_version(read_or_empty("/proc/version"))
+    info.kernel_release = krel
+    info.kernel_version = kver
+    info.kernel_name = "Linux"
+    info.arch = machine_arch()
+    info.host_family = read_trim("/sys/devices/virtual/dmi/id/product_family")
+    info.host_name = read_trim("/sys/devices/virtual/dmi/id/product_name")
+    info.host_version = read_trim("/sys/devices/virtual/dmi/id/product_version")
+    info.host_vendor = read_trim("/sys/devices/virtual/dmi/id/sys_vendor")
+    info.host_serial = read_trim("/sys/devices/virtual/dmi/id/product_serial")
+    info.host_uuid = read_trim("/sys/devices/virtual/dmi/id/product_uuid")
+    info.host_sku = read_trim("/sys/devices/virtual/dmi/id/product_sku")
+    info.cpu = parse_cpuinfo(read_or_empty("/proc/cpuinfo"))
+    let max_khz: u64 = parse_u64_or(read_trim("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"))
+    if max_khz > 0 { info.cpu.max_mhz = max_khz / 1000 }
+    let min_khz: u64 = parse_u64_or(read_trim("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq"))
+    if min_khz > 0 && (info.cpu.base_mhz == 0 || min_khz / 1000 < info.cpu.base_mhz) {
+        info.cpu.base_mhz = min_khz / 1000
+    }
+    info.mem = parse_meminfo(read_or_empty("/proc/meminfo"))
+    info.uptime_secs = parse_uptime_secs(read_or_empty("/proc/uptime"))
+    info.loadavg = parse_loadavg(read_or_empty("/proc/loadavg"))
+    let threads_fallback: u64 = parse_threads_total(read_or_empty("/proc/loadavg"))
+    info.threads = threads_fallback
+    let procs: Vec<str> = list_names("/proc")
+    let nproc: u64 = 0
+    let thread_total: u64 = 0
+    for pname in procs {
+        if is_all_digits(pname.clone()) {
+            // kernel threads have an empty cmdline; fastfetch
+            // counts user processes only
+            let cmdline: str = read_or_empty("/proc/$pname/cmdline")
+            if !cmdline.is_empty() {
+                nproc += 1
+                thread_total += parse_status_threads(read_or_empty("/proc/$pname/status"))
+            }
+        }
+    }
+    info.processes = nproc
+    if thread_total > 0 { info.threads = thread_total }
+    info.user = std.sys.Env.var("USER") ?? (std.sys.Env.var("LOGNAME") ?? "")
+    info.hostname = read_trim("/proc/sys/kernel/hostname")
+    if info.hostname.is_empty() {
+        info.hostname = std.sys.Env.var("HOSTNAME") ?? ""
+    }
+    let uid: u64 = parse_status_uid(read_or_empty("/proc/self/status"))
+    info.user_id = uid
+    let (pname2, full, home2, shell2) = parse_passwd(read_or_empty("/etc/passwd"), uid)
+    if info.user.is_empty() { info.user = pname2 }
+    info.full_user = full
+    info.home = std.sys.Env.var("HOME") ?? home2
+    info.user_shell = shell2
+    let cwd_res: Option<str> = try { .Some(std.sys.Fs.resolve(".")?) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    info.cwd = match cwd_res {
+        .Some(p) => p,
+        .None => std.sys.Env.var("PWD") ?? ".",
+    }
+    let pid_res: u64 = std.sys.Process.pid().to_u64()
+    info.pid = pid_res
+    let exe_res: Option<str> = try { .Some(std.sys.Fs.read_link("/proc/self/exe")?) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    info.exe_path = exe_res ?? ""
+    let ancestors: Vec<str> = ancestor_names()
+    let (sname, sexe) = detect_shell(ancestors.clone())
+    info.shell_name = sname
+    info.shell_exe = sexe.clone()
+    info.shell_version = probe_version(sexe.clone())
+    if info.shell_name.is_empty() && !info.user_shell.is_empty() {
+        info.shell_name = leaf_of(info.user_shell.clone())
+    }
+    info.terminal_name = detect_terminal(ancestors.clone())
+    let editor_env: str = std.sys.Env.var("VISUAL") ?? (std.sys.Env.var("EDITOR") ?? "")
+    info.editor_name = if editor_env.is_empty() {
+        ""
+    } else {
+        leaf_of(editor_env.clone())
+    }
+    let (de_pretty, _de_raw, wm, proto) = detect_de_wm()
+    info.de_name = de_pretty
+    info.wm_name = wm
+    info.wm_protocol = proto
+    let (gtk_theme, icon_theme, font_name2, cursor_theme, cursor_size2) = detect_gsettings()
+    info.theme_name = if gtk_theme.is_empty() { detect_theme() } else { gtk_theme }
+    info.icon_name = icon_theme
+    info.font_name = font_name2
+    info.cursor_name = cursor_theme
+    info.cursor_size = cursor_size2
+    if info.de_name == "GNOME" {
+        info.de_version = probe_version("gnome-shell")
+    }
+    info.locale = std.sys.Env.var("LC_ALL") ?? (std.sys.Env.var("LANG") ?? "")
+    info.packages = detect_packages(info.home.clone())
+    info.disks = detect_disks()
+    let ips: Vec<IpInfo> = parse_ip_addr(run_capture("ip", ["-o", "-4", "addr", "show"]), false)
+    let ips6: Vec<IpInfo> = parse_ip_addr(run_capture("ip", ["-o", "-6", "addr", "show"]), true)
+    for one in ips6 { ips.push(one.clone()) }
+    let route_iface: str = parse_default_route(read_or_empty("/proc/net/route"))
+    let kept_ips: Vec<IpInfo> = []
+    for ip in ips {
+        if ip.is_v6 && (ip.addr.starts_with("fe80:") || ip.addr == "::1") { continue }
+        if !route_iface.is_empty() && ip.name != route_iface { continue }
+        kept_ips.push(ip.clone())
+    }
+    info.local_ips = kept_ips
+    let (bats, adapters) = detect_power()
+    info.batteries = bats
+    info.adapters = adapters
+    info.gpus = detect_gpus()
+    info.displays = detect_displays()
+    info.users = detect_users()
+    info.dns = detect_dns()
+    let init_comm: str = read_trim("/proc/1/comm")
+    info.init_name = init_comm
+    let init_exe: Option<str> = try { .Some(std.sys.Fs.read_link("/proc/1/exe")?) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    info.init_exe = init_exe ?? ""
+    let ps: u64 = parse_u64_or(run_capture("getconf", ["PAGE_SIZE"]))
+    info.page_size = if ps > 0 { ps } else { 4096 }
+    let now: std.time.Timestamp = std.sys.Clock.wall()
+    let boot_ns: i64 = now.ns - info.uptime_secs.to_i64() * 1000000000i64
+    info.boot_rfc3339 = format_local_rfc3339(std.time.Timestamp { ns: boot_ns })
+    info.datetime = format_local_civil(now, "%Y-%m-%d %H:%M:%S")
+    info.datetime_rfc3339 = format_local_rfc3339(now)
+    info
+}
+
+/// An all-empty `SysInfo` to fill in during gathering.
+priv fn empty_sysinfo() -> SysInfo {
+    SysInfo {
+        os: empty_os(), kernel_name: "", kernel_release: "",
+        kernel_version: "", arch: "", page_size: 0,
+        host_family: "", host_name: "", host_version: "",
+        host_vendor: "", host_serial: "", host_uuid: "",
+        host_sku: "", cpu: empty_cpu(), mem: empty_mem(),
+        uptime_secs: 0, boot_rfc3339: "", loadavg: [],
+        processes: 0, threads: 0, packages: [], shell_name: "",
+        shell_exe: "", shell_version: "", editor_name: "",
+        terminal_name: "", de_name: "", de_version: "",
+        wm_name: "", wm_protocol: "", theme_name: "",
+        icon_name: "", font_name: "", cursor_name: "",
+        cursor_size: 0,
+        locale: "", user: "", full_user: "", user_id: 0,
+        hostname: "", home: "", cwd: "", pid: 0, user_shell: "",
+        exe_path: "", disks: [], local_ips: [], batteries: [],
+        adapters: [], gpus: [], displays: [], users: [], dns: [],
+        init_name: "", init_exe: "", datetime: "",
+        datetime_rfc3339: "",
+    }
+}
+
+/// An empty `CpuInfo`.
+priv fn empty_cpu() -> CpuInfo {
+    CpuInfo {
+        name: "", vendor: "", packages: 0, physical: 0,
+        logical: 0, base_mhz: 0, max_mhz: 0,
+    }
+}
+
+/// An empty `MemInfo`.
+priv fn empty_mem() -> MemInfo {
+    MemInfo { total: 0, used: 0, swap_total: 0, swap_used: 0 }
+}
+
+/// The machine architecture (`x86_64`, `aarch64`, ...).
+priv fn machine_arch() -> str needs { std.sys.Env } {
+    match std.os.uname_arch() {
+        .Some(std.os.CpuArch.X86_64) => "x86_64",
+        .Some(std.os.CpuArch.Aarch64) => "aarch64",
+        .None => "",
+    }
+}
+
+/// Whether `s` is non-empty and all ASCII digits.
+priv fn is_all_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
+}
+
+/// Total thread count from `/proc/loadavg` field 4 ("3/1855").
+priv fn parse_threads_total(text: str) -> u64 {
+    let f: Vec<str> = fields_of(text)
+    if f.len() < 4 { return 0 }
+    let spec: str = after_char(f[3].clone(), '/')
+    match parse_u64_opt(spec) {
+        .Some(n) => n,
+        .None => 0,
+    }
+}
+
+
+/// GTK theme/icon/font/cursor via `gsettings` (GNOME stack),
+/// empty strings when unavailable.
+priv fn detect_gsettings() -> (str, str, str, str, u64)
+needs { std.sys.Process } {
+    let schema: str = "org.gnome.desktop.interface"
+    let theme: str = unquote(gsettings_get(schema.clone(), "gtk-theme"))
+    let icons: str = unquote(gsettings_get(schema.clone(), "icon-theme"))
+    let font: str = unquote(gsettings_get(schema.clone(), "font-name"))
+    let cursor: str = unquote(gsettings_get(schema.clone(), "cursor-theme"))
+    let csize: u64 = parse_u64_or(gsettings_get(schema.clone(), "cursor-size"))
+    (theme, icons, font, cursor, csize)
+}
+
+/// One `gsettings get SCHEMA KEY` value, trimmed.
+priv fn gsettings_get(schema: str, key: str) -> str
+needs { std.sys.Process } {
+    run_capture("gsettings", ["get", schema.clone(), key.clone()]).trim().clone()
+}
+
+/// The GTK theme from the session environment/settings.
+priv fn detect_theme() -> str needs { std.sys.Env } {
+    let from_env: str = std.sys.Env.var("GTK_THEME") ?? ""
+    from_env
+}
+
+/// Formats a timestamp in the local zone (UTC fallback).
+priv fn format_local_civil(ts: std.time.Timestamp, fmt: str) -> str
+needs { std.sys.Clock } {
+    let dt_res: Option<std.time.DateTime> = try { .Some(std.time.local(ts)?) } catch {
+        std.sys.IoError { .. } => .Some(std.time.utc(ts)),
+    }
+    let dt: std.time.DateTime = dt_res ?? std.time.utc(ts)
+    std.time.format_civil(dt, fmt)
+}
+
+/// Formats a timestamp as local RFC 3339 (UTC fallback).
+priv fn format_local_rfc3339(ts: std.time.Timestamp) -> str
+needs { std.sys.Clock } {
+    let full: str = std.time.format_rfc3339(ts)
+    // truncate the fractional part to milliseconds, keep Z
+    match index_of(full, '.') {
+        .Some(dot) => {
+            let prefix: str = full[0..dot].clone()
+            let frac: str = ""
+            let i: u64 = dot + 1
+            let bs: [u8] = full
+            while i < bs.len() && bs[i] >= 48u8 && bs[i] <= 57u8 {
+                if frac.len() < 3 {
+                    let d: u8 = bs[i]
+                    if d < 128u8 { frac.push_byte(d) }
+                }
+                i += 1
+            }
+            while frac.len() < 3 { frac.push("0") }
+            "$prefix.${frac}Z"
+        }
+        .None => full,
+    }
+}

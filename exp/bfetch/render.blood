@@ -1,0 +1,1332 @@
+// Rendering: logo painting beside the info lines, and the
+// pure text/JSON formatters for every module. Input is a
+// gathered `SysInfo`; the only effectful module is `command`,
+// which runs its shell line through `std.sys.Process`.
+namespace bfetch
+
+/// Display options for text rendering.
+pub struct RenderOpts {
+    pub color: bool,
+    pub key_color: str,
+    pub title_color: str,
+    pub separator: str,
+    pub pad_left: u64,
+    pub pad_right: u64,
+    pub logo_pad_top: u64,
+    pub logo_raw: bool,
+}
+
+/// Escapes a string for JSON output.
+priv fn json_escape(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        let b: u32 = c
+        if b == 34 {
+            out.push("\\\"")
+        } else if b == 92 {
+            out.push("\\\\")
+        } else if b == 10 {
+            out.push("\\n")
+        } else if b == 13 {
+            out.push("\\r")
+        } else if b == 9 {
+            out.push("\\t")
+        } else if b < 32 {
+            let hex: Vec<str> = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+            let hi: u64 = (b / 16).to_u64()
+            let lo: u64 = (b % 16).to_u64()
+            out.push("\u{00}${hex[hi]}${hex[lo]}")
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// A quoted JSON string.
+priv fn json_str(s: str) -> str {
+    "\"${json_escape(s)}\""
+}
+
+/// A JSON string field fragment.
+priv fn json_field(name: str, value: str) -> str {
+    "\"$name\": ${json_str(value)}"
+}
+
+/// Applies a fastfetch `format` template: `{name}` replaced
+/// from `pairs`; unknown names stay literal.
+priv fn apply_format(fmt: str, pairs: Vec<(str, str)>) -> str {
+    let codes: Vec<std.text.Char> = []
+    for c in fmt.chars() {
+        codes.push(c)
+    }
+    let out: str = ""
+    let i: u64 = 0
+    while i < codes.len() {
+        if codes[i] == 123 {
+            let close: u64 = 0
+            let j: u64 = i + 1
+            let found: bool = false
+            while j < codes.len() {
+                if codes[j] == 125 {
+                    close = j
+                    found = true
+                    break
+                }
+                j += 1
+            }
+            if found {
+                let name: str = fmt[i + 1..close].clone()
+                let hit: bool = false
+                let found_val: str = ""
+                for (k2, v2) in pairs {
+                    if k2 == name {
+                        found_val = v2.clone()
+                        hit = true
+                        break
+                    }
+                }
+                if hit {
+                    out.push(found_val.clone())
+                } else {
+                    out.push(fmt[i..close + 1].clone())
+                }
+                i = close + 1
+                continue
+            }
+        }
+        std.text.push_char(mut out, codes[i])
+        i += 1
+    }
+    out
+}
+
+/// Ensures a trailing slash (fastfetch paths carry one).
+priv fn with_slash(p: str) -> str {
+    if p.is_empty() || p.ends_with("/") { p.clone() } else { "$p/" }
+}
+
+/// Maps a fastfetch color spec to an ANSI prefix, or empty
+/// when unknown. Accepts basic names, `bright-` names,
+/// `bold <name>`, 0-255 palette numbers and `#rrggbb`.
+pub fn color_ansi(spec: str) -> str {
+    let s: str = spec.trim().clone()
+    if s.is_empty() { return "" }
+    let bold: bool = false
+    let name: str = s.clone()
+    if s.starts_with("bold ") {
+        bold = true
+        name = s[5..].trim().clone()
+    }
+    let prefix: str = if bold { "\u{1b}[1m" } else { "" }
+    let base: Vec<str> = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+    let bright: bool = name.starts_with("bright-")
+    let plain: str = if bright { name[7..].clone() } else { name.clone() }
+    let i: u64 = 0
+    while i < base.len() {
+        if plain == base[i] {
+            let code: u64 = 30 + i + if bright { 60 } else { 0 }
+            return "${prefix}\u{1b}[${code}m"
+        }
+        i += 1
+    }
+    if name == "default" { return "${prefix}\u{1b}[39m" }
+    match parse_u64_opt(name.clone()) {
+        .Some(n) => {
+            if n <= 255 { return "${prefix}\u{1b}[38;5;${n}m" }
+            ""
+        }
+        .None => {
+            if name.starts_with("#") && name.len() == 7 {
+                let r: str = name[1..3].clone()
+                let g: str = name[3..5].clone()
+                let bl: str = name[5..7].clone()
+                match (hex2(r), hex2(g), hex2(bl)) {
+                    (.Some(rv), .Some(gv), .Some(bv)) => "${prefix}\u{1b}[38;2;${rv};${gv};${bv}m",
+                    _ => "",
+                }
+            } else {
+                ""
+            }
+        }
+    }
+}
+
+/// Parses two hex digits.
+priv fn hex2(s: str) -> Option<u64> {
+    if s.len() != 2 { return .None }
+    let hi: Option<u64> = hex_digit(s.byte(0))
+    let lo: Option<u64> = hex_digit(s.byte(1))
+    match (hi, lo) {
+        (.Some(h), .Some(l)) => .Some(h * 16 + l),
+        _ => .None,
+    }
+}
+
+/// The value of a hex digit byte.
+priv fn hex_digit(b: u8) -> Option<u64> {
+    if b >= 48u8 && b <= 57u8 { .Some((b - 48u8).to_u64()) }
+    else if b >= 97u8 && b <= 102u8 { .Some((b - 87u8).to_u64()) }
+    else if b >= 65u8 && b <= 70u8 { .Some((b - 55u8).to_u64()) }
+    else { .None }
+}
+
+/// Paints one logo line: `$1`..`$9` placeholders become the
+/// matching color (or vanish when color is off), and the
+/// `${cN}` spelling is accepted too. Each line ends with a
+/// reset when colored.
+pub fn paint_logo_line(line: str, colors: Vec<str>, use_color: bool) -> str {
+    let codes: Vec<std.text.Char> = []
+    for c in line.chars() {
+        codes.push(c)
+    }
+    let out: str = ""
+    let i: u64 = 0
+    while i < codes.len() {
+        if codes[i] == 36 && i + 1 < codes.len() {
+            let n1: u32 = codes[i + 1]
+            if n1 >= 49 && n1 <= 57 {
+                let slot: u64 = (n1 - 49).to_u64()
+                if use_color && slot < colors.len() {
+                    out.push(colors[slot].clone())
+                }
+                i += 2
+                continue
+            }
+            if n1 == 123 && i + 4 < codes.len() && codes[i + 2] == 99
+                && codes[i + 3] >= 49 && codes[i + 3] <= 57
+                && codes[i + 4] == 125 {
+                let slot2: u64 = (codes[i + 3] - 49).to_u64()
+                if use_color && slot2 < colors.len() {
+                    out.push(colors[slot2].clone())
+                }
+                i += 5
+                continue
+            }
+        }
+        std.text.push_char(mut out, codes[i])
+        i += 1
+    }
+    if use_color { out.push("\u{1b}[0m") }
+    out
+}
+
+/// The visible width of a painted logo line is in the
+/// caller; this strips `$N` placeholders from raw art.
+pub fn logo_plain_width(line: str) -> u64 {
+    let codes: Vec<std.text.Char> = []
+    for c in line.chars() {
+        codes.push(c)
+    }
+    let w: u64 = 0
+    let i: u64 = 0
+    while i < codes.len() {
+        if codes[i] == 36 && i + 1 < codes.len()
+            && codes[i + 1] >= 49 && codes[i + 1] <= 57 {
+            i += 2
+            continue
+        }
+        if codes[i] == 36 && i + 4 < codes.len() && codes[i + 1] == 123
+            && codes[i + 2] == 99 && codes[i + 4] == 125 {
+            i += 5
+            continue
+        }
+        w += 1
+        i += 1
+    }
+    w
+}
+
+/// Finds a builtin logo by (case-insensitive) name/alias.
+pub fn find_logo(name: str) -> Option<Logo> {
+    let want: str = lower_ascii(name.trim().clone())
+    for logo in builtin_logos() {
+        for n in logo.names {
+            if lower_ascii(n.clone()) == want {
+                return .Some(logo.clone())
+            }
+        }
+    }
+    .None
+}
+
+/// The auto logo: match the OS id against builtin names,
+/// else the generic Linux logo.
+pub fn auto_logo(os_id: str) -> Logo {
+    match find_logo(os_id.clone()) {
+        .Some(l) => l,
+        .None => match find_logo("linux") {
+            .Some(l) => l,
+            .None => builtin_logos()[0].clone(),
+        },
+    }
+}
+
+/// The default display key for a module kind.
+priv fn default_key(kind: str) -> str {
+    let k: str = kind.clone()
+    if k == "os" { "OS" }
+    else if k == "host" { "Host" }
+    else if k == "kernel" { "Kernel" }
+    else if k == "uptime" { "Uptime" }
+    else if k == "loadavg" { "Load Average" }
+    else if k == "processes" { "Processes" }
+    else if k == "packages" { "Packages" }
+    else if k == "shell" { "Shell" }
+    else if k == "editor" { "Editor" }
+    else if k == "display" { "Display" }
+    else if k == "de" { "Desktop Environment" }
+    else if k == "wm" { "Window Manager" }
+    else if k == "wmtheme" { "WM Theme" }
+    else if k == "theme" { "Theme" }
+    else if k == "icons" { "Icons" }
+    else if k == "font" { "Font" }
+    else if k == "cursor" { "Cursor" }
+    else if k == "terminal" { "Terminal" }
+    else if k == "terminalsize" { "Terminal Size" }
+    else if k == "cpu" { "CPU" }
+    else if k == "gpu" { "GPU" }
+    else if k == "memory" { "Memory" }
+    else if k == "swap" { "Swap" }
+    else if k == "disk" { "Disk" }
+    else if k == "localip" { "Local IP" }
+    else if k == "battery" { "Battery" }
+    else if k == "poweradapter" { "Power Adapter" }
+    else if k == "locale" { "Locale" }
+    else if k == "datetime" { "Date & Time" }
+    else if k == "users" { "Users" }
+    else if k == "dns" { "DNS" }
+    else if k == "initsystem" { "Init System" }
+    else if k == "version" { "Version" }
+    else { "" }
+}
+
+/// Format variables for the scalar modules (first entry
+/// only for the multi-entry ones).
+priv fn module_pairs(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
+    let k: str = spec.kind.clone()
+    let pairs: Vec<(str, str)> = []
+    if k == "os" {
+        pairs.push(("sysname", info.kernel_name.clone()))
+        pairs.push(("name", info.os.name.clone()))
+        pairs.push(("pretty-name", info.os.pretty_name.clone()))
+        pairs.push(("id", info.os.id.clone()))
+        pairs.push(("id-like", info.os.id_like.clone()))
+        pairs.push(("variant", info.os.variant.clone()))
+        pairs.push(("variant-id", info.os.variant_id.clone()))
+        pairs.push(("version", info.os.version.clone()))
+        pairs.push(("version-id", info.os.version_id.clone()))
+        pairs.push(("codename", info.os.codename.clone()))
+        pairs.push(("build-id", info.os.build_id.clone()))
+        pairs.push(("arch", info.arch.clone()))
+        pairs.push(("kernel-release", info.kernel_release.clone()))
+    } else if k == "kernel" {
+        pairs.push(("name", info.kernel_name.clone()))
+        pairs.push(("release", info.kernel_release.clone()))
+        pairs.push(("version", info.kernel_version.clone()))
+        pairs.push(("architecture", info.arch.clone()))
+    } else if k == "host" {
+        pairs.push(("name", info.host_name.clone()))
+        pairs.push(("family", info.host_family.clone()))
+        pairs.push(("version", info.host_version.clone()))
+        pairs.push(("vendor", info.host_vendor.clone()))
+        pairs.push(("serial", info.host_serial.clone()))
+        pairs.push(("uuid", info.host_uuid.clone()))
+        pairs.push(("sku", info.host_sku.clone()))
+    } else if k == "uptime" {
+        let s: u64 = info.uptime_secs
+        pairs.push(("days", "${s / 86400}"))
+        pairs.push(("hours", "${(s % 86400) / 3600}"))
+        pairs.push(("minutes", "${(s % 3600) / 60}"))
+        pairs.push(("seconds", "${s % 60}"))
+        pairs.push(("milliseconds", "0"))
+        pairs.push(("formatted", format_uptime(s)))
+    } else if k == "cpu" {
+        let ghz: str = if info.cpu.max_mhz > 0 {
+            fmt2(info.cpu.max_mhz.to_f64() / 1000.0)
+        } else { "0.00" }
+        pairs.push(("name", info.cpu.name.clone()))
+        pairs.push(("cpu", info.cpu.name.clone()))
+        pairs.push(("vendor", info.cpu.vendor.clone()))
+        pairs.push(("freq", "$ghz GHz"))
+        pairs.push(("frequency", "$ghz GHz"))
+        pairs.push(("cores", "${info.cpu.logical}"))
+        pairs.push(("physical-cores", "${info.cpu.physical}"))
+        pairs.push(("logical-cores", "${info.cpu.logical}"))
+    } else if k == "memory" || k == "swap" {
+        let (tot, used): (u64, u64) = if k == "memory" {
+            (info.mem.total, info.mem.used)
+        } else {
+            (info.mem.swap_total, info.mem.swap_used)
+        }
+        pairs.push(("used", format_bytes(used)))
+        pairs.push(("total", format_bytes(tot)))
+        pairs.push(("percentage", "${percent_of(used, tot)}"))
+    } else if k == "shell" {
+        pairs.push(("exe-name", info.shell_name.clone()))
+        pairs.push(("pretty-name", info.shell_name.clone()))
+        pairs.push(("exe", info.shell_exe.clone()))
+        pairs.push(("exe-path", info.shell_exe.clone()))
+        pairs.push(("version", info.shell_version.clone()))
+        pairs.push(("pid", "0"))
+    } else if k == "terminal" {
+        pairs.push(("exe-name", info.terminal_name.clone()))
+        pairs.push(("pretty-name", info.terminal_name.clone()))
+        pairs.push(("process-name", info.terminal_name.clone()))
+        pairs.push(("version", ""))
+    } else if k == "title" {
+        pairs.push(("user-name", info.user.clone()))
+        pairs.push(("host-name", info.hostname.clone()))
+    } else if k == "packages" {
+        let all: u64 = 0
+        for (_nm, cnt) in info.packages { all += cnt }
+        pairs.push(("all", "$all"))
+    }
+    pairs
+}
+
+/// `value` when `fmt` is empty, else `apply_format`.
+priv fn apply_or(fmt: str, value: str, pairs: Vec<(str, str)>) -> str {
+    if fmt.is_empty() { value } else { apply_format(fmt, pairs) }
+}
+
+/// The (key, value) lines for one module; empty when the
+/// module detects nothing (fastfetch prints nothing then).
+pub fn module_lines(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)>
+needs { std.sys.Process } {
+    let out: Vec<(str, str)> = []
+    let k: str = spec.kind.clone()
+    let dkey: str = if !spec.key.is_empty() {
+        spec.key.clone()
+    } else {
+        default_key(k.clone())
+    }
+    let fmt: str = spec.format.clone()
+    if k == "os" {
+        let v: str = apply_or(fmt.clone(), os_display(info.os.clone(), info.arch.clone()), module_pairs(spec.clone(), info.clone()))
+        out.push((dkey, v))
+    } else if k == "host" {
+        if !info.host_name.is_empty() {
+            let v: str = info.host_name.clone()
+            if !info.host_version.is_empty() && !contains_icase(v.clone(), info.host_version.clone()) {
+                v.push(" (${info.host_version})")
+            }
+            out.push((dkey, apply_or(fmt.clone(), v, module_pairs(spec.clone(), info.clone()))))
+        }
+    } else if k == "kernel" {
+        let v: str = apply_or(fmt.clone(), "${info.kernel_name} ${info.kernel_release}", module_pairs(spec.clone(), info.clone()))
+        out.push((dkey, v))
+    } else if k == "uptime" {
+        out.push((dkey, apply_or(fmt.clone(), format_uptime(info.uptime_secs), module_pairs(spec.clone(), info.clone()))))
+    } else if k == "loadavg" {
+        let parts: Vec<str> = []
+        for v in info.loadavg { parts.push(fmt2(v)) }
+        if !parts.is_empty() { out.push((dkey, join_nonempty(parts, ", "))) }
+    } else if k == "processes" {
+        if info.threads > 0 {
+            out.push((dkey, "${info.processes} (${info.threads} threads)"))
+        } else {
+            out.push((dkey, "${info.processes}"))
+        }
+    } else if k == "packages" {
+        if !info.packages.is_empty() {
+            let parts: Vec<str> = []
+            for (nm, cnt) in info.packages {
+                parts.push("$cnt ($nm)")
+            }
+            out.push((dkey, join_nonempty(parts, ", ")))
+        }
+    } else if k == "shell" {
+        if !info.shell_name.is_empty() {
+            let v: str = info.shell_name.clone()
+            if !info.shell_version.is_empty() { v.push(" ${info.shell_version}") }
+            out.push((dkey, apply_or(fmt.clone(), v, module_pairs(spec.clone(), info.clone()))))
+        }
+    } else if k == "editor" {
+        if !info.editor_name.is_empty() { out.push((dkey, info.editor_name.clone())) }
+    } else if k == "display" {
+        let idx: u64 = 0
+        for d in info.displays {
+            idx += 1
+            let key2: str = if idx == 1 && info.displays.len() == 1 {
+                if spec.key.is_empty() && !d.name.is_empty() {
+                    "Display (${d.name})"
+                } else { dkey.clone() }
+            } else if spec.key.is_empty() && !d.name.is_empty() {
+                "Display (${d.name})"
+            } else {
+                "Display $idx"
+            }
+            let (w, h) = split_mode(d.mode.clone())
+            let pairs: Vec<(str, str)> = [
+                ("name", d.name.clone()), ("width", w.clone()),
+                ("height", h.clone()), ("refresh-rate", ""),
+            ]
+            let v: str = if fmt.is_empty() {
+                d.mode.clone()
+            } else {
+                apply_format(fmt, pairs)
+            }
+            out.push((key2, v))
+        }
+    } else if k == "de" {
+        if !info.de_name.is_empty() {
+            let v: str = info.de_name.clone()
+            if !info.de_version.is_empty() { v.push(" ${info.de_version}") }
+            out.push((dkey, v))
+        }
+    } else if k == "wm" {
+        if !info.wm_name.is_empty() {
+            let v: str = info.wm_name.clone()
+            if !info.wm_protocol.is_empty() { v.push(" (${info.wm_protocol})") }
+            out.push((dkey, v))
+        }
+    } else if k == "wmtheme" || k == "theme" || k == "icons" {
+        let base_name: str = if k == "icons" && !info.icon_name.is_empty() {
+            info.icon_name.clone()
+        } else {
+            info.theme_name.clone()
+        }
+        if !base_name.is_empty() {
+            let suffix: str = if k == "theme" || k == "icons" {
+                " [GTK2/3/4]"
+            } else { "" }
+            out.push((dkey, "$base_name$suffix"))
+        }
+    } else if k == "font" {
+        if !info.font_name.is_empty() {
+            out.push((dkey, font_display(info.font_name.clone())))
+        } else if !info.theme_name.is_empty() {
+            out.push((dkey, "${info.theme_name} Sans (11pt) [GTK2/3/4]"))
+        }
+    } else if k == "cursor" {
+        if !info.cursor_name.is_empty() {
+            let sz: u64 = if info.cursor_size > 0 { info.cursor_size } else { 24 }
+            out.push((dkey, "${info.cursor_name} (${sz}px)"))
+        } else if !info.theme_name.is_empty() {
+            out.push((dkey, "${info.theme_name} (24px)"))
+        }
+    } else if k == "terminal" {
+        if !info.terminal_name.is_empty() {
+            out.push((dkey, apply_or(fmt.clone(), info.terminal_name.clone(), module_pairs(spec.clone(), info.clone()))))
+        }
+    } else if k == "terminalsize" {
+        // handled by caller via env; see module_lines_env
+    } else if k == "cpu" {
+        if !info.cpu.name.is_empty() {
+            let v: str = info.cpu.name.clone()
+            if info.cpu.logical > 0 { v.push(" (${info.cpu.logical})") }
+            if info.cpu.max_mhz > 0 {
+                v.push(" @ ${fmt2(info.cpu.max_mhz.to_f64() / 1000.0)} GHz")
+            }
+            out.push((dkey, apply_or(fmt.clone(), v, module_pairs(spec.clone(), info.clone()))))
+        }
+    } else if k == "gpu" {
+        let idx: u64 = 0
+        for g in info.gpus {
+            idx += 1
+            let key2: str = if info.gpus.len() > 1 {
+                "GPU $idx"
+            } else { dkey.clone() }
+            let pairs: Vec<(str, str)> = [
+                ("name", g.name.clone()), ("vendor", g.vendor.clone()),
+                ("type", g.kind.clone()),
+            ]
+            let v: str = apply_format(fmt, pairs)
+            if fmt.is_empty() {
+                v = g.name.clone()
+                if !g.kind.is_empty() { v.push(" [${g.kind}]") }
+            }
+            out.push((key2, v))
+        }
+    } else if k == "memory" {
+        let m: MemInfo = info.mem.clone()
+        if m.total > 0 {
+            let v: str = apply_or(fmt.clone(),
+                "${format_bytes(m.used)} / ${format_bytes(m.total)} (${percent_of(m.used, m.total)}%)",
+                module_pairs(spec.clone(), info.clone()),
+            )
+            out.push((dkey, v))
+        }
+    } else if k == "swap" {
+        let m: MemInfo = info.mem.clone()
+        if m.swap_total == 0 {
+            out.push((dkey, "Disabled"))
+        } else {
+            out.push((dkey, "${format_bytes(m.swap_used)} / ${format_bytes(m.swap_total)} (${percent_of(m.swap_used, m.swap_total)}%)"))
+        }
+    } else if k == "disk" {
+        let idx: u64 = 0
+        for d in info.disks {
+            idx += 1
+            let used: u64 = if d.total > d.free { d.total - d.free } else { 0 }
+            let key2: str = if spec.key.is_empty() {
+                "Disk (${d.mountpoint})"
+            } else { dkey.clone() }
+            let pairs: Vec<(str, str)> = [
+                ("name", ""), ("mountpoint", d.mountpoint.clone()),
+                ("used", format_bytes(used)), ("total", format_bytes(d.total)),
+                ("percentage", "${percent_of(used, d.total)}"),
+                ("fstype", d.fstype.clone()),
+                ("filesystem", d.fstype.clone()),
+            ]
+            let v: str = "${format_bytes(used)} / ${format_bytes(d.total)} (${percent_of(used, d.total)}%)"
+            if !d.fstype.is_empty() { v.push(" - ${d.fstype}") }
+            if !fmt.is_empty() { v = apply_format(fmt, pairs) }
+            out.push((key2, v))
+        }
+    } else if k == "localip" {
+        let idx: u64 = 0
+        for ip in info.local_ips {
+            idx += 1
+            let key2: str = if spec.key.is_empty() {
+                "Local IP (${ip.name})"
+            } else { dkey.clone() }
+            let v: str = if ip.prefix > 0 {
+                "${ip.addr}/${ip.prefix}"
+            } else {
+                ip.addr.clone()
+            }
+            out.push((key2, v))
+        }
+        let _ = idx
+    } else if k == "battery" {
+        let idx: u64 = 0
+        for b in info.batteries {
+            idx += 1
+            let key2: str = if spec.key.is_empty() && !b.model.is_empty() {
+                "Battery (${b.model})"
+            } else if info.batteries.len() > 1 {
+                "Battery $idx"
+            } else { dkey.clone() }
+            let pairs: Vec<(str, str)> = [
+                ("capacity", "${b.percent}"), ("percent", "${b.percent}"),
+                ("status", b.status.clone()), ("model-name", b.model.clone()),
+                ("manufacturer", b.manufacturer.clone()),
+                ("technology", b.technology.clone()),
+            ]
+            let v: str = "${b.percent}%"
+            if b.has_minutes {
+                v.push(" (${format_minutes(b.minutes)} remaining)")
+            }
+            if !b.status.is_empty() { v.push(" [${b.status}]") }
+            if !fmt.is_empty() { v = apply_format(fmt, pairs) }
+            out.push((key2, v))
+        }
+        let _ = idx
+    } else if k == "poweradapter" {
+        for a in info.adapters { out.push((dkey.clone(), a.clone())) }
+    } else if k == "locale" {
+        if !info.locale.is_empty() { out.push((dkey, info.locale.clone())) }
+    } else if k == "datetime" {
+        if !info.datetime.is_empty() { out.push((dkey, info.datetime.clone())) }
+    } else if k == "users" {
+        for u in info.users {
+            let v: str = u.name.clone()
+            if !u.login_time.is_empty() { v.push(" - login time ${u.login_time}") }
+            out.push((dkey.clone(), v))
+        }
+    } else if k == "dns" {
+        if !info.dns.is_empty() { out.push((dkey, join_nonempty(info.dns.clone(), ", "))) }
+    } else if k == "initsystem" {
+        if !info.init_name.is_empty() { out.push((dkey, info.init_name.clone())) }
+    } else if k == "version" {
+        out.push((dkey, "bfetch 0.1.0 (${info.arch})"))
+    }
+    out
+}
+
+
+/// gsettings font "Adwaita Sans 11" -> "Adwaita Sans (11pt) [GTK2/3/4]".
+priv fn font_display(font: str) -> str {
+    let f: Vec<str> = fields_of(font.clone())
+    if f.len() >= 2 {
+        let last: str = f[f.len() - 1].clone()
+        let is_num: bool = true
+        for i in 0..last.len() {
+            let b: u8 = last.byte(i)
+            if b < 48u8 || b > 57u8 { is_num = false }
+        }
+        if is_num && last.len() > 0 {
+            let head: Vec<str> = f.slice(0, f.len() - 1)
+            return "${join_spaces(head)} (${last}pt) [GTK2/3/4]"
+        }
+    }
+    "$font [GTK2/3/4]"
+}
+
+/// Splits a display mode "2880x1800" into (width, height).
+priv fn split_mode(mode: str) -> (str, str) {
+    match index_of(mode, 'x') {
+        .Some(x) => (mode[0..x].clone(), mode[x + 1..].clone()),
+        .None => (mode.clone(), ""),
+    }
+}
+
+/// The title line text (`user@host`).
+pub fn title_text(info: SysInfo) -> str {
+    if !info.user.is_empty() && !info.hostname.is_empty() {
+        "${info.user}@${info.hostname}"
+    } else if !info.hostname.is_empty() {
+        info.hostname.clone()
+    } else {
+        info.user.clone()
+    }
+}
+
+/// The 16-color palette rows, always with ANSI escapes
+/// (even when piped, like fastfetch).
+pub fn colors_lines() -> Vec<str> {
+    let row1: str = ""
+    let lo: u64 = 0
+    while lo < 8 {
+        row1.push("\u{1b}[${40 + lo}m   ")
+        lo += 1
+    }
+    row1.push("\u{1b}[m")
+    let row2: str = "\u{1b}[5m"
+    let hi: u64 = 0
+    while hi < 8 {
+        row2.push("\u{1b}[${100 + hi}m   ")
+        hi += 1
+    }
+    row2.push("\u{1b}[m")
+    [row1, row2]
+}
+
+/// Runs a `command` module's shell line; output trimmed.
+priv fn run_command_module(text: str) -> str needs { std.sys.Process } {
+    let trimmed: str = run_shell(text).trim().clone()
+    trimmed
+}
+
+/// The rendered info lines (no logo), colored per `opts`.
+pub fn info_lines(modules: Vec<ModuleSpec>, info: SysInfo,
+                  opts: RenderOpts) -> Vec<str>
+needs { std.sys.Process, std.sys.Env } {
+    let out: Vec<str> = []
+    for spec in modules {
+        let k: str = spec.kind.clone()
+        if k == "title" {
+            let title: str = title_text(info)
+            let shown: str = if spec.format.is_empty() {
+                title.clone()
+            } else {
+                apply_format(spec.format.clone(), module_pairs(spec.clone(), info))
+            }
+            if opts.color && !spec.key.is_empty() {
+                out.push(shown)
+            } else if opts.color {
+                out.push(paint_title(shown, info, opts))
+            } else {
+                out.push(shown)
+            }
+            continue
+        }
+        if k == "separator" {
+            let dashes: str = ""
+            let n: u64 = title_text(info).len()
+            let i: u64 = 0
+            while i < n {
+                dashes.push("-")
+                i += 1
+            }
+            out.push(dashes)
+            continue
+        }
+        if k == "break" {
+            out.push("")
+            continue
+        }
+        if k == "colors" {
+            for line in colors_lines() { out.push(line.clone()) }
+            continue
+        }
+        if k == "custom" {
+            let value: str = if !spec.format.is_empty() {
+                spec.format.clone()
+            } else {
+                spec.text.clone()
+            }
+            if spec.key.is_empty() {
+                out.push(value)
+            } else {
+                out.push(format_kv(spec.key.clone(), value, opts))
+            }
+            continue
+        }
+        if k == "command" {
+            let value: str = run_command_module(spec.text.clone())
+            if spec.key.is_empty() {
+                out.push(value)
+            } else {
+                out.push(format_kv(spec.key.clone(), value, opts))
+            }
+            continue
+        }
+        if k == "terminalsize" {
+            let cols: str = std.sys.Env.var("COLUMNS") ?? ""
+            let rows: str = std.sys.Env.var("LINES") ?? ""
+            if !cols.is_empty() && !rows.is_empty() {
+                out.push(format_kv("Terminal Size", "$cols x $rows", opts))
+            }
+            continue
+        }
+        if !is_supported(k.clone()) { continue }
+        for (key, value) in module_lines(spec.clone(), info) {
+            out.push(format_kv(key, value, opts))
+        }
+    }
+    out
+}
+
+/// Paints the title with the title color around user/host.
+priv fn paint_title(shown: str, info: SysInfo, opts: RenderOpts) -> str {
+    if !opts.color || opts.title_color.is_empty() { return shown.clone() }
+    let tc: str = opts.title_color.clone()
+    if shown.contains("@") && !info.user.is_empty() {
+        let at: u64 = 0
+        let bs: [u8] = shown
+        let i: u64 = 0
+        let found: bool = false
+        while i < bs.len() {
+            if bs[i] == '@' {
+                at = i
+                found = true
+                break
+            }
+            i += 1
+        }
+        if found {
+            let user: str = shown[0..at].clone()
+            let host: str = shown[at + 1..].clone()
+            return "${tc}$user\u{1b}[m@${tc}$host\u{1b}[m"
+        }
+    }
+    "${tc}$shown\u{1b}[m"
+}
+
+/// One `Key: value` line, colored when enabled. A key of a
+/// single space (or " " from config) hides the key.
+priv fn format_kv(key: str, value: str, opts: RenderOpts) -> str {
+    if key == " " {
+        return value.clone()
+    }
+    if opts.color && !opts.key_color.is_empty() {
+        "${opts.key_color}$key\u{1b}[m${opts.separator}$value"
+    } else {
+        "$key${opts.separator}$value"
+    }
+}
+
+/// Composes the painted logo beside the info lines.
+pub fn render_text(logo_art: str, logo_colors: Vec<str>,
+                 modules: Vec<ModuleSpec>, info: SysInfo,
+                 opts: RenderOpts) -> str
+needs { std.sys.Process, std.sys.Env } {
+    let infos: Vec<str> = info_lines(modules, info.clone(), opts.clone())
+    let logo_lines: Vec<str> = []
+    let pad_i: u64 = 0
+    while pad_i < opts.logo_pad_top {
+        logo_lines.push("")
+        pad_i += 1
+    }
+    if !logo_art.is_empty() {
+        for line in logo_art.lines() {
+            logo_lines.push(line.clone())
+        }
+    }
+    let width: u64 = 0
+    for line in logo_lines.clone() {
+        let w: u64 = logo_plain_width(line.clone())
+        if w > width { width = w }
+    }
+    let rows: u64 = if logo_lines.len() > infos.len() {
+        logo_lines.len()
+    } else {
+        infos.len()
+    }
+    let out: str = ""
+    let left_pad: str = ""
+    let pi: u64 = 0
+    while pi < opts.pad_left {
+        left_pad.push(" ")
+        pi += 1
+    }
+    let gap: str = ""
+    let gi: u64 = 0
+    while gi < opts.pad_right {
+        gap.push(" ")
+        gi += 1
+    }
+    let r: u64 = 0
+    while r < rows {
+        let line_out: str = left_pad.clone()
+        if logo_lines.len() > 0 {
+            let art_line: str = if r < logo_lines.len() {
+                logo_lines[r].clone()
+            } else {
+                ""
+            }
+            let painted: str = if opts.logo_raw { art_line.clone() } else { paint_logo_line(art_line.clone(), logo_colors, opts.color) }
+            line_out.push(painted)
+            let w: u64 = logo_plain_width(art_line.clone())
+            let pad: u64 = 0
+            while pad + w < width {
+                line_out.push(" ")
+                pad += 1
+            }
+            if r < infos.len() {
+                line_out.push(gap.clone())
+                line_out.push(infos[r].clone())
+            }
+        } else if r < infos.len() {
+            line_out.push(infos[r].clone())
+        }
+        out.push(line_out)
+        if r + 1 < rows { out.push("\n") }
+        r += 1
+    }
+    out
+}
+
+/// Joins JSON object field fragments with ",\n      ".
+priv fn json_fields(parts: Vec<str>) -> str {
+    join_nonempty(parts, ",\n        ")
+}
+
+/// The JSON object for one module (fastfetch shape:
+/// `{"type": ..., "result": ...}` or an error entry).
+pub fn module_json(spec: ModuleSpec, info: SysInfo) -> str
+needs { std.sys.Process, std.sys.Env } {
+    let k: str = spec.kind.clone()
+    let disp: str = module_display_name(k.clone())
+    if disp.is_empty() {
+        let shown: str = if spec.kind.is_empty() { "" } else { spec.kind.clone() }
+        return "{\n      \"type\": ${json_str(shown)},\n      \"error\": \"Unknown module type\"\n    }"
+    }
+    if k == "separator" || k == "break" || k == "colors" {
+        return "{\n      \"type\": ${json_str(disp)},\n      \"error\": \"Unsupported for JSON format\"\n    }"
+    }
+    match module_json_result(spec.clone(), info.clone()) {
+        .Some(result) => "{\n      \"type\": ${json_str(disp)},\n      \"result\": $result\n    }",
+        .None => "{\n      \"type\": ${json_str(disp)},\n      \"error\": ${json_str(module_error(spec.clone(), info.clone()))}\n    }",
+    }
+}
+
+/// The error message for a module that detected nothing.
+priv fn module_error(spec: ModuleSpec, info: SysInfo) -> str {
+    let k: str = spec.kind.clone()
+    if k == "os" { "Could not detect OS" }
+    else if k == "shell" { "Couldn't detect shell" }
+    else if k == "terminal" { "Couldn't detect terminal" }
+    else if k == "editor" { "$$VISUAL or $$EDITOR not set" }
+    else if k == "cpu" { "No CPU detected" }
+    else if k == "host" { "neither product_family nor product_name is set by O.E.M." }
+    else if k == "terminalsize" { "Failed to detect terminal size" }
+    else if k == "de" { "Couldn't detect Desktop Environment" }
+    else if k == "wm" { "Couldn't detect Window Manager" }
+    else if k == "battery" { "No batteries found" }
+    else if k == "gpu" { "No GPU found" }
+    else if k == "display" { "No displays found" }
+    else if k == "disk" { "No disks found" }
+    else if k == "localip" { "No local IPs found" }
+    else if k == "dns" { "No DNS servers found" }
+    else if k == "users" { "No users found" }
+    else if k == "locale" { "Couldn't detect locale" }
+    else { "Couldn't detect ${default_key(k)}" }
+}
+
+
+/// Package count fields: `all` first, then per-manager.
+priv fn packages_json_fields(info: SysInfo) -> Vec<str> {
+    let fields: Vec<str> = []
+    let all: u64 = 0
+    for (_nm, cnt) in info.packages { all += cnt }
+    fields.push("\"all\": $all")
+    for (nm, cnt) in info.packages {
+        fields.push("\"$nm\": $cnt")
+    }
+    fields
+}
+
+/// The `result` payload JSON for one module, or `.None`
+/// when detection failed (an error entry is emitted).
+priv fn module_json_result(spec: ModuleSpec, info: SysInfo) -> Option<str>
+needs { std.sys.Process, std.sys.Env } {
+    let k: str = spec.kind.clone()
+    let out: Option<str> = .None
+        if k == "title" {
+        let fields: Vec<str> = [
+            "\"userId\": ${info.user_id}",
+            json_field("userName", info.user.clone()),
+            json_field("fullUserName", info.full_user.clone()),
+            json_field("hostName", info.hostname.clone()),
+            json_field("homeDir", with_slash(info.home.clone())),
+            json_field("exePath", info.exe_path.clone()),
+            json_field("userShell", info.user_shell.clone()),
+            "\"pid\": ${info.pid}",
+            json_field("cwd", with_slash(info.cwd.clone())),
+        ]
+        out = .Some("{\n        ${json_fields(fields)}\n      }")
+    } else if k == "os" {
+        if info.os.id.is_empty() && info.os.name.is_empty() {
+            out = .None
+        } else {
+            let fields: Vec<str> = [
+                json_field("buildID", info.os.build_id.clone()),
+                json_field("codename", info.os.codename.clone()),
+                json_field("id", info.os.id.clone()),
+                json_field("idLike", info.os.id_like.clone()),
+                json_field("name", info.os.name.clone()),
+                json_field("prettyName", info.os.pretty_name.clone()),
+                json_field("variant", info.os.variant.clone()),
+                json_field("variantID", info.os.variant_id.clone()),
+                json_field("version", info.os.version.clone()),
+                json_field("versionID", info.os.version_id.clone()),
+            ]
+            out = .Some("{\n        ${json_fields(fields)}\n      }")
+        }
+    } else if k == "kernel" {
+        let fields: Vec<str> = [
+            json_field("architecture", info.arch.clone()),
+            json_field("name", info.kernel_name.clone()),
+            json_field("release", info.kernel_release.clone()),
+            json_field("version", info.kernel_version.clone()),
+            "\"pageSize\": ${info.page_size}",
+        ]
+        out = .Some("{\n        ${json_fields(fields)}\n      }")
+    } else if k == "host" {
+        if info.host_name.is_empty() && info.host_family.is_empty() {
+            out = .None
+        } else {
+            let fields: Vec<str> = [
+                json_field("family", info.host_family.clone()),
+                json_field("name", info.host_name.clone()),
+                json_field("version", info.host_version.clone()),
+                json_field("sku", info.host_sku.clone()),
+                json_field("vendor", info.host_vendor.clone()),
+                json_field("serial", info.host_serial.clone()),
+                json_field("uuid", info.host_uuid.clone()),
+            ]
+            out = .Some("{\n        ${json_fields(fields)}\n      }")
+        }
+    } else if k == "uptime" {
+        let fields: Vec<str> = [
+            "\"uptime\": ${info.uptime_secs * 1000}",
+            json_field("bootTime", info.boot_rfc3339.clone()),
+        ]
+        out = .Some("{\n        ${json_fields(fields)}\n      }")
+    } else if k == "loadavg" {
+        let parts: Vec<str> = []
+        for v in info.loadavg { parts.push(fmt2(v)) }
+        out = .Some("[${join_nonempty(parts, ", ")}]")
+    } else if k == "processes" {
+        let fields: Vec<str> = [
+            "\"processes\": ${info.processes}",
+            "\"threads\": ${info.threads}",
+        ]
+        out = .Some("{\n        ${json_fields(fields)}\n      }")
+    } else if k == "packages" {
+        let fields: Vec<str> = []
+        let all: u64 = 0
+        for (nm, cnt) in info.packages {
+            fields.push("\"$nm\": $cnt")
+            all += cnt
+        }
+        out = .Some("{\n        ${json_fields(packages_json_fields(info.clone()))}\n      }")
+    }
+    if k == "shell" {
+        if info.shell_name.is_empty() {
+            out = .None
+        } else {
+            let fields: Vec<str> = [
+                json_field("exe", info.shell_exe.clone()),
+                json_field("exeName", info.shell_name.clone()),
+                json_field("exePath", info.shell_exe.clone()),
+                "\"pid\": 0",
+                "\"ppid\": 0",
+                json_field("processName", info.shell_name.clone()),
+                json_field("prettyName", info.shell_name.clone()),
+                json_field("version", info.shell_version.clone()),
+                "\"tty\": null",
+            ]
+            out = .Some("{\n        ${json_fields(fields)}\n      }")
+        }
+    } else if k == "editor" {
+        if info.editor_name.is_empty() {
+            out = .None
+        } else {
+            out = .Some(json_str(info.editor_name.clone()))
+        }
+    } else if k == "display" {
+        if info.displays.is_empty() {
+            out = .None
+        } else {
+            let items: Vec<str> = []
+            for d in info.displays {
+                let (w, h) = split_mode(d.mode.clone())
+                let wn: u64 = parse_u64_or(w.clone())
+                let hn: u64 = parse_u64_or(h.clone())
+                let typ: str = if d.builtin { "Builtin" } else { "External" }
+                items.push("{\n          \"name\": ${json_str(d.name.clone())},\n          \"output\": { \"width\": $wn, \"height\": $hn },\n          \"type\": ${json_str(typ)}\n        }")
+            }
+            out = .Some("[\n        ${join_nonempty(items, ",\n        ")}\n      ]")
+        }
+    } else if k == "de" {
+        if info.de_name.is_empty() {
+            out = .None
+        } else {
+            let fields: Vec<str> = [
+                "\"processName\": \"\"",
+                json_field("prettyName", info.de_name.clone()),
+                json_field("version", info.de_version.clone()),
+            ]
+            out = .Some("{\n        ${json_fields(fields)}\n      }")
+        }
+    } else if k == "wm" {
+        if info.wm_name.is_empty() {
+            out = .None
+        } else {
+            let fields: Vec<str> = [
+                "\"processName\": \"\"",
+                json_field("prettyName", info.wm_name.clone()),
+                json_field("protocolName", info.wm_protocol.clone()),
+                "\"pluginName\": \"\"",
+                "\"version\": \"\"",
+            ]
+            out = .Some("{\n        ${json_fields(fields)}\n      }")
+        }
+    } else if k == "wmtheme" || k == "theme" || k == "icons" || k == "font" || k == "cursor" {
+        let v: str = if k == "icons" && !info.icon_name.is_empty() {
+            info.icon_name.clone()
+        } else if k == "font" && !info.font_name.is_empty() {
+            info.font_name.clone()
+        } else if k == "cursor" && !info.cursor_name.is_empty() {
+            info.cursor_name.clone()
+        } else {
+            info.theme_name.clone()
+        }
+        if v.is_empty() {
+            out = .None
+        } else {
+            out = .Some(json_str(v))
+        }
+    } else if k == "terminal" {
+        if info.terminal_name.is_empty() {
+            out = .None
+        } else {
+            let fields: Vec<str> = [
+                json_field("processName", info.terminal_name.clone()),
+                json_field("exe", info.terminal_name.clone()),
+                json_field("exeName", info.terminal_name.clone()),
+                json_field("exePath", ""),
+                "\"pid\": 0",
+                "\"ppid\": 0",
+                json_field("prettyName", info.terminal_name.clone()),
+                "\"version\": \"\"",
+                "\"tty\": \"\"",
+            ]
+            out = .Some("{\n        ${json_fields(fields)}\n      }")
+        }
+    } else if k == "terminalsize" {
+        let cols: str = std.sys.Env.var("COLUMNS") ?? ""
+        let rows: str = std.sys.Env.var("LINES") ?? ""
+        if cols.is_empty() && rows.is_empty() {
+            out = .None
+        } else {
+            let fields: Vec<str> = [
+                "\"width\": ${parse_u64_or(cols.clone())}",
+                "\"height\": ${parse_u64_or(rows.clone())}",
+            ]
+            out = .Some("{ ${json_fields(fields)} }")
+        }
+    }
+    if k == "cpu" {
+        if info.cpu.name.is_empty() {
+            out = .None
+        } else {
+            let cores: Vec<str> = [
+                "\"physical\": ${info.cpu.physical}",
+                "\"logical\": ${info.cpu.logical}",
+                "\"online\": ${info.cpu.logical}",
+            ]
+            let freq: Vec<str> = [
+                "\"base\": ${info.cpu.base_mhz}",
+                "\"max\": ${info.cpu.max_mhz}",
+            ]
+            let fields: Vec<str> = [
+                json_field("cpu", info.cpu.name.clone()),
+                json_field("vendor", info.cpu.vendor.clone()),
+                "\"packages\": ${info.cpu.packages}",
+                "\"cores\": { ${json_fields(cores)} }",
+                "\"frequency\": { ${json_fields(freq)} }",
+                "\"temperature\": null",
+            ]
+            out = .Some("{\n        ${json_fields(fields)}\n      }")
+        }
+    } else if k == "gpu" {
+        if info.gpus.is_empty() {
+            out = .None
+        } else {
+            let items: Vec<str> = []
+            for g in info.gpus {
+                let fields: Vec<str> = [
+                    json_field("name", g.name.clone()),
+                    json_field("vendor", g.vendor.clone()),
+                    json_field("type", g.kind.clone()),
+                ]
+                items.push("{ ${json_fields(fields)} }")
+            }
+            out = .Some("[${join_nonempty(items, ", ")}]")
+        }
+    } else if k == "memory" {
+        let fields: Vec<str> = [
+            "\"total\": ${info.mem.total}",
+            "\"used\": ${info.mem.used}",
+        ]
+        out = .Some("{\n        ${json_fields(fields)}\n      }")
+    } else if k == "swap" {
+        if info.mem.swap_total == 0 {
+            out = .Some("[]")
+        } else {
+            let fields: Vec<str> = [
+                "\"name\": \"\"",
+                "\"used\": ${info.mem.swap_used}",
+                "\"total\": ${info.mem.swap_total}",
+            ]
+            out = .Some("[{ ${json_fields(fields)} }]")
+        }
+    } else if k == "disk" {
+        if info.disks.is_empty() {
+            out = .None
+        } else {
+            let items: Vec<str> = []
+            for d in info.disks {
+                let fields: Vec<str> = [
+                    "\"bytes\": { \"free\": ${d.free}, \"total\": ${d.total} }",
+                    json_field("filesystem", d.fstype.clone()),
+                    json_field("mountpoint", d.mountpoint.clone()),
+                    json_field("mountFrom", d.filesystem.clone()),
+                    "\"name\": \"\"",
+                ]
+                items.push("{ ${json_fields(fields)} }")
+            }
+            out = .Some("[${join_nonempty(items, ", ")}]")
+        }
+    } else if k == "localip" {
+        if info.local_ips.is_empty() {
+            out = .None
+        } else {
+            let items: Vec<str> = []
+            for ip in info.local_ips {
+                let cidr: str = if ip.prefix > 0 {
+                    "${ip.addr}/${ip.prefix}"
+                } else {
+                    ip.addr.clone()
+                }
+                let field_name: str = if ip.is_v6 { "ipv6" } else { "ipv4" }
+                let fields: Vec<str> = [
+                    json_field("name", ip.name.clone()),
+                    json_field(field_name, cidr),
+                ]
+                items.push("{ ${json_fields(fields)} }")
+            }
+            out = .Some("[${join_nonempty(items, ", ")}]")
+        }
+    } else if k == "battery" {
+        if info.batteries.is_empty() {
+            out = .None
+        } else {
+            let items: Vec<str> = []
+            for b in info.batteries {
+                let secs: u64 = b.minutes * 60
+                let fields: Vec<str> = [
+                    "\"capacity\": ${b.percent}.0",
+                    json_field("manufacturer", b.manufacturer.clone()),
+                    "\"manufactureDate\": \"\"",
+                    json_field("modelName", b.model.clone()),
+                    json_field("technology", b.technology.clone()),
+                    json_field("serial", ""),
+                    "\"temperature\": null",
+                    "\"cycleCount\": 0",
+                    "\"timeRemaining\": $secs",
+                    "\"status\": [${json_str(b.status.clone())}]",
+                ]
+                items.push("{ ${json_fields(fields)} }")
+            }
+            out = .Some("[${join_nonempty(items, ", ")}]")
+        }
+    } else if k == "poweradapter" {
+        let items: Vec<str> = []
+        for a in info.adapters { items.push(json_str(a.clone())) }
+        out = .Some("[${join_nonempty(items, ", ")}]")
+    } else if k == "locale" {
+        if info.locale.is_empty() { out = .None } else { out = .Some(json_str(info.locale.clone())) }
+    } else if k == "datetime" {
+        if info.datetime_rfc3339.is_empty() { out = .None } else { out = .Some(json_str(info.datetime_rfc3339.clone())) }
+    } else if k == "users" {
+        if info.users.is_empty() {
+            out = .None
+        } else {
+            let items: Vec<str> = []
+            for u in info.users {
+                let fields: Vec<str> = [
+                    json_field("name", u.name.clone()),
+                    json_field("hostName", ""),
+                    json_field("sessionName", u.session.clone()),
+                    json_field("clientIp", ""),
+                    json_field("loginTime", u.login_time.clone()),
+                ]
+                items.push("{ ${json_fields(fields)} }")
+            }
+            out = .Some("[${join_nonempty(items, ", ")}]")
+        }
+    } else if k == "dns" {
+        if info.dns.is_empty() {
+            out = .None
+        } else {
+            let items: Vec<str> = []
+            for d in info.dns { items.push(json_str(d.clone())) }
+            out = .Some("[${join_nonempty(items, ", ")}]")
+        }
+    } else if k == "initsystem" {
+        if info.init_name.is_empty() {
+            out = .None
+        } else {
+            let fields: Vec<str> = [
+                json_field("name", info.init_name.clone()),
+                json_field("exe", info.init_exe.clone()),
+                "\"version\": \"\"",
+                "\"pid\": 1",
+            ]
+            out = .Some("{\n        ${json_fields(fields)}\n      }")
+        }
+    } else if k == "version" {
+        let fields: Vec<str> = [
+            json_field("projectName", "bfetch"),
+            json_field("sysName", "Linux"),
+            json_field("architecture", info.arch.clone()),
+            json_field("version", "0.1.0"),
+            "\"versionGit\": \"\"",
+            "\"debugMode\": false",
+        ]
+        out = .Some("{\n        ${json_fields(fields)}\n      }")
+    } else if k == "custom" {
+        let value: str = if !spec.format.is_empty() { spec.format.clone() } else { spec.text.clone() }
+        out = .Some(json_str(value))
+    } else if k == "command" {
+        out = .Some(json_str(run_command_module(spec.text.clone())))
+    }
+    out
+}
+
+/// The full JSON document for `--format json`.
+pub fn render_json(modules: Vec<ModuleSpec>, info: SysInfo) -> str
+needs { std.sys.Process, std.sys.Env } {
+    let items: Vec<str> = []
+    for spec in modules {
+        items.push(module_json(spec.clone(), info))
+    }
+    "[\n    ${join_nonempty(items, ",\n    ")}\n  ]"
+}
