@@ -45,11 +45,12 @@ supported yet.
 
 ## Tests
 
-`task test` runs the nested `exp/` workspace suites
-(this package is not in the root workspace, so a
-bare `blood test` at the repo root never links
-`pkg/ui` C). From this directory, a bare
-`blood test` works directly on Blood 0.0.24. The
+`task test` runs the root workspace suites (this
+package is a root workspace member; bare
+`blood test` at the repo root or here covers it).
+The native test binaries link `pkg/ui` C, but its
+desktop-library probes are header-gated, so
+headless runs link the stub shell. The
 shipped Wasm artifact itself has zero native
 dependencies. The web tests drive the `ui.web`
 Surface headlessly (down/key steps) and exercise

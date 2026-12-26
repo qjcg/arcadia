@@ -13,12 +13,12 @@ implemented (long lines clip; up/down follow the cursor).
 
 ## Tests
 
-`task test` runs the nested `exp/` workspace suites
-(this package is not in the root workspace, so a bare
-`blood test` at the repo root never links `pkg/ui` C
-or needs the desktop dev libraries). Bare
-`blood test` from this directory works directly
-on Blood 0.0.24.
+`task test` runs the root workspace suites (this
+package is a root workspace member; bare
+`blood test` at the repo root or here covers it).
+The tests link `pkg/ui` C, but its desktop-library
+probes are header-gated, so headless runs link
+the stub shell without the dev libraries.
 Tests drive the draw/on pair through a headless
 `ui.Scene` (`FakeShell`): pointer focus, key insertion,
 splits, and the minibuffer draw.

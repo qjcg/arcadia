@@ -51,8 +51,7 @@ with a trailing newline.
 ## Development
 
 ```sh
-task test     # blood test (root workspace; gui/web live
-              # in the nested exp/ workspace — see there)
+task test     # blood test (root workspace)
 task check    # blood check
 task lint     # blood lint
 task smoke    # PTY end-to-end smoke test
