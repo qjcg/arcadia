@@ -42,3 +42,12 @@ in `localStorage` for the next visit.
 
 Desktop browsers are the v1 target; mobile IME is not
 supported yet.
+
+## Tests
+
+`task test` runs the workspace suites through the gui
+package's `BLOOD_CC` filter wrapper (the tests link
+`pkg/ui` C sources). The web tests drive the `ui.web`
+Surface headlessly (down/key steps) and exercise the
+frame exports the glue uses: open/close, file injection,
+and the effect-bridge save round-trip.

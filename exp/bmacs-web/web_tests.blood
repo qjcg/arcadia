@@ -1,0 +1,108 @@
+// Seam: the ui.web Surface driven headlessly (down/keys
+// through step_with) and the frame exports the browser
+// glue uses (open/step/effects), all without a browser.
+namespace bmacsweb
+
+/// A GuiState whose scratch buffer holds `text`.
+priv fn state_with(text: str) -> bmacsui.GuiState {
+    let e: bmacs.Editor = bmacs.new_editor(".")
+    bmacs.apply_loaded(mut e, 0, text.clone())
+    bmacsui.GuiState { e: e }
+}
+
+/// One Surface step (tick kind 0 with an explicit clock).
+priv fn step_tick(
+    mut surf: ui.web.Surface<bmacsui.Msg>,
+    mut model: bmacsui.GuiState, t: u64,
+) {
+    let _ = surf.step_with(
+        mut model, t, 0u32, 0u32, 0, 0, bmacsui.draw_gui, on_web,
+    )
+}
+
+test "surface down then key inserts into the buffer" {
+    let model: bmacsui.GuiState = state_with("hello")
+    let surf = ui.web.Surface.open<bmacsui.Msg>(1000.0, 680.0, false)
+    step_tick(mut surf, mut model, 1000u64)
+    let _ = surf.step_with(
+        mut model, 2000u64, ui.engine.EV_DOWN, 0u32, 1600, 1600,
+        bmacsui.draw_gui, on_web,
+    )
+    let _ = surf.step_with(
+        mut model, 2100u64, ui.engine.EV_UP, 0u32, 1600, 1600,
+        bmacsui.draw_gui, on_web,
+    )
+    let _ = surf.step_with(
+        mut model, 3000u64, ui.engine.EV_KEY, 0u32, 104, 0,
+        bmacsui.draw_gui, on_web,
+    )
+    assert model.e.buffers[0].lines[0] == "hhello"
+    assert model.e.windows[model.e.focused].point.col == 1u64
+}
+
+test "open and close surface handles" {
+    let h: u64 = open_surface(800.0, 600.0, false)
+    assert h != 0u64
+    let header: [u32; 32] = [0; 32]
+    let ok: u32 = step_surface(h, 1000u64, 0u32, 0u32, 0, 0, mut header)
+    assert ok == 1u32
+    assert close_surface(h)
+    assert !close_surface(h)
+}
+
+/// Parses one take_effect payload: kind byte, u32-LE name
+/// length, name bytes, then text bytes. Returns (kind, name,
+/// text) for the first `got` bytes of `buf`.
+priv fn parse_payload(buf: [u8], got: u64) -> (u32, str, str) {
+    let kind: u32 = buf[0].to_u32()
+    let nl: u64 = buf[1].to_u64()
+        + (buf[2].to_u64() << 8u64)
+        + (buf[3].to_u64() << 16u64)
+        + (buf[4].to_u64() << 24u64)
+    let name: str = std.text.from_utf8_lossy(buf[5..5u64 + nl])
+    let text: str = std.text.from_utf8_lossy(buf[5u64 + nl..got])
+    (kind, name, text)
+}
+
+test "effect bridge: open file then save round-trips" {
+    let h: u64 = open_surface(1000.0, 680.0, false)
+    assert h != 0u64
+    let name_b: [u8] = "note.txt"
+    let text_b: [u8] = "hi web"
+    assert bmacs_open_file(h, name_b, text_b)
+    let header: [u32; 32] = [0; 32]
+    let ok: u32 = step_surface(h, 1000u64, 0u32, 0u32, 0, 0, mut header)
+    assert ok == 1u32
+    // Click to focus, then C-x C-s (ctrl = mods bit 3 = 8).
+    let _ = step_surface(
+        h, 2000u64, ui.engine.EV_DOWN, 0u32, 1600, 1600, mut header,
+    )
+    let _ = step_surface(
+        h, 2100u64, ui.engine.EV_UP, 0u32, 1600, 1600, mut header,
+    )
+    let _ = step_surface(
+        h, 3000u64, ui.engine.EV_KEY, 8u32, 120, 0, mut header,
+    )
+    let _ = step_surface(
+        h, 3100u64, ui.engine.EV_KEY, 8u32, 115, 0, mut header,
+    )
+    // LoadFile (from open) + SaveFile effects are queued.
+    assert bmacs_effect_count(h) == 2u32
+    // Peek with an empty buffer returns the size, pops nothing.
+    let empty: [u8; 0] = []
+    let need: u32 = bmacs_take_effect(h, mut empty)
+    assert need > 0u32
+    assert bmacs_effect_count(h) == 2u32
+    let buf: [u8; 128] = [0; 128]
+    let got1: u32 = bmacs_take_effect(h, mut buf)
+    let (k1, n1, _t1): (u32, str, str) = parse_payload(buf, got1.to_u64())
+    assert k1 == 2u32
+    assert n1 == "note.txt"
+    let got2: u32 = bmacs_take_effect(h, mut buf)
+    let (k2, n2, t2): (u32, str, str) = parse_payload(buf, got2.to_u64())
+    assert k2 == 1u32
+    assert n2 == "note.txt"
+    assert t2 == "hi web\n"
+    assert bmacs_effect_count(h) == 0u32
+    assert close_surface(h)
+}

@@ -11,6 +11,16 @@ implemented yet). The body is clipped rather than scrolled:
 mouse-wheel scrolling and horizontal scrolling are not
 implemented (long lines clip; up/down follow the cursor).
 
+## Tests
+
+`task test` runs the workspace suites through the same
+`BLOOD_CC` filter wrapper as the build (the tests link
+`pkg/ui` C sources). A bare `blood test` needs
+`BLOOD_CC=exp/bmacs-gui/scripts/clang-filter` in the
+environment for the same reason. Tests drive the draw/on
+pair through a headless `ui.Scene` (`FakeShell`): pointer
+focus, key insertion, splits, and the minibuffer draw.
+
 ## Build
 
 Linux prerequisites: Clang 19+, a Vulkan driver,

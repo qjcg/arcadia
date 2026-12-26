@@ -20,6 +20,11 @@ tasks:
     generates:
       - "{{.BIN}}"
 
+  test:
+    desc: Run the blood test suites (BLOOD_CC filter wrapper)
+    cmds:
+      - 'BLOOD_CC="{{.TASKFILE_DIR}}/scripts/clang-filter" "{{.BLOOD}}" test'
+
   check:
     desc: Type-check (and ownership-check) the workspace
     cmds:
