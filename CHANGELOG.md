@@ -5,13 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.60.0] - 2026-12-26
+
+### Added
+- b69f408 - add bloodbox multicall binary in Blood
+
 ## [v0.59.0] - 2026-12-25
 
 ### Added
-- ae8da3a - Add go-linux as a go tool
+- ae8da3a2 - Add go-linux as a go tool
 
 ### Changed
-- 79641c2 - Remove `_site` with `clean` task
+- 79641c22 - Remove `_site` with `clean` task
 
 ## [v0.58.0] - 2026-12-25
 
