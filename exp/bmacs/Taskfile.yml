@@ -19,9 +19,11 @@ tasks:
       - "{{.BIN}}"
 
   test:
-    desc: Run the blood test suites
+    desc: >-
+      Run the blood test suites (workspace-wide; gui/web tests
+      link pkg/ui C and need the BLOOD_CC filter in scripts/)
     cmds:
-      - "{{.BLOOD}} test"
+      - 'BLOOD_CC="{{.TASKFILE_DIR}}/scripts/clang-filter" "{{.BLOOD}}" test'
 
   check:
     desc: Type-check (and ownership-check) the workspace

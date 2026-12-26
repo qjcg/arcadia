@@ -9,9 +9,12 @@ dev already fixed this by emitting a .blood.deplibs data
 section instead; when a release with the fix is pinned,
 delete this wrapper (see the package README).
 
-Also defines UI_LINUX_HAS_WGPU=1 so wgpu_linux.c builds the
-real renderer instead of the exit-2 stub. The wgpu-native v29
-headers and library are expected in system paths (AUR
+With BMACS_WGPU=1 in the environment, also defines
+UI_LINUX_HAS_WGPU=1 so wgpu_linux.c builds the real renderer
+instead of the exit-2 stub (the bmacs-gui build task sets
+it; test tasks do not — headless tests link the stub fine
+and need no wgpu/window-system packages). The wgpu-native
+v29 headers and library are expected in system paths (AUR
 `wgpu-native` on Arch, or an install under /usr/local).
 """
 
@@ -32,7 +35,12 @@ def main() -> int:
             file=sys.stderr,
         )
         return 127
-    os.execv(clang, [clang, "-DUI_LINUX_HAS_WGPU=1", *args])
+    extra = (
+        ["-DUI_LINUX_HAS_WGPU=1"]
+        if os.environ.get("BMACS_WGPU") == "1"
+        else []
+    )
+    os.execv(clang, [clang, *extra, *args])
     return 127
 
 

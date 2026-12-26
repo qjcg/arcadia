@@ -13,10 +13,11 @@ implemented (long lines clip; up/down follow the cursor).
 
 ## Tests
 
-`task test` runs the workspace suites through the same
-`BLOOD_CC` filter wrapper as the build (the tests link
-`pkg/ui` C sources). A bare `blood test` needs
-`BLOOD_CC=exp/bmacs-gui/scripts/clang-filter` in the
+`task test` runs the workspace suites through the
+`BLOOD_CC` filter wrapper from `exp/bmacs/scripts/` (the
+tests link `pkg/ui` C sources; headless tests need no
+wgpu/window-system packages). A bare `blood test` needs
+`BLOOD_CC=exp/bmacs/scripts/clang-filter` in the
 environment for the same reason. Tests drive the draw/on
 pair through a headless `ui.Scene` (`FakeShell`): pointer
 focus, key insertion, splits, and the minibuffer draw.
@@ -32,15 +33,16 @@ the `pkg/ui` README). Without wgpu-native the build
 succeeds but the binary exits 2 at startup (stub renderer).
 
 ```sh
-task build   # BLOOD_CC=scripts/clang-filter blood build ...
+task build   # BMACS_WGPU=1 + BLOOD_CC=../bmacs/scripts/clang-filter
 ```
 
-The Taskfile builds through `scripts/clang-filter`, a
-`BLOOD_CC` wrapper needed on Blood 0.0.23: Blood compiles
+The Taskfile builds through `../bmacs/scripts/clang-filter`,
+a `BLOOD_CC` wrapper needed on Blood 0.0.23: Blood compiles
 external C with `-fno-gnu-inline-asm`, but `pkg/ui` at
 0.0.23 emits ELF `.deplibs` via `__asm__` in
 `linux/ui_linux.h`, which that flag rejects. The wrapper
-strips the flag and defines `UI_LINUX_HAS_WGPU=1`. A bare
+strips the flag; the build task also sets `BMACS_WGPU=1`
+so the wrapper defines `UI_LINUX_HAS_WGPU=1`. A bare
 `blood build bmacsui.main` without the wrapper fails at
 that C compile step; use `task build`.
 

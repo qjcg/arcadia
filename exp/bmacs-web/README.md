@@ -45,9 +45,14 @@ supported yet.
 
 ## Tests
 
-`task test` runs the workspace suites through the gui
-package's `BLOOD_CC` filter wrapper (the tests link
-`pkg/ui` C sources). The web tests drive the `ui.web`
+`task test` runs the workspace suites through the core
+package's `BLOOD_CC` filter wrapper (`exp/bmacs/scripts/`).
+That wrapper is only needed because `blood test` builds
+native test binaries, which link `pkg/ui`'s Linux shell C
+even for headless Surface tests — the shipped Wasm
+artifact itself has zero native dependencies and its
+build needs neither the wrapper nor any window-system
+packages. The web tests drive the `ui.web`
 Surface headlessly (down/key steps) and exercise the
 frame exports the glue uses: open/close, file injection,
 and the effect-bridge save round-trip.

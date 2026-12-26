@@ -51,9 +51,9 @@ with a trailing newline.
 ## Development
 
 ```sh
-task test     # blood test (workspace-wide, via the gui
-              # BLOOD_CC filter wrapper; see
-              # exp/bmacs-gui/README.md)
+task test     # blood test (workspace-wide, via the
+              # BLOOD_CC filter wrapper in scripts/ for
+              # the gui/web tests; see exp/bmacs-gui)
 task check    # blood check
 task lint     # blood lint
 task smoke    # PTY end-to-end smoke test
