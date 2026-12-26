@@ -114,8 +114,7 @@ priv fn write_file_text(path: str, text: str) -> bool needs { std.sys.Fs } {
 /// Executes queued effects against the real file system:
 /// loads land via `apply_loaded`, saves write atomically.
 priv fn drain_effects(mut e: Editor) needs { std.sys.Fs } {
-    let fx: Vec<Effect> = e.effects.clone()
-    e.effects = []
+    let fx: Vec<Effect> = std.mem.take(mut e.effects)
     let i: u64 = 0
     while i < fx.len() {
         match fx[i].clone() {

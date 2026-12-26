@@ -279,6 +279,7 @@ priv fn contains_icase(hay: str, needle: str) -> bool {
 }
 
 /// Memory and swap totals from `/proc/meminfo` (bytes).
+@derive(Copy)
 pub struct MemInfo {
     pub total: u64,
     pub used: u64,
@@ -645,19 +646,29 @@ pub struct BatteryInfo {
     pub has_minutes: bool,
 }
 
+/// Raw sysfs field texts for one battery (empty string
+/// means the file was absent); grouped so the six texts
+/// cannot be transposed at call sites.
+pub struct BatteryTexts {
+    pub capacity: str,
+    pub status: str,
+    pub model: str,
+    pub manufacturer: str,
+    pub technology: str,
+    pub minutes_text: str,
+}
+
 /// Builds a `BatteryInfo` from the raw sysfs field texts
-/// (empty string means the file was absent).
-pub fn parse_battery(capacity: str, status: str, model: str,
-                     manufacturer: str, technology: str,
-                     minutes_text: str) -> BatteryInfo {
+/// in `texts` (empty string means the file was absent).
+pub fn parse_battery(texts: BatteryTexts) -> BatteryInfo {
     let pct: u64 = 0
-    match parse_u64_opt(capacity.trim().clone()) {
+    match parse_u64_opt(texts.capacity.trim().clone()) {
         .Some(p) => pct = p,
         .None => (),
     }
     let mins: u64 = 0
     let has: bool = false
-    match parse_u64_opt(minutes_text.trim().clone()) {
+    match parse_u64_opt(texts.minutes_text.trim().clone()) {
         .Some(m) => {
             if m > 0 {
                 mins = m
@@ -667,11 +678,11 @@ pub fn parse_battery(capacity: str, status: str, model: str,
         .None => (),
     }
     BatteryInfo {
-        model: model.trim().clone(),
-        manufacturer: manufacturer.trim().clone(),
-        technology: technology.trim().clone(),
+        model: texts.model.trim().clone(),
+        manufacturer: texts.manufacturer.trim().clone(),
+        technology: texts.technology.trim().clone(),
         percent: pct,
-        status: status.trim().clone(),
+        status: texts.status.trim().clone(),
         minutes: mins,
         has_minutes: has,
     }

@@ -247,7 +247,7 @@ pub fn paint(mut e: Editor, mut g: terminal.Grid) {
     let rects: Vec<LeafRect> = layout(e, cols, body_rows)
     let i: u64 = 0
     while i < rects.len() {
-        paint_window(mut e, mut g, rects[i].clone())
+        paint_window(mut e, mut g, rects[i])
         i += 1u64
     }
     let plain = terminal.Style {

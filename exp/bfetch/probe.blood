@@ -354,12 +354,14 @@ needs { std.sys.Fs } {
             if mins_text.is_empty() {
                 mins_text = battery_minutes_from_charge(base, status)
             }
-            bats.push(parse_battery(
-                read_trim("$base/capacity"), status,
-                read_trim("$base/model_name"),
-                read_trim("$base/manufacturer"),
-                read_trim("$base/technology"), mins_text,
-            ))
+            bats.push(parse_battery(BatteryTexts {
+                capacity: read_trim("$base/capacity"),
+                status: status,
+                model: read_trim("$base/model_name"),
+                manufacturer: read_trim("$base/manufacturer"),
+                technology: read_trim("$base/technology"),
+                minutes_text: mins_text,
+            }))
         } else if typ == "Mains" || typ == "USB" {
             let online: str = read_trim("$base/online")
             if online == "1" {
@@ -809,8 +811,7 @@ needs { std.sys.Clock } {
 }
 
 /// Formats a timestamp as local RFC 3339 (UTC fallback).
-priv fn format_local_rfc3339(ts: std.time.Timestamp) -> str
-needs { std.sys.Clock } {
+priv fn format_local_rfc3339(ts: std.time.Timestamp) -> str {
     let full: str = std.time.format_rfc3339(ts)
     // truncate the fractional part to milliseconds, keep Z
     match index_of(full, '.') {

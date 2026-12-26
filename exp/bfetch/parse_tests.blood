@@ -73,13 +73,19 @@ test "parse_ip.Main.Addr and route" {
 }
 
 test "parse_battery.Main.Fields" {
-    let b: BatteryInfo = parse_battery("42\n", "Discharging\n", "BAT-1\n", "ACME\n", "Li-ion\n", "95\n")
+    let b: BatteryInfo = parse_battery(BatteryTexts {
+        capacity: "42\n", status: "Discharging\n", model: "BAT-1\n",
+        manufacturer: "ACME\n", technology: "Li-ion\n", minutes_text: "95\n",
+    })
     assert b.percent == 42
     assert b.status == "Discharging"
     assert b.model == "BAT-1"
     assert b.minutes == 95
     assert b.has_minutes
-    let none_b: BatteryInfo = parse_battery("", "", "", "", "", "")
+    let none_b: BatteryInfo = parse_battery(BatteryTexts {
+        capacity: "", status: "", model: "", manufacturer: "",
+        technology: "", minutes_text: "",
+    })
     assert !none_b.has_minutes
 }
 

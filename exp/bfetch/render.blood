@@ -392,8 +392,7 @@ priv fn apply_or(fmt: str, value: str, pairs: Vec<(str, str)>) -> str {
 
 /// The (key, value) lines for one module; empty when the
 /// module detects nothing (fastfetch prints nothing then).
-pub fn module_lines(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)>
-needs { std.sys.Process } {
+pub fn module_lines(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     let k: str = spec.kind.clone()
     let dkey: str = if !spec.key.is_empty() {
@@ -540,7 +539,7 @@ needs { std.sys.Process } {
             out.push((key2, v))
         }
     } else if k == "memory" {
-        let m: MemInfo = info.mem.clone()
+        let m: MemInfo = info.mem
         if m.total > 0 {
             let v: str = apply_or(fmt,
                 "${format_bytes(m.used)} / ${format_bytes(m.total)} (${percent_of(m.used, m.total)}%)",
@@ -549,7 +548,7 @@ needs { std.sys.Process } {
             out.push((dkey, v))
         }
     } else if k == "swap" {
-        let m: MemInfo = info.mem.clone()
+        let m: MemInfo = info.mem
         if m.swap_total == 0 {
             out.push((dkey, "Disabled"))
         } else {

@@ -23,6 +23,7 @@ pub enum Effect {
 }
 
 /// What the minibuffer is asking for.
+@derive(Copy)
 pub enum MiniKind {
     FindFile,
     SaveAs { buf: u64 },
@@ -55,12 +56,14 @@ pub struct Window {
 /// Split-tree node: a window leaf, or a split of the rect into
 /// `a` then `b` at `bps` ten-thousandths. `vert` splits
 /// side-by-side (C-x 3); otherwise splits stacked (C-x 2).
+@derive(Copy)
 pub enum NodeKind {
     Leaf { win: u64 },
     Split { vert: bool, bps: u64, a: u64, b: u64 },
 }
 
 /// A node in the split tree (arena-indirected via indices).
+@derive(Copy)
 pub struct Node {
     pub kind: NodeKind,
 }
@@ -105,6 +108,7 @@ pub struct Editor {
 }
 
 /// The leaf rect a window occupies in a `w`x`h` frame.
+@derive(Copy)
 pub struct LeafRect {
     pub win: u64,
     pub x: u64,
@@ -854,7 +858,7 @@ pub fn do_search(mut e: Editor, query: str, forward: bool) -> bool {
 
 /// Finds the arena index of the leaf node showing `win`.
 pub fn find_leaf(e: Editor, node_idx: u64, win: u64) -> Option<u64> {
-    match e.nodes[node_idx].kind.clone() {
+    match e.nodes[node_idx].kind {
         .Leaf { win: w } => {
             if w == win {
                 .Some(node_idx)
@@ -873,7 +877,7 @@ pub fn find_leaf(e: Editor, node_idx: u64, win: u64) -> Option<u64> {
 
 /// Finds the arena index of the split directly holding `win`.
 pub fn find_parent(e: Editor, node_idx: u64, win: u64) -> Option<u64> {
-    match e.nodes[node_idx].kind.clone() {
+    match e.nodes[node_idx].kind {
         .Leaf { win: _ } => .None,
         .Split { vert: _, bps: _, a, b } => {
             match find_leaf(e, a, win) {
@@ -892,7 +896,7 @@ pub fn find_parent(e: Editor, node_idx: u64, win: u64) -> Option<u64> {
 
 /// The first window id in a subtree (in-order).
 pub fn first_leaf(e: Editor, node_idx: u64) -> u64 {
-    match e.nodes[node_idx].kind.clone() {
+    match e.nodes[node_idx].kind {
         .Leaf { win } => win,
         .Split { vert: _, bps: _, a, b: _ } => first_leaf(e, a),
     }
@@ -900,7 +904,7 @@ pub fn first_leaf(e: Editor, node_idx: u64) -> u64 {
 
 /// Collects leaf window ids in-order into `out`.
 pub fn collect_leaves(e: Editor, node_idx: u64, mut out: Vec<u64>) {
-    match e.nodes[node_idx].kind.clone() {
+    match e.nodes[node_idx].kind {
         .Leaf { win } => out.push(win),
         .Split { vert: _, bps: _, a, b } => {
             collect_leaves(e, a, mut out)
@@ -946,7 +950,7 @@ pub fn delete_focused(mut e: Editor) {
     match find_parent(e, e.root, e.focused) {
         .None => set_echo(mut e, "Cannot delete only window"),
         .Some(parent) => {
-            let (a, b): (u64, u64) = match e.nodes[parent].kind.clone() {
+            let (a, b): (u64, u64) = match e.nodes[parent].kind {
                 .Split { vert: _, bps: _, a, b } => (a, b),
                 .Leaf { win: _ } => (parent, parent),
             }
@@ -954,7 +958,7 @@ pub fn delete_focused(mut e: Editor) {
                 .Some(_) => b,
                 .None => a,
             }
-            let sibling_kind: NodeKind = e.nodes[sibling].kind.clone()
+            let sibling_kind: NodeKind = e.nodes[sibling].kind
             e.nodes[parent].kind = sibling_kind
             e.windows[e.focused].alive = false
             e.focused = first_leaf(e, parent)
@@ -1004,7 +1008,7 @@ pub fn grow_focused(mut e: Editor) {
         .None => {}
         .Some(parent) => {
             let (vert, bps, a): (bool, u64, u64) =
-                match e.nodes[parent].kind.clone() {
+                match e.nodes[parent].kind {
                     .Split { vert, bps, a, b: _ } => (vert, bps, a),
                     .Leaf { win: _ } => (false, 5000, parent),
                 }
@@ -1021,7 +1025,7 @@ pub fn grow_focused(mut e: Editor) {
             }
             e.nodes[parent].kind = .Split {
                 vert: vert, bps: nb, a: a,
-                b: match e.nodes[parent].kind.clone() {
+                b: match e.nodes[parent].kind {
                     .Split { vert: _, bps: _, a: _, b } => b,
                     .Leaf { win: _ } => parent,
                 },
@@ -1042,7 +1046,7 @@ pub fn layout_node(
     e: Editor, node_idx: u64, x: u64, y: u64, w: u64, h: u64,
     mut out: Vec<LeafRect>,
 ) {
-    match e.nodes[node_idx].kind.clone() {
+    match e.nodes[node_idx].kind {
         .Leaf { win } => {
             out.push(LeafRect { win: win, x: x, y: y, w: w, h: h })
         }
@@ -1070,7 +1074,7 @@ pub fn rect_of(e: Editor, win: u64) -> LeafRect {
     let i: u64 = 0
     while i < rects.len() {
         if rects[i].win == win {
-            return rects[i].clone()
+            return rects[i]
         }
         i += 1u64
     }
@@ -1080,7 +1084,7 @@ pub fn rect_of(e: Editor, win: u64) -> LeafRect {
 /// Scrolls the focused window so point is visible within
 /// its rect (modeline takes the rect's last row).
 pub fn ensure_visible(mut e: Editor) {
-    let r: LeafRect = rect_of(e, e.focused).clone()
+    let r: LeafRect = rect_of(e, e.focused)
     if r.h < 2u64 {
         return
     }
@@ -1175,7 +1179,7 @@ Cancel:    C-g.
 pub fn start_mini(mut e: Editor, prompt: str, initial: str, kind: MiniKind) {
     let cur: u64 = initial.len()
     e.mini = .Some(Mini {
-        prompt: prompt.clone(), input: initial.clone(), cur: cur, kind: kind.clone(),
+        prompt: prompt.clone(), input: initial.clone(), cur: cur, kind: kind,
     })
 }
 
@@ -1262,7 +1266,7 @@ pub fn cmd_buffer_list(mut e: Editor) {
 
 /// Recenters the focused window on point (`C-l`).
 pub fn cmd_recenter(mut e: Editor) {
-    let r: LeafRect = rect_of(e, e.focused).clone()
+    let r: LeafRect = rect_of(e, e.focused)
     if r.h < 3u64 {
         return
     }
@@ -1289,7 +1293,7 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
         return
     }
     if k.code == terminal.KEY_ENTER {
-        let kind: MiniKind = m.kind.clone()
+        let kind: MiniKind = m.kind
         let input: str = m.input.clone()
         e.mini = .None
         match kind {
@@ -1360,7 +1364,7 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
     if k.ctrl && k.code == 97u32 {
         e.mini = .Some(Mini {
             prompt: m.prompt.clone(), input: input, cur: 0,
-            kind: m.kind.clone(),
+            kind: m.kind,
         })
         return
     }
@@ -1368,7 +1372,7 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
         let n: u64 = input.len()
         e.mini = .Some(Mini {
             prompt: m.prompt.clone(), input: input, cur: n,
-            kind: m.kind.clone(),
+            kind: m.kind,
         })
         return
     }
@@ -1379,7 +1383,7 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
             ni.push(input[cur..].clone())
             e.mini = .Some(Mini {
                 prompt: m.prompt.clone(), input: ni, cur: prev,
-                kind: m.kind.clone(),
+                kind: m.kind,
             })
         }
         return
@@ -1394,7 +1398,7 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
         ni.push(input[cur..].clone())
         e.mini = .Some(Mini {
             prompt: m.prompt.clone(), input: ni,
-            cur: cur + ch.len(), kind: m.kind.clone(),
+            cur: cur + ch.len(), kind: m.kind,
         })
     }
 }
