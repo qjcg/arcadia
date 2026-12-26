@@ -1,0 +1,27 @@
+# https://taskfile.dev
+
+version: "3"
+
+vars:
+  BLOOD: '{{default "blood" .BLOOD_BIN}}'
+
+tasks:
+  default: [{ task: build:web }]
+
+  build:web:
+    desc: Build the zero-import Wasm cdylib into web/surface.wasm
+    cmds:
+      - "{{.BLOOD}} build bmacsweb --cdylib --target wasm32-unknown-unknown -o web/surface.wasm"
+    generates:
+      - "web/surface.wasm"
+
+  serve:web:
+    desc: Serve the web app on http://127.0.0.1:8791
+    deps: [build:web]
+    cmds:
+      - python3 -m http.server 8791 --directory web
+
+  check:
+    desc: Type-check (and ownership-check) the workspace
+    cmds:
+      - "{{.BLOOD}} check"

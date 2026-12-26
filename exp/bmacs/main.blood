@@ -55,7 +55,7 @@ pub fn parse_args(args: Vec<str>) -> Result<Cli, str> {
         } else if !end_flags && arg == "--print" {
             cli.print = true
         } else if !end_flags && arg.starts_with("-") && arg.len() > 1u64 {
-            return .Err("flag provided but not defined: ${arg}".clone())
+            return .Err("flag provided but not defined: ${arg}")
         } else {
             cli.files.push(arg.clone())
         }
@@ -72,12 +72,12 @@ pub fn parent_dir(path: str) -> str {
         mut_i -= 1u64
         if b[mut_i] == 47u8 {
             if mut_i == 0 {
-                return "/".clone()
+                return "/"
             }
             return path[0..mut_i].clone()
         }
     }
-    ".".clone()
+    "."
 }
 
 /// Reads a file's text; any failure reads as an empty buffer
@@ -91,7 +91,7 @@ priv fn read_file_text(path: str) -> str needs { std.sys.Fs } {
     }
     match r {
         .Some(s) => s,
-        .None => "".clone(),
+        .None => "",
     }
 }
 
@@ -125,7 +125,7 @@ priv fn drain_effects(mut e: Editor) needs { std.sys.Fs } {
             }
             .SaveFile { buf: _, path, text } => {
                 if !write_file_text(path.clone(), text.clone()) {
-                    set_echo(mut e, "Write failed: ${path}".clone())
+                    set_echo(mut e, "Write failed: ${path}")
                 }
             }
         }
@@ -163,14 +163,14 @@ needs {
         }
     }
     if cli.help {
-        return write_stdout("${USAGE}\n".clone())
+        return write_stdout("${USAGE}\n")
     }
     if cli.version {
-        return write_stdout("${BANNER}\n".clone())
+        return write_stdout("${BANNER}\n")
     }
-    let home: str = match std.sys.Env.var("HOME".clone()) {
+    let home: str = match std.sys.Env.var("HOME") {
         .Some(h) => h,
-        .None => ".".clone(),
+        .None => ".",
     }
     let e: Editor = new_editor(home.clone())
     let fi: u64 = 0

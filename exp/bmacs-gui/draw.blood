@@ -11,7 +11,7 @@ priv fn mono() -> ui.Font {
 
 /// The top-level draw: windows area plus echo row, with the
 /// catch-all raw input handler on the root container.
-priv fn draw_gui(s: GuiState, mut v: ui.View<Msg>) {
+pub fn draw_gui(s: GuiState, mut v: ui.View<Msg>) {
     let t: ui.Theme = ui.Theme.dark()
     let root_style = v.style(ui.Style { bg: .Some(t.bg) })
     let size: ui.Size = v.vp()
@@ -72,6 +72,7 @@ priv fn draw_leaf(
         font: mono(), color: .Some(t.text),
         bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.22)),
     })
+    let clip_style = v.style(ui.Style { clip_children: true })
     let mode_style = v.style(ui.Style {
         font: ui.Font { face: ui.FACE_MONO },
         color: .Some(if focused { t.bg } else { t.muted }),
@@ -82,7 +83,10 @@ priv fn draw_leaf(
         w: .Fixed(w), h: .Fixed(h), style: win_style,
     }) { mut v =>
         v.on_click(.FocusWin(win))
-        v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let body_h: f32 = if h > 64.0 { h - 24.0 } else { h * 0.8 }
+        v.col("body", ui.Box {
+            w: .Fixed(w), h: .Fixed(body_h), style: clip_style,
+        }) { mut v =>
             let bi: u64 = s.e.windows[win].buf
             let top: u64 = s.e.windows[win].top
             let mut_i: u64 = top
@@ -94,10 +98,12 @@ priv fn draw_leaf(
                 mut_i += 1u64
             }
         }
+        v.on_input({ move ev => input_to_reply(ev) })
         v.text(
             "modeline", bmacs.modeline_text(s.e, win), mode_style,
         )
     }
+    v.on_input({ move ev => input_to_reply(ev) })
 }
 
 /// Pushes `x` onto `cuts` when strictly inside, not present.
@@ -133,7 +139,7 @@ priv fn draw_line(
     } else {
         .None
     }
-    let sel_range: Option<(u64, u64)> = match win.mark.clone() {
+    let sel_range: Option<(u64, u64)> = match win.mark {
         .Some(m) => {
             let (sa, sb): (bmacs.Point, bmacs.Point) =
                 if bmacs.point_cmp(m, p) <= 0 { (m, p) } else { (p, m) }
@@ -162,17 +168,17 @@ priv fn draw_line(
                 .Some(_) => cursor,
                 .None => plain,
             }
-            v.text("t0", " ".clone(), st)
+            v.text("t0", " ", st)
         } else {
             let cuts: Vec<u64> = [0u64, total]
-            match sel_range.clone() {
+            match sel_range {
                 .Some((sd, ed)) => {
                     push_cut(mut cuts, sd, total)
                     push_cut(mut cuts, ed, total)
                 }
                 .None => {}
             }
-            match cursor_disp.clone() {
+            match cursor_disp {
                 .Some(cd) => {
                     push_cut(mut cuts, cd, total)
                     push_cut(mut cuts, cd + 1u64, total)
@@ -184,8 +190,8 @@ priv fn draw_line(
             while si < cuts.len() {
                 let mut_j: u64 = si
                 while mut_j > 0u64 && cuts[mut_j] < cuts[mut_j - 1u64] {
-                    let tmp: u64 = cuts[mut_j].clone()
-                    cuts[mut_j] = cuts[mut_j - 1u64].clone()
+                    let tmp: u64 = cuts[mut_j]
+                    cuts[mut_j] = cuts[mut_j - 1u64]
                     cuts[mut_j - 1u64] = tmp
                     mut_j -= 1u64
                 }
@@ -193,15 +199,15 @@ priv fn draw_line(
             }
             let k: u64 = 0
             while k + 1u64 < cuts.len() {
-                let a: u64 = cuts[k].clone()
-                let b: u64 = cuts[k + 1u64].clone()
+                let a: u64 = cuts[k]
+                let b: u64 = cuts[k + 1u64]
                 if b > a {
                     let seg: str = bmacs.cells_slice(expanded.clone(), a, b)
-                    let is_cursor: bool = match cursor_disp.clone() {
+                    let is_cursor: bool = match cursor_disp {
                         .Some(cd) => a == cd,
                         .None => false,
                     }
-                    let in_sel: bool = match sel_range.clone() {
+                    let in_sel: bool = match sel_range {
                         .Some((sd, ed)) => a >= sd && b <= ed,
                         .None => false,
                     }
@@ -239,11 +245,11 @@ priv fn draw_echo(s: GuiState, mut v: ui.View<Msg>) {
             if !s.e.echo.is_empty() {
                 s.e.echo.clone()
             } else if s.e.pending == .CtrlX {
-                "C-x-".clone()
+                "C-x-"
             } else if s.e.pending == .Help {
-                "C-h-".clone()
+                "C-h-"
             } else {
-                "".clone()
+                ""
             }
         }
     }

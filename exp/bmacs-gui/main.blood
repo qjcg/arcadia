@@ -10,13 +10,13 @@ pub enum Msg {
     Key(bmacs.KeyChord),
     Text(str),
     FocusWin(u64),
+    PointerDown { x: f32, y: f32, w: f32, h: f32 },
     Start,
 }
 
 /// GUI-side state: the shared core editor plus a focus latch.
 pub struct GuiState {
     pub e: bmacs.Editor,
-    pub started: bool,
 }
 
 /// Converts a ui key plus modifiers into a core chord.
@@ -57,6 +57,9 @@ priv fn input_to_reply(ev: ui.InputEvent) -> ui.Reply<Msg> {
             .None => .Pass,
         },
         .Text { text } => .Send(.Text(text.clone())),
+        .Down { button: _, clicks: _ } => .Send(.PointerDown {
+            x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h,
+        }),
         _ => .Pass,
     }
 }
@@ -71,7 +74,7 @@ priv fn read_file_text(path: str) -> str needs { std.sys.Fs } {
     }
     match r {
         .Some(s) => s,
-        .None => "".clone(),
+        .None => "",
     }
 }
 
@@ -103,7 +106,7 @@ priv fn drain_effects(mut e: bmacs.Editor) needs { std.sys.Fs } {
             }
             .SaveFile { buf: _, path, text } => {
                 if !write_file_text(path.clone(), text.clone()) {
-                    bmacs.set_echo(mut e, "Write failed: ${path}".clone())
+                    bmacs.set_echo(mut e, "Write failed: ${path}")
                 }
             }
         }
@@ -111,21 +114,13 @@ priv fn drain_effects(mut e: bmacs.Editor) needs { std.sys.Fs } {
     }
 }
 
-/// The update half of the GUI: core key/text handling,
-/// click-to-focus, initial keyboard focus, quit.
-priv fn on_msg(
-    mut s: GuiState, move msg: Msg, mut cmds: ui.Cmds<Msg>,
-) needs { std.sys.Fs } {
-    if !s.started {
-        s.started = true
-        cmds.focus(ui.key("root"))
-    }
+/// Applies one message to the core editor (no Cmds, no I/O):
+/// shared by the desktop and web frontends. Effects stay
+/// queued in the editor for the frontend to execute.
+pub fn handle_msg(mut s: GuiState, move msg: Msg) {
     match msg {
         .Start => {}
-        .Key(chord) => {
-            bmacs.exec_key(mut s.e, chord)
-            drain_effects(mut s.e)
-        }
+        .Key(chord) => bmacs.exec_key(mut s.e, chord),
         .Text(text) => {
             for c in text.chars() {
                 let code: u32 = c
@@ -133,14 +128,64 @@ priv fn on_msg(
                     code: code, ctrl: false, meta: false, shift: false,
                 })
             }
-            drain_effects(mut s.e)
         }
         .FocusWin(w) => {
             if w < s.e.windows.len() && s.e.windows[w].alive {
                 s.e.focused = w
             }
         }
+        .PointerDown { x, y, w, h } => {
+            let wins_h: f32 = h - 24.0
+            if w > 0.0 && wins_h > 0.0 && y < wins_h && y >= 0.0 {
+                let nx: u64 = ((x / w) * 1000.0).to_u64()
+                let ny: u64 = ((y / wins_h) * 1000.0).to_u64()
+                let rects: Vec<bmacs.LeafRect> = bmacs.layout(s.e, 1000, 1000)
+                let i: u64 = 0
+                while i < rects.len() {
+                    let r: bmacs.LeafRect = rects[i].clone()
+                    if nx >= r.x && nx < r.x + r.w
+                        && ny >= r.y && ny < r.y + r.h {
+                        s.e.focused = r.win
+                        break
+                    }
+                    i += 1u64
+                }
+            }
+        }
     }
+}
+
+/// The ui.Id path of window `win`'s leaf column, for focus.
+pub fn leaf_path(e: bmacs.Editor, node_idx: u64, win: u64, cur: ui.Id) -> ui.Id {
+    match e.nodes[node_idx].kind.clone() {
+        .Leaf { win: w } => cur.child("w${w}"),
+        .Split { vert: _, bps: _, a, b } => {
+            let seg: ui.Id = cur.child("s${node_idx}")
+            match bmacs.find_leaf(e, a, win) {
+                .Some(_) => leaf_path(e, a, win, seg),
+                .None => leaf_path(e, b, win, seg),
+            }
+        }
+    }
+}
+
+/// Focuses the currently focused window's leaf column.
+pub fn focus_leaf(mut cmds: ui.Cmds<Msg>, e: bmacs.Editor) {
+    let id: ui.Id = leaf_path(e, e.root, e.focused, ui.key("root"))
+    cmds.focus(id)
+}
+
+/// The update half of the desktop GUI: focus wiring, core
+/// handling, effect draining, and quit.
+priv fn on_msg(
+    mut s: GuiState, move msg: Msg, mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Fs } {
+    let was_pointer: bool = msg is .PointerDown { .. } || msg is .FocusWin(_)
+    handle_msg(mut s, msg)
+    if was_pointer {
+        focus_leaf(mut cmds, s.e)
+    }
+    drain_effects(mut s.e)
     if s.e.quit {
         cmds.quit()
     }
@@ -176,14 +221,14 @@ needs {
         }
     }
     if cli.help {
-        return write_stdout("${bmacs.USAGE}\n".clone())
+        return write_stdout("${bmacs.USAGE}\n")
     }
     if cli.version {
-        return write_stdout("${bmacs.BANNER}\n".clone())
+        return write_stdout("${bmacs.BANNER}\n")
     }
-    let home: str = match std.sys.Env.var("HOME".clone()) {
+    let home: str = match std.sys.Env.var("HOME") {
         .Some(h) => h,
-        .None => ".".clone(),
+        .None => ".",
     }
     let e: bmacs.Editor = bmacs.new_editor(home.clone())
     let fi: u64 = 0
@@ -201,7 +246,7 @@ needs {
             bmacs.buffer_to_text(e.buffers[bmacs.cur_buf(e)].lines.clone())
         return write_stdout(text)
     }
-    let state: GuiState = GuiState { e: e, started: false }
+    let state: GuiState = GuiState { e: e }
     ui.app.run(
         "bmacs", 1000.0, 680.0, move state,
         { s, mut v => draw_gui(s, mut v) },

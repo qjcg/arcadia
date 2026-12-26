@@ -40,7 +40,7 @@ pub fn expand_tabs(line_text: str) -> str {
     let mut_col: u64 = 0
     let n: u64 = line_text.len()
     while mut_col < n {
-        let next: u64 = next_boundary(line_text.clone(), mut_col)
+        let next: u64 = next_boundary(line_text, mut_col)
         let ch: str = line_text[mut_col..next].clone()
         if ch == "\t" {
             let spaces: u64 = 8u64 - (disp % 8u64)
@@ -65,7 +65,7 @@ pub fn disp_col_of(line_text: str, col: u64) -> u64 {
     let mut_col: u64 = 0
     let target: u64 = clamp_col(line_text.clone(), col)
     while mut_col < target {
-        let next: u64 = next_boundary(line_text.clone(), mut_col)
+        let next: u64 = next_boundary(line_text, mut_col)
         let ch: str = line_text[mut_col..next].clone()
         if ch == "\t" {
             disp += 8u64 - (disp % 8u64)
@@ -81,7 +81,7 @@ pub fn disp_col_of(line_text: str, col: u64) -> u64 {
 pub fn char_at(line_text: str, col: u64) -> str {
     let c: u64 = clamp_col(line_text.clone(), col)
     if c >= line_text.len() {
-        return " ".clone()
+        return " "
     }
     let next: u64 = next_boundary(line_text.clone(), c)
     line_text[c..next].clone()
@@ -129,7 +129,7 @@ pub fn paint_window(mut e: Editor, mut g: terminal.Grid, r: LeafRect) {
     // Horizontal scroll follows the cursor (focused window).
     let mut_left: u64 = win.left
     if focused && body_h > 0u64 {
-        let p: Point = clamp_point(buf.clone(), win.point)
+        let p: Point = clamp_point(buf, win.point)
         let disp: u64 = disp_col_of(buf.lines[p.line].clone(), p.col)
         if disp < mut_left {
             mut_left = disp
@@ -139,7 +139,7 @@ pub fn paint_window(mut e: Editor, mut g: terminal.Grid, r: LeafRect) {
         e.windows[r.win].left = mut_left
     }
     // Region span for this window's mark, if any.
-    let has_mark: bool = match win.mark.clone() {
+    let has_mark: bool = match win.mark {
         .Some(_) => true,
         .None => false,
     }
@@ -156,11 +156,11 @@ pub fn paint_window(mut e: Editor, mut g: terminal.Grid, r: LeafRect) {
             mut g, r.x, r.y + row_i, r.w, visible, plain,
         )
         if has_mark {
-            let m: Point = match win.mark.clone() {
+            let m: Point = match win.mark {
                 .Some(m) => m,
                 .None => win.point,
             }
-            let p: Point = clamp_point(buf.clone(), win.point)
+            let p: Point = clamp_point(buf, win.point)
             let (sa, sb): (Point, Point) = if point_cmp(m, p) <= 0 {
                 (m, p)
             } else {
@@ -192,7 +192,7 @@ pub fn paint_window(mut e: Editor, mut g: terminal.Grid, r: LeafRect) {
             }
         }
         if focused {
-            let p: Point = clamp_point(buf.clone(), win.point)
+            let p: Point = clamp_point(buf, win.point)
             if p.line == line_idx {
                 let disp: u64 = disp_col_of(raw.clone(), p.col)
                 if disp >= mut_left && disp < mut_left + r.w {
@@ -286,9 +286,9 @@ pub fn paint(mut e: Editor, mut g: terminal.Grid) {
         .None => {
             let mut_text: str = e.echo.clone()
             if e.pending == .CtrlX {
-                mut_text = "C-x-".clone()
+                mut_text = "C-x-"
             } else if e.pending == .Help {
-                mut_text = "C-h-".clone()
+                mut_text = "C-h-"
             }
             let _ = terminal.put_str_clipped(
                 mut g, 0u64, erow, cols, mut_text, plain,

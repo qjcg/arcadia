@@ -1,0 +1,244 @@
+// Wasm export wrapper binding the shared GuiState to a
+// ui.web.Surface (pattern from upstream tools/ui-preview),
+// plus bmacs effect/file bridge exports for the host page:
+//   bmacs_effect_count  -> pending core effects
+//   bmacs_take_effect   -> pop one effect (kind byte, name
+//                          length-prefixed, then text); a
+//                          too-small buffer returns the needed
+//                          size without popping
+//   bmacs_open_file     -> inject an opened file's text
+namespace bmacsweb
+
+/// The boxed surface state behind every export handle.
+struct State {
+    model: bmacsui.GuiState
+    surface: ui.web.Surface<bmacsui.Msg>
+}
+
+/// Serializes one effect to payload bytes: kind byte, name
+/// length (u32 little-endian), name bytes, then text bytes.
+priv fn effect_payload(effect: bmacs.Effect) -> Vec<u8> {
+    let out: Vec<u8> = []
+    match effect {
+        .SaveFile { buf: _, path, text } => {
+            out.push(1u8)
+            let n: u32 = path.len().to_u32()
+            out.push(((n >> 0u32) & 255u32).to_u8())
+            out.push(((n >> 8u32) & 255u32).to_u8())
+            out.push(((n >> 16u32) & 255u32).to_u8())
+            out.push(((n >> 24u32) & 255u32).to_u8())
+            let nb: [u8] = path
+            let i: u64 = 0
+            while i < nb.len() {
+                out.push(nb[i])
+                i += 1u64
+            }
+            let tb: [u8] = text
+            let j: u64 = 0
+            while j < tb.len() {
+                out.push(tb[j])
+                j += 1u64
+            }
+        }
+        .LoadFile { buf: _, path } => {
+            out.push(2u8)
+            let n: u32 = path.len().to_u32()
+            out.push(((n >> 0u32) & 255u32).to_u8())
+            out.push(((n >> 8u32) & 255u32).to_u8())
+            out.push(((n >> 16u32) & 255u32).to_u8())
+            out.push(((n >> 24u32) & 255u32).to_u8())
+            let nb: [u8] = path
+            let i: u64 = 0
+            while i < nb.len() {
+                out.push(nb[i])
+                i += 1u64
+            }
+        }
+    }
+    out
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    let e: bmacs.Editor = bmacs.new_editor(".")
+    bmacs.apply_loaded(mut e, 0, WELCOME_TEXT.clone())
+    std.hot.box_new<State>(State {
+        model: bmacsui.GuiState { e: e },
+        surface: ui.web.Surface.open<bmacsui.Msg>(width, height, reduced),
+    })
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool {
+    std.hot.try_box_drop<State>(handle)
+}
+
+@export("step_surface")
+pub fn step_surface(
+    handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32],
+) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let h = s.surface.step_with(
+        mut s.model, now_ns, kind, mods, a, b,
+        bmacsui.draw_gui, on_web,
+    )
+    ui.web.write_header(h, mut header)
+}
+
+@export("edit_surface")
+pub fn edit_surface(
+    handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8],
+) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.edit_with(
+        mut s.model, id, time_ns, basis, command, anchor, caret, data,
+        bmacsui.draw_gui, on_web,
+    )
+}
+
+@export("read_surface_text")
+pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_text(mut out[0u64..len])
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_quads(mut out[0u64..len])
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_tris(mut out[0u64..len])
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_icons(mut out[0u64..len])
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_runs(mut out[0u64..len])
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_glyphs(mut out[0u64..len])
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_strokes(mut out[0u64..len])
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_images(mut out[0u64..len])
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_clips(mut out[0u64..len])
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_controls(mut out[0u64..len])
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_names(mut out[0u64..len])
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_surfaces(mut out[0u64..len])
+}
+
+@export("bmacs_effect_count")
+pub fn bmacs_effect_count(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.e.effects.len().to_u32()
+}
+
+@export("bmacs_take_effect")
+pub fn bmacs_take_effect(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.e.effects.is_empty() {
+        return 0u32
+    }
+    let payload: Vec<u8> = effect_payload(s.model.e.effects[0].clone())
+    if out.len() < payload.len() {
+        return payload.len().to_u32()
+    }
+    let i: u64 = 0
+    while i < payload.len() {
+        out[i] = payload[i]
+        i += 1u64
+    }
+    let rest: Vec<bmacs.Effect> = []
+    let j: u64 = 1
+    while j < s.model.e.effects.len() {
+        rest.push(s.model.e.effects[j].clone())
+        j += 1u64
+    }
+    s.model.e.effects = rest
+    payload.len().to_u32()
+}
+
+@export("bmacs_open_file")
+pub fn bmacs_open_file(handle: u64, name: [u8], text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let name_s: str = std.text.from_utf8_lossy(name)
+    let text_s: str = std.text.from_utf8_lossy(text)
+    let idx: u64 = bmacs.open_path(mut s.model.e, name_s.clone())
+    bmacs.apply_loaded(mut s.model.e, idx, text_s.clone())
+    s.model.e.windows[s.model.e.focused].buf = idx
+    s.model.e.windows[s.model.e.focused].point = bmacs.Point { line: 0, col: 0 }
+    s.model.e.windows[s.model.e.focused].mark = .None
+    s.model.e.windows[s.model.e.focused].top = 0
+    s.model.e.windows[s.model.e.focused].left = 0
+    true
+}

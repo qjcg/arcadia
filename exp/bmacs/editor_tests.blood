@@ -50,7 +50,7 @@ priv fn cur_text(e: Editor) -> str {
 }
 
 test "typing inserts and moves point" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     type_text(mut e, "hello")
     assert cur_text(e) == "hello\n"
     assert e.windows[e.focused].point.col == 5u64
@@ -58,7 +58,7 @@ test "typing inserts and moves point" {
 }
 
 test "backspace deletes chars and joins lines" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     type_text(mut e, "ab")
     exec_key(mut e, key(terminal.KEY_ENTER))
     type_text(mut e, "cd")
@@ -71,7 +71,7 @@ test "backspace deletes chars and joins lines" {
 }
 
 test "undo groups consecutive typing into one group" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     type_text(mut e, "abc")
     exec_key(mut e, ckey(95u32))
     assert cur_text(e) == "\n" || cur_text(e) == ""
@@ -79,7 +79,7 @@ test "undo groups consecutive typing into one group" {
 }
 
 test "motion breaks the undo group" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     type_text(mut e, "a")
     exec_key(mut e, ckey(97u32))
     type_text(mut e, "b")
@@ -93,8 +93,8 @@ test "motion breaks the undo group" {
 }
 
 test "kill line and yank round-trip, consecutive kills append" {
-    let e: Editor = new_editor("/home/test".clone())
-    apply_loaded(mut e, 0, "ab\ncd\n".clone())
+    let e: Editor = new_editor("/home/test")
+    apply_loaded(mut e, 0, "ab\ncd\n")
     exec_key(mut e, ckey(107u32))
     exec_key(mut e, ckey(107u32))
     assert line_of(e, 0, 0) == "cd"
@@ -103,7 +103,7 @@ test "kill line and yank round-trip, consecutive kills append" {
 }
 
 test "copy and kill region via mark" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     type_text(mut e, "hello world")
     exec_key(mut e, ckey(97u32))
     exec_key(mut e, ckey(32u32))
@@ -117,7 +117,7 @@ test "copy and kill region via mark" {
 }
 
 test "splits create, focus, grow, delete, and only windows" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     e.view_w = 80
     e.view_h = 24
     cx(mut e, 50u32)
@@ -142,12 +142,12 @@ test "splits create, focus, grow, delete, and only windows" {
 }
 
 test "multiple files open as buffers and switch by name" {
-    let e: Editor = new_editor("/home/test".clone())
-    let a: u64 = open_path(mut e, "/tmp/one.txt".clone())
-    let b: u64 = open_path(mut e, "/tmp/two.txt".clone())
+    let e: Editor = new_editor("/home/test")
+    let a: u64 = open_path(mut e, "/tmp/one.txt")
+    let b: u64 = open_path(mut e, "/tmp/two.txt")
     assert a != b
-    apply_loaded(mut e, a, "first\n".clone())
-    apply_loaded(mut e, b, "second\r\nfile\n".clone())
+    apply_loaded(mut e, a, "first\n")
+    apply_loaded(mut e, b, "second\r\nfile\n")
     assert line_of(e, b, 0) == "second"
     e.windows[e.focused].buf = a
     cx(mut e, 98u32)
@@ -158,9 +158,9 @@ test "multiple files open as buffers and switch by name" {
 }
 
 test "open_path dedupes the same path" {
-    let e: Editor = new_editor("/home/test".clone())
-    let a: u64 = open_path(mut e, "/tmp/same.txt".clone())
-    let b: u64 = open_path(mut e, "/tmp/same.txt".clone())
+    let e: Editor = new_editor("/home/test")
+    let a: u64 = open_path(mut e, "/tmp/same.txt")
+    let b: u64 = open_path(mut e, "/tmp/same.txt")
     assert a == b
     cxx(mut e, 102u32)
     type_text(mut e, "~/notes.txt")
@@ -173,9 +173,9 @@ test "open_path dedupes the same path" {
 }
 
 test "save emits normalized text and clears dirty" {
-    let e: Editor = new_editor("/home/test".clone())
-    let a: u64 = open_path(mut e, "/tmp/x.txt".clone())
-    apply_loaded(mut e, a, "hi\r\nthere".clone())
+    let e: Editor = new_editor("/home/test")
+    let a: u64 = open_path(mut e, "/tmp/x.txt")
+    apply_loaded(mut e, a, "hi\r\nthere")
     e.windows[e.focused].buf = a
     type_text(mut e, "!")
     e.effects = []
@@ -191,7 +191,7 @@ test "save emits normalized text and clears dirty" {
 }
 
 test "quit asks when dirty and y confirms" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     type_text(mut e, "x")
     cxx(mut e, 99u32)
     assert !e.quit
@@ -205,8 +205,8 @@ test "quit asks when dirty and y confirms" {
 }
 
 test "incremental search finds and repeats with wrap" {
-    let e: Editor = new_editor("/home/test".clone())
-    apply_loaded(mut e, 0, "one two one\n".clone())
+    let e: Editor = new_editor("/home/test")
+    apply_loaded(mut e, 0, "one two one\n")
     exec_key(mut e, ckey(115u32))
     type_text(mut e, "one")
     exec_key(mut e, key(terminal.KEY_ENTER))
@@ -218,7 +218,7 @@ test "incremental search finds and repeats with wrap" {
 }
 
 test "C-g cancels the minibuffer" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     cxx(mut e, 102u32)
     type_text(mut e, "somefile")
     exec_key(mut e, ckey(103u32))
@@ -230,8 +230,8 @@ test "C-g cancels the minibuffer" {
 }
 
 test "word motion and kill word" {
-    let e: Editor = new_editor("/home/test".clone())
-    apply_loaded(mut e, 0, "foo  bar baz\n".clone())
+    let e: Editor = new_editor("/home/test")
+    apply_loaded(mut e, 0, "foo  bar baz\n")
     exec_key(mut e, mkey(102u32))
     assert e.windows[e.focused].point.col == 3u64
     exec_key(mut e, mkey(102u32))

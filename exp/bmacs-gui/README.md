@@ -6,9 +6,10 @@ shared core through Blood's native `pkg/ui` toolkit
 
 Keys use the same Emacs bindings as the terminal frontend;
 `Cmd` counts as Ctrl (ui maps Ctrl to Cmd on Linux/Windows).
-Clicking a window focuses it; click-to-place-point is not
-implemented yet. Horizontal scrolling is not implemented
-(long lines clip).
+Clicking a window focuses it (click-to-place-point is not
+implemented yet). The body is clipped rather than scrolled:
+mouse-wheel scrolling and horizontal scrolling are not
+implemented (long lines clip; up/down follow the cursor).
 
 ## Build
 

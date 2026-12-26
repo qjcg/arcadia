@@ -1,14 +1,17 @@
 /// `bmacsweb`: the browser/Wasm frontend for bmacs (pkg/ui.web).
-/// Built as a Wasm cdylib over the `bmacs` core package.
+/// Built as a zero-import Wasm cdylib over the `bmacs` core and
+/// the `bmacsui` draw/update pair; the JS host page drives it.
 Package {
     name: "bmacsweb"
     version: "0.1.0"
     src: "."
     entry: "bmacsweb.main"
-    ffi: Ffi {}
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "bmacs_effect_count", "bmacs_take_effect", "bmacs_open_file"] }
     deps: [
         Dep { name: "bmacs", source: .Path { path: "../bmacs" }, caps: [.Env] },
+        Dep { name: "bmacsui", source: .Path { path: "../bmacs-gui" }, caps: [.Env] },
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.web", source: .Blood },
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
     ]
 }

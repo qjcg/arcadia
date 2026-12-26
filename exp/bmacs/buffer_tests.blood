@@ -43,8 +43,8 @@ test "boundaries walk multibyte characters" {
 }
 
 test "raw insert and delete round-trip through Edit" {
-    let b: Buffer = new_buffer("t".clone(), .None, "hello".clone())
-    raw_insert(mut b, 0, 5, " world\nagain".clone())
+    let b: Buffer = new_buffer("t", .None, "hello")
+    raw_insert(mut b, 0, 5, " world\nagain")
     assert b.lines.len() == 2u64
     assert b.lines[0] == "hello world"
     assert b.lines[1] == "again"
@@ -55,16 +55,16 @@ test "raw insert and delete round-trip through Edit" {
 }
 
 test "apply_inverse undoes apply_forward for Ins and Del" {
-    let b: Buffer = new_buffer("t".clone(), .None, "abc".clone())
+    let b: Buffer = new_buffer("t", .None, "abc")
     let ins: Edit = .Ins {
-        line: 0, col: 3, eline: 0, ecol: 6, text: "def".clone(),
+        line: 0, col: 3, eline: 0, ecol: 6, text: "def",
     }
     apply_forward(mut b, ins.clone())
     assert b.lines[0] == "abcdef"
     apply_inverse(mut b, ins.clone())
     assert b.lines[0] == "abc"
     let del: Edit = .Del {
-        line: 0, col: 1, eline: 0, ecol: 3, text: "bc".clone(),
+        line: 0, col: 1, eline: 0, ecol: 3, text: "bc",
     }
     apply_forward(mut b, del.clone())
     assert b.lines[0] == "a"
@@ -73,8 +73,8 @@ test "apply_inverse undoes apply_forward for Ins and Del" {
 }
 
 test "span_after counts lines and final column" {
-    let (l1, c1): (u64, u64) = span_after(2, 3, "ab".clone())
+    let (l1, c1): (u64, u64) = span_after(2, 3, "ab")
     assert l1 == 2u64 && c1 == 5u64
-    let (l2, c2): (u64, u64) = span_after(2, 3, "ab\ncde\nf".clone())
+    let (l2, c2): (u64, u64) = span_after(2, 3, "ab\ncde\nf")
     assert l2 == 4u64 && c2 == 1u64
 }

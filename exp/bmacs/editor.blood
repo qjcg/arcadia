@@ -136,7 +136,7 @@ pub fn new_editor(home: str) -> Editor {
         view_h: 24,
         effects: [],
     }
-    add_buffer(mut e, "*scratch*".clone(), .None, "".clone())
+    add_buffer(mut e, "*scratch*", .None, "")
     let scratch: u64 = 0
     e.windows.push(Window {
         buf: scratch,
@@ -218,7 +218,7 @@ pub fn open_path(mut e: Editor, path: str) -> u64 {
         .Some(i) => i,
         .None => {
             let idx: u64 = add_buffer(
-                mut e, base_name(path.clone()), .Some(path.clone()), "".clone(),
+                mut e, base_name(path.clone()), .Some(path.clone()), "",
             )
             e.effects.push(.LoadFile { buf: idx, path: path.clone() })
             idx
@@ -417,7 +417,7 @@ pub fn cmd_delete_char(mut e: Editor) {
 /// The normalized mark..point span of the focused window,
 /// if a mark is set and the region is non-empty.
 pub fn region_span(e: Editor) -> Option<(Point, Point)> {
-    match e.windows[e.focused].mark.clone() {
+    match e.windows[e.focused].mark {
         .Some(m) => {
             let p: Point = e.windows[e.focused].point
             if point_cmp(m, p) <= 0 {
@@ -453,7 +453,7 @@ pub fn cmd_kill_region(mut e: Editor) {
     match region_span(e) {
         .Some((a, b)) => {
             if point_cmp(a, b) == 0 {
-                set_echo(mut e, "Region empty".clone())
+                set_echo(mut e, "Region empty")
                 return
             }
             let bi: u64 = e.windows[e.focused].buf
@@ -462,7 +462,7 @@ pub fn cmd_kill_region(mut e: Editor) {
             e.windows[e.focused].mark = .None
             e.last_kill = true
         }
-        .None => set_echo(mut e, "No mark set".clone()),
+        .None => set_echo(mut e, "No mark set"),
     }
 }
 
@@ -473,16 +473,16 @@ pub fn cmd_copy_region(mut e: Editor) {
             let bi: u64 = e.windows[e.focused].buf
             ring_push(mut e, region_text(e.buffers[bi].clone(), a, b))
             e.last_kill = false
-            set_echo(mut e, "Copied".clone())
+            set_echo(mut e, "Copied")
         }
-        .None => set_echo(mut e, "No mark set".clone()),
+        .None => set_echo(mut e, "No mark set"),
     }
 }
 
 /// `C-y`: yank the newest kill-ring text.
 pub fn cmd_yank(mut e: Editor) {
     if e.kill_ring.is_empty() {
-        set_echo(mut e, "Kill ring empty".clone())
+        set_echo(mut e, "Kill ring empty")
         return
     }
     let text: str = e.kill_ring[0].clone()
@@ -494,7 +494,7 @@ pub fn cmd_yank(mut e: Editor) {
 pub fn cmd_undo(mut e: Editor) {
     let bi: u64 = e.windows[e.focused].buf
     if e.buffers[bi].hpos == 0 {
-        set_echo(mut e, "No further undo".clone())
+        set_echo(mut e, "No further undo")
         break_group(mut e)
         return
     }
@@ -513,15 +513,15 @@ pub fn cmd_undo(mut e: Editor) {
         e.windows[e.focused].point = c
     }
     break_group(mut e)
-    set_echo(mut e, "Undo".clone())
+    set_echo(mut e, "Undo")
 }
 
 /// Redoes the next edit group (not an Emacs binding; exposed
 /// for frontends and tests).
-pub fn cmd_redo(mut e: Editor) {
+priv fn cmd_redo(mut e: Editor) {
     let bi: u64 = e.windows[e.focused].buf
     if e.buffers[bi].hpos >= e.buffers[bi].hist.len() {
-        set_echo(mut e, "No further redo".clone())
+        set_echo(mut e, "No further redo")
         return
     }
     let group: Vec<Edit> = e.buffers[bi].hist[e.buffers[bi].hpos].clone()
@@ -612,7 +612,7 @@ pub fn move_word(mut e: Editor, forward: bool) {
                 mut_p = Point { line: mut_p.line + 1u64, col: 0 }
                 continue
             }
-            if is_word_at(e.buffers[bi].clone(), mut_p.line, mut_p.col) {
+            if is_word_at(e.buffers[bi], mut_p.line, mut_p.col) {
                 break
             }
             let lt: str = e.buffers[bi].lines[mut_p.line].clone()
@@ -623,7 +623,7 @@ pub fn move_word(mut e: Editor, forward: bool) {
         while mut_p.line < n {
             let len: u64 = e.buffers[bi].lines[mut_p.line].len()
             if mut_p.col >= len
-                || !is_word_at(e.buffers[bi].clone(), mut_p.line, mut_p.col) {
+                || !is_word_at(e.buffers[bi], mut_p.line, mut_p.col) {
                 break
             }
             let lt: str = e.buffers[bi].lines[mut_p.line].clone()
@@ -643,7 +643,7 @@ pub fn move_word(mut e: Editor, forward: bool) {
             }
             let lt: str = e.buffers[bi].lines[mut_p.line].clone()
             let prev: u64 = prev_boundary(lt, mut_p.col)
-            if is_word_at(e.buffers[bi].clone(), mut_p.line, prev) {
+            if is_word_at(e.buffers[bi], mut_p.line, prev) {
                 break
             }
             mut_p = Point { line: mut_p.line, col: prev }
@@ -654,7 +654,7 @@ pub fn move_word(mut e: Editor, forward: bool) {
             }
             let lt: str = e.buffers[bi].lines[mut_p.line].clone()
             let prev: u64 = prev_boundary(lt, mut_p.col)
-            if !is_word_at(e.buffers[bi].clone(), mut_p.line, prev) {
+            if !is_word_at(e.buffers[bi], mut_p.line, prev) {
                 break
             }
             mut_p = Point { line: mut_p.line, col: prev }
@@ -781,7 +781,7 @@ pub fn do_search(mut e: Editor, query: str, forward: bool) -> bool {
     let p: Point = clamp_point(e.buffers[bi].clone(), e.windows[e.focused].point)
     let n: u64 = e.buffers[bi].lines.len()
     if query.is_empty() {
-        set_echo(mut e, "Empty search string".clone())
+        set_echo(mut e, "Empty search string")
         return false
     }
     let mut_line: u64 = 0
@@ -798,11 +798,11 @@ pub fn do_search(mut e: Editor, query: str, forward: bool) -> bool {
             while mut_line < n && !mut_found {
                 let lt: str = e.buffers[bi].lines[mut_line].clone()
                 let from: u64 = if pass == 0u64 && mut_line == p.line {
-                    next_boundary(lt.clone(), p.col)
+                    next_boundary(lt, p.col)
                 } else {
                     0
                 }
-                let (ok, at): (bool, u64) = find_substr(lt, query.clone(), from)
+                let (ok, at): (bool, u64) = find_substr(lt, query, from)
                 if ok {
                     mut_found = true
                     mut_col = at
@@ -821,7 +821,7 @@ pub fn do_search(mut e: Editor, query: str, forward: bool) -> bool {
                     let before: u64 =
                         if pass == 0u64 && mut_line == p.line { p.col } else { lt.len() }
                     let (ok, at): (bool, u64) =
-                        rfind_substr(lt, query.clone(), before)
+                        rfind_substr(lt, query, before)
                     if ok {
                         mut_found = true
                         mut_col = at
@@ -838,9 +838,9 @@ pub fn do_search(mut e: Editor, query: str, forward: bool) -> bool {
     if mut_found {
         set_point(mut e, Point { line: mut_line, col: mut_col })
         if mut_wrapped {
-            set_echo(mut e, "Wrapped".clone())
+            set_echo(mut e, "Wrapped")
         } else {
-            set_echo(mut e, "".clone())
+            set_echo(mut e, "")
         }
         true
     } else {
@@ -926,7 +926,7 @@ pub fn split_focused(mut e: Editor, vert: bool) {
     let leaf_idx: u64 = match find_leaf(e, e.root, src_win) {
         .Some(i) => i,
         .None => {
-            set_echo(mut e, "Internal: focused window not in tree".clone())
+            set_echo(mut e, "Internal: focused window not in tree")
             return
         }
     }
@@ -944,7 +944,7 @@ pub fn split_focused(mut e: Editor, vert: bool) {
 /// `C-x 0`: delete the focused window, focus a sibling.
 pub fn delete_focused(mut e: Editor) {
     match find_parent(e, e.root, e.focused) {
-        .None => set_echo(mut e, "Cannot delete only window".clone()),
+        .None => set_echo(mut e, "Cannot delete only window"),
         .Some(parent) => {
             let (a, b): (u64, u64) = match e.nodes[parent].kind.clone() {
                 .Split { vert: _, bps: _, a, b } => (a, b),
@@ -1116,7 +1116,7 @@ pub fn other_buffer(mut e: Editor, exclude: u64) -> u64 {
         }
         i += 1u64
     }
-    add_buffer(mut e, "*scratch*".clone(), .None, "".clone())
+    add_buffer(mut e, "*scratch*", .None, "")
 }
 
 /// Opens (or refreshes) a generated buffer like `*Help*`,
@@ -1197,7 +1197,7 @@ pub fn cmd_save(mut e: Editor) {
             let _ = name
         }
         .None => start_mini(
-            mut e, "Save to: ".clone(),
+            mut e, "Save to: ",
             e.buffers[bi].name.clone(), .SaveAs { buf: bi },
         ),
     }
@@ -1209,7 +1209,7 @@ pub fn cmd_quit(mut e: Editor) {
         e.confirm_quit = true
         set_echo(
             mut e,
-            "Unsaved buffers exist. Type y to quit, any other key to cancel.".clone(),
+            "Unsaved buffers exist. Type y to quit, any other key to cancel.",
         )
     } else {
         e.quit = true
@@ -1255,9 +1255,9 @@ pub fn cmd_buffer_list(mut e: Editor) {
         }
         i += 1u64
     }
-    let idx: u64 = open_special(mut e, "*Buffer List*".clone(), text.clone())
+    let idx: u64 = open_special(mut e, "*Buffer List*", text.clone())
     let _ = idx
-    set_echo(mut e, "".clone())
+    set_echo(mut e, "")
 }
 
 /// Recenters the focused window on point (`C-l`).
@@ -1280,12 +1280,12 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
     }
     if k.ctrl && k.code == 103u32 {
         e.mini = .None
-        set_echo(mut e, "Cancelled".clone())
+        set_echo(mut e, "Cancelled")
         return
     }
     if k.code == terminal.KEY_ESCAPE {
         e.mini = .None
-        set_echo(mut e, "Cancelled".clone())
+        set_echo(mut e, "Cancelled")
         return
     }
     if k.code == terminal.KEY_ENTER {
@@ -1328,7 +1328,7 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
                     i += 1u64
                 }
                 if !mut_hit {
-                    set_echo(mut e, "No buffer named ${input}".clone())
+                    set_echo(mut e, "No buffer named ${input}")
                 }
             }
             .Search { forward } => {
@@ -1344,12 +1344,12 @@ pub fn mini_key(mut e: Editor, k: KeyChord) {
                     e.confirm_kill = .Some(buf)
                     set_echo(
                         mut e,
-                        "Buffer modified; repeat C-x k to kill it.".clone(),
+                        "Buffer modified; repeat C-x k to kill it.",
                     )
                 } else {
                     let name: str = e.buffers[buf].name.clone()
                     kill_buffer(mut e, buf)
-                    set_echo(mut e, "Killed ${name}".clone())
+                    set_echo(mut e, "Killed ${name}")
                 }
             }
         }
@@ -1405,30 +1405,30 @@ pub fn ctrlx_key(mut e: Editor, k: KeyChord) {
         match k.code {
             115u32 => cmd_save(mut e),
             102u32 => start_mini(
-                mut e, "Find file: ".clone(), "".clone(), .FindFile,
+                mut e, "Find file: ", "", .FindFile,
             ),
             99u32 => cmd_quit(mut e),
             98u32 => cmd_buffer_list(mut e),
             120u32 => {
                 let old: Point = e.windows[e.focused].point
-                match e.windows[e.focused].mark.clone() {
+                match e.windows[e.focused].mark {
                     .Some(m) => {
                         e.windows[e.focused].point = m
                         e.windows[e.focused].mark = .Some(old)
                     }
-                    .None => set_echo(mut e, "No mark set".clone()),
+                    .None => set_echo(mut e, "No mark set"),
                 }
             }
-            _ => set_echo(mut e, "C-x C-? undefined".clone()),
+            _ => set_echo(mut e, "C-x C-? undefined"),
         }
         return
     }
     match k.code {
         98u32 => start_mini(
-            mut e, "Switch to buffer: ".clone(), "".clone(), .SwitchBuffer,
+            mut e, "Switch to buffer: ", "", .SwitchBuffer,
         ),
         107u32 => start_mini(
-            mut e, "Kill buffer: ".clone(), "".clone(),
+            mut e, "Kill buffer: ", "",
             .KillBuffer { buf: cur_buf(e) },
         ),
         50u32 => split_focused(mut e, false),
@@ -1438,7 +1438,7 @@ pub fn ctrlx_key(mut e: Editor, k: KeyChord) {
         111u32 => other_window(mut e),
         94u32 => grow_focused(mut e),
         117u32 => cmd_undo(mut e),
-        _ => set_echo(mut e, "C-x ? undefined".clone()),
+        _ => set_echo(mut e, "C-x ? undefined"),
     }
 }
 
@@ -1461,22 +1461,22 @@ pub fn ctrl_key(mut e: Editor, k: KeyChord) {
         32u32 => {
             e.windows[e.focused].mark = .Some(e.windows[e.focused].point)
             break_group(mut e)
-            set_echo(mut e, "Mark set".clone())
+            set_echo(mut e, "Mark set")
         }
         95u32 => cmd_undo(mut e),
         31u32 => cmd_undo(mut e),
         118u32 => move_page(mut e, true),
         108u32 => cmd_recenter(mut e),
         115u32 => start_mini(
-            mut e, "Search forward: ".clone(),
+            mut e, "Search forward: ",
             search_initial(e), .Search { forward: true },
         ),
         114u32 => start_mini(
-            mut e, "Search backward: ".clone(),
+            mut e, "Search backward: ",
             search_initial(e), .Search { forward: false },
         ),
-        21u32 => set_echo(mut e, "C-u: prefix args not supported yet".clone()),
-        _ => set_echo(mut e, "C-? undefined".clone()),
+        21u32 => set_echo(mut e, "C-u: prefix args not supported yet"),
+        _ => set_echo(mut e, "C-? undefined"),
     }
 }
 
@@ -1484,7 +1484,7 @@ pub fn ctrl_key(mut e: Editor, k: KeyChord) {
 pub fn search_initial(e: Editor) -> str {
     match e.last_search.clone() {
         .Some((q, _)) => q.clone(),
-        .None => "".clone(),
+        .None => "",
     }
 }
 
@@ -1512,7 +1512,7 @@ pub fn meta_key(mut e: Editor, k: KeyChord) {
             if k.code == terminal.KEY_BACKSPACE {
                 cmd_kill_word(mut e, false)
             } else {
-                set_echo(mut e, "M-? undefined".clone())
+                set_echo(mut e, "M-? undefined")
             }
         }
     }
@@ -1521,11 +1521,11 @@ pub fn meta_key(mut e: Editor, k: KeyChord) {
 /// Handles a key after the `C-h` help prefix.
 pub fn help_key(mut e: Editor, k: KeyChord) {
     if k.code == 63u32 || k.code == 98u32 {
-        let idx: u64 = open_special(mut e, "*Help*".clone(), HELP_TEXT.clone())
+        let idx: u64 = open_special(mut e, "*Help*", HELP_TEXT.clone())
         let _ = idx
-        set_echo(mut e, "".clone())
+        set_echo(mut e, "")
     } else {
-        set_echo(mut e, "C-h ? undefined".clone())
+        set_echo(mut e, "C-h ? undefined")
     }
 }
 
@@ -1541,7 +1541,7 @@ pub fn exec_key(mut e: Editor, k: KeyChord) {
         if !k.ctrl && !k.meta && k.code == 121u32 {
             e.quit = true
         } else {
-            set_echo(mut e, "Quit cancelled".clone())
+            set_echo(mut e, "Quit cancelled")
         }
         return
     }
@@ -1569,7 +1569,7 @@ pub fn exec_key(mut e: Editor, k: KeyChord) {
     if (k.ctrl && k.code == 103u32) || k.code == 3u32 {
         e.pending = .None
         break_group(mut e)
-        set_echo(mut e, "".clone())
+        set_echo(mut e, "")
         return
     }
     if k.ctrl && k.code == 120u32 {
@@ -1601,7 +1601,7 @@ pub fn exec_key(mut e: Editor, k: KeyChord) {
     } else if k.code == terminal.KEY_PAGE_UP {
         move_page(mut e, false)
     } else if k.code == terminal.KEY_ENTER {
-        insert_at_point(mut e, "\n".clone(), .None)
+        insert_at_point(mut e, "\n", .None)
     } else if k.code == terminal.KEY_BACKSPACE || k.code == 127u32 {
         cmd_backspace(mut e)
     } else if k.code == terminal.KEY_DELETE {
@@ -1610,7 +1610,7 @@ pub fn exec_key(mut e: Editor, k: KeyChord) {
     } else if k.code == terminal.KEY_ESCAPE {
         e.pending = .None
         break_group(mut e)
-        set_echo(mut e, "".clone())
+        set_echo(mut e, "")
     } else if k.code >= 32u32 && k.code != 127u32 {
         insert_at_point(mut e, char_text(k.code), .Insert)
     }

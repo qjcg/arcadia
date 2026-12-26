@@ -153,39 +153,68 @@ pub fn span_after(line: u64, col: u64, text: str) -> (u64, u64) {
 
 /// Inserts `text` (possibly multi-line) at (`line`, `col`),
 /// keeping line/byte positions exact. Caller clamps first.
+priv fn pop_or_empty(mut v: Vec<str>) -> str {
+    let r: Option<str> = try {
+        .Some(v.pop()?)
+    } catch {
+        std.NotFound { .. } => .None,
+    }
+    match r {
+        .Some(s) => s,
+        .None => "",
+    }
+}
+
+/// Inserts `text` (possibly multi-line) at (`line`, `col`),
+/// keeping line/byte positions exact. Caller clamps first.
+/// Lines are moved (not cloned) via Vec.pop into a reversed
+/// accumulator, then reversed back the same way.
 pub fn raw_insert(mut buf: Buffer, line: u64, col: u64, text: str) {
+    let head: str = buf.lines[line][0..col].clone()
+    let tail: str = buf.lines[line][col..].clone()
     let src: Vec<str> = buf.lines.clone()
     let parts: Vec<str> = text.split("\n")
-    let head: str = src[line][0..col].clone()
-    let tail: str = src[line][col..].clone()
-    let out: Vec<str> = []
-    let i: u64 = 0
-    while i < src.len() {
-        if i < line {
-            out.push(src[i].clone())
-        } else if i == line {
-            if parts.len() == 1 {
-                let joined: str = head.clone()
-                joined.push(parts[0].clone())
-                joined.push(tail.clone())
-                out.push(joined)
-            } else {
-                let first: str = head.clone()
-                first.push(parts[0].clone())
-                out.push(first)
-                let j: u64 = 1
-                while j + 1u64 < parts.len() {
-                    out.push(parts[j].clone())
-                    j += 1u64
-                }
-                let last: str = parts[parts.len() - 1u64].clone()
-                last.push(tail.clone())
-                out.push(last)
-            }
-        } else {
-            out.push(src[i].clone())
+    let np: u64 = parts.len()
+    let rev: Vec<str> = []
+    // Lines after `line`, popped into the reversed accumulator.
+    let after: u64 = src.len() - line - 1u64
+    let k: u64 = 0
+    while k < after {
+        let lt: str = pop_or_empty(mut src)
+        rev.push(lt)
+        k += 1u64
+    }
+    // The split line itself (head/tail already sliced from it).
+    let _old: str = pop_or_empty(mut src)
+    if np == 1 {
+        let part: str = pop_or_empty(mut parts)
+        let joined: str = head
+        joined.push(part)
+        joined.push(tail)
+        rev.push(joined)
+    } else {
+        let last: str = pop_or_empty(mut parts)
+        last.push(tail)
+        rev.push(last)
+        while parts.len() > 1u64 {
+            let mid: str = pop_or_empty(mut parts)
+            rev.push(mid)
         }
-        i += 1u64
+        let first_part: str = pop_or_empty(mut parts)
+        let first: str = head
+        first.push(first_part)
+        rev.push(first)
+    }
+    // Lines before `line`.
+    while !src.is_empty() {
+        let lt: str = pop_or_empty(mut src)
+        rev.push(lt)
+    }
+    // Reverse the accumulator back into buffer order.
+    let out: Vec<str> = []
+    while !rev.is_empty() {
+        let v: str = pop_or_empty(mut rev)
+        out.push(v)
     }
     buf.lines = out
 }
@@ -231,7 +260,7 @@ pub fn raw_delete(mut buf: Buffer, sl: u64, sc: u64, el: u64, ec: u64) -> str {
 }
 
 /// Applies an edit forward (the edit itself).
-pub fn apply_forward(mut buf: Buffer, edit: Edit) {
+priv fn apply_forward(mut buf: Buffer, edit: Edit) {
     match edit {
         .Ins { line, col, eline: _, ecol: _, text } =>
             raw_insert(mut buf, line, col, text.clone()),

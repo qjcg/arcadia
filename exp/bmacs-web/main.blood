@@ -1,5 +1,32 @@
-/// Wasm frontend entry (Phase 0 spike placeholder).
+// Web frontend adapter: the Surface `on` callback (shared
+// handle_msg, no Cmds effects beyond focus) and the welcome
+// buffer text. The Wasm exports live in frame.blood.
 namespace bmacsweb
+
+/// Shown in the scratch buffer on first load in a browser.
+pub const WELCOME_TEXT: str = """
+;; bmacs in the browser
+;; Click the editor, then type. Emacs keys work as usual:
+;;   C-x C-f  open a file (also drag-and-drop onto the page)
+;;   C-x C-s  save (downloads the file; also kept locally)
+;;   C-x 2/3  split windows      C-x C-c  quit (clears view)
+;;   C-h ?    help               C-g      cancel
+"""
+
+/// The Surface update adapter: apply the shared message
+/// handler. Effects queued by the
+/// core are taken by the host page via bmacs_take_effect.
+pub fn on_web(
+    mut s: bmacsui.GuiState, move msg: bmacsui.Msg,
+    move cmds: ui.Cmds<bmacsui.Msg>,
+) -> ui.Cmds<bmacsui.Msg> {
+    let was_pointer: bool = msg is .PointerDown { .. } || msg is .FocusWin(_)
+    bmacsui.handle_msg(mut s, msg)
+    if was_pointer {
+        bmacsui.focus_leaf(mut cmds, s.e)
+    }
+    move cmds
+}
 
 /// The program entry (native placeholder; the Wasm build
 /// exports the ui.web surface instead).

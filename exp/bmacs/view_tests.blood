@@ -3,21 +3,21 @@
 namespace bmacs
 
 test "expand_tabs and disp_col_of agree" {
-    assert expand_tabs("a\tb".clone()) == "a       b"
-    assert expand_tabs("\tx".clone()) == "        x"
-    assert disp_col_of("a\tb".clone(), 2) == 8u64
-    assert disp_col_of("ab\tc".clone(), 3) == 8u64
-    assert disp_col_of("abc".clone(), 2) == 2u64
+    assert expand_tabs("a\tb") == "a       b"
+    assert expand_tabs("\tx") == "        x"
+    assert disp_col_of("a\tb", 2) == 8u64
+    assert disp_col_of("ab\tc", 3) == 8u64
+    assert disp_col_of("abc", 2) == 2u64
 }
 
 test "cells_slice picks character cells" {
-    assert cells_slice("abcdef".clone(), 2, 4) == "cd"
-    assert cells_slice("abcdef".clone(), 0, 6) == "abcdef"
-    assert cells_slice("aé€b".clone(), 1, 3).len() == 5u64
+    assert cells_slice("abcdef", 2, 4) == "cd"
+    assert cells_slice("abcdef", 0, 6) == "abcdef"
+    assert cells_slice("aé€b", 1, 3).len() == 5u64
 }
 
 test "painting a fresh editor does not crash" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     let g = terminal.new_grid(40u64, 10u64)
     paint(mut e, mut g)
     assert g.cols == 40u64
@@ -25,10 +25,10 @@ test "painting a fresh editor does not crash" {
 }
 
 test "painting splits and a mark does not crash" {
-    let e: Editor = new_editor("/home/test".clone())
+    let e: Editor = new_editor("/home/test")
     exec_key(mut e, KeyChord { code: 104u32, ctrl: true, meta: false, shift: false })
     let _ = e
-    let e2: Editor = new_editor("/home/test".clone())
+    let e2: Editor = new_editor("/home/test")
     type_it(mut e2, "hello world")
     exec_key(mut e2, ckey2(97u32))
     exec_key(mut e2, ckey2(32u32))

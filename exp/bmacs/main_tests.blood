@@ -2,7 +2,7 @@
 namespace bmacs
 
 test "parse_args collects files and flags" {
-    let cli: Cli = match parse_args(["a.txt".clone(), "--print".clone(), "b.txt".clone()]) {
+    let cli: Cli = match parse_args(["a.txt", "--print", "b.txt"]) {
         .Ok(c) => c,
         .Err(_) => Cli { files: [], print: false, version: false, help: false },
     }
@@ -13,14 +13,14 @@ test "parse_args collects files and flags" {
 }
 
 test "parse_args rejects unknown flags" {
-    match parse_args(["--frobnicate".clone()]) {
+    match parse_args(["--frobnicate"]) {
         .Ok(_) => assert false,
         .Err(m) => assert m.contains("frobnicate"),
     }
 }
 
 test "parse_args honors the -- terminator" {
-    let cli: Cli = match parse_args(["--".clone(), "--print".clone()]) {
+    let cli: Cli = match parse_args(["--", "--print"]) {
         .Ok(c) => c,
         .Err(_) => Cli { files: [], print: false, version: false, help: false },
     }
@@ -30,7 +30,7 @@ test "parse_args honors the -- terminator" {
 }
 
 test "parent_dir finds the directory part" {
-    assert parent_dir("/a/b/c.txt".clone()) == "/a/b"
-    assert parent_dir("c.txt".clone()) == "."
-    assert parent_dir("/c.txt".clone()) == "/"
+    assert parent_dir("/a/b/c.txt") == "/a/b"
+    assert parent_dir("c.txt") == "."
+    assert parent_dir("/c.txt") == "/"
 }
