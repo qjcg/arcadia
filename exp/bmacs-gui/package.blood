@@ -10,5 +10,6 @@ Package {
         Dep { name: "bmacs", source: .Path { path: "../bmacs" }, caps: [.Env] },
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
     ]
 }

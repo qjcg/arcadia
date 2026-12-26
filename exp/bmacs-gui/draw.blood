@@ -1,0 +1,251 @@
+// Desktop drawing: the split tree rendered recursively with
+// ratio-sized boxes, monospace text lines with cursor and
+// selection spans, a modeline per window, and the
+// echo/minibuffer row. The web frontend reuses this draw.
+namespace bmacsui
+
+/// The monospace editor font.
+priv fn mono() -> ui.Font {
+    ui.Font { face: ui.FACE_MONO }
+}
+
+/// The top-level draw: windows area plus echo row, with the
+/// catch-all raw input handler on the root container.
+priv fn draw_gui(s: GuiState, mut v: ui.View<Msg>) {
+    let t: ui.Theme = ui.Theme.dark()
+    let root_style = v.style(ui.Style { bg: .Some(t.bg) })
+    let size: ui.Size = v.vp()
+    let echo_h: f32 = 24.0
+    let wins_h: f32 = size.h - echo_h
+    let wins_h: f32 = if wins_h < 40.0 { 40.0 } else { wins_h }
+    v.col("root", ui.Box { h: .Fill, style: root_style }) { mut v =>
+        draw_node(s, mut v, s.e.root, size.w, wins_h)
+        draw_echo(s, mut v)
+    }
+    v.on_input({ move ev => input_to_reply(ev) })
+}
+
+/// Draws one split-tree node into a `w`x`h` box.
+priv fn draw_node(
+    s: GuiState, mut v: ui.View<Msg>, node_idx: u64, w: f32, h: f32,
+) {
+    match s.e.nodes[node_idx].kind.clone() {
+        .Leaf { win } => draw_leaf(s, mut v, win, w, h),
+        .Split { vert, bps, a, b } => {
+            let frac: f32 = bps.to_f32() / 10000.0
+            if vert {
+                let aw: f32 = w * frac
+                v.row("s${node_idx}", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                    draw_node(s, mut v, a, aw, h)
+                    draw_node(s, mut v, b, w - aw, h)
+                }
+            } else {
+                let ah: f32 = h * frac
+                v.col("s${node_idx}", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                    draw_node(s, mut v, a, w, ah)
+                    draw_node(s, mut v, b, w, h - ah)
+                }
+            }
+        }
+    }
+}
+
+/// Draws one window: scrolling body over its buffer lines
+/// and a modeline at the bottom. Clicking focuses it.
+priv fn draw_leaf(
+    s: GuiState, mut v: ui.View<Msg>, win: u64, w: f32, h: f32,
+) {
+    let t: ui.Theme = ui.Theme.dark()
+    let focused: bool = win == s.e.focused
+    let win_style = v.style(ui.Style {
+        bg: .Some(if focused { t.bg } else { t.surface }),
+        border_w: 1.0,
+        border: .Some(t.border),
+    })
+    let text_style = v.style(ui.Style {
+        font: mono(), color: .Some(t.text),
+    })
+    let cursor_style = v.style(ui.Style {
+        font: mono(), color: .Some(t.bg), bg: .Some(t.text),
+    })
+    let sel_style = v.style(ui.Style {
+        font: mono(), color: .Some(t.text),
+        bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.22)),
+    })
+    let mode_style = v.style(ui.Style {
+        font: ui.Font { face: ui.FACE_MONO },
+        color: .Some(if focused { t.bg } else { t.muted }),
+        bg: .Some(if focused { t.text } else { t.surface }),
+        pad: ui.Insets.xy(6.0, 2.0),
+    })
+    v.col("w${win}", ui.Box {
+        w: .Fixed(w), h: .Fixed(h), style: win_style,
+    }) { mut v =>
+        v.on_click(.FocusWin(win))
+        v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let bi: u64 = s.e.windows[win].buf
+            let top: u64 = s.e.windows[win].top
+            let mut_i: u64 = top
+            while mut_i < s.e.buffers[bi].lines.len() {
+                draw_line(
+                    s, mut v, win, mut_i,
+                    text_style, cursor_style, sel_style,
+                )
+                mut_i += 1u64
+            }
+        }
+        v.text(
+            "modeline", bmacs.modeline_text(s.e, win), mode_style,
+        )
+    }
+}
+
+/// Pushes `x` onto `cuts` when strictly inside, not present.
+priv fn push_cut(mut cuts: Vec<u64>, x: u64, hi: u64) {
+    if x == 0u64 || x >= hi {
+        return
+    }
+    let i: u64 = 0
+    while i < cuts.len() {
+        if cuts[i] == x {
+            return
+        }
+        i += 1u64
+    }
+    cuts.push(x)
+}
+
+/// Draws one buffer line as styled segments (plain, cursor,
+/// selection) split at the relevant display columns.
+priv fn draw_line(
+    s: GuiState, mut v: ui.View<Msg>, win_idx: u64, line_idx: u64,
+    plain: ui.StyleId, cursor: ui.StyleId, sel: ui.StyleId,
+) {
+    let win: bmacs.Window = s.e.windows[win_idx].clone()
+    let bi: u64 = win.buf
+    let raw: str = s.e.buffers[bi].lines[line_idx].clone()
+    let expanded: str = bmacs.expand_tabs(raw.clone())
+    let total: u64 = bmacs.cells_len(expanded.clone())
+    let focused: bool = win_idx == s.e.focused
+    let p: bmacs.Point = bmacs.clamp_point(s.e.buffers[bi].clone(), win.point)
+    let cursor_disp: Option<u64> = if focused && p.line == line_idx {
+        .Some(bmacs.disp_col_of(raw.clone(), p.col))
+    } else {
+        .None
+    }
+    let sel_range: Option<(u64, u64)> = match win.mark.clone() {
+        .Some(m) => {
+            let (sa, sb): (bmacs.Point, bmacs.Point) =
+                if bmacs.point_cmp(m, p) <= 0 { (m, p) } else { (p, m) }
+            if line_idx >= sa.line && line_idx <= sb.line
+                && bmacs.point_cmp(sa, sb) != 0 {
+                let sd: u64 = if line_idx == sa.line {
+                    bmacs.disp_col_of(raw.clone(), sa.col)
+                } else {
+                    0
+                }
+                let ed: u64 = if line_idx == sb.line {
+                    bmacs.disp_col_of(raw.clone(), sb.col)
+                } else {
+                    total
+                }
+                .Some((sd, ed))
+            } else {
+                .None
+            }
+        }
+        .None => .None,
+    }
+    v.row_ix(line_idx, ui.Box { gap: 0.0 }) { mut v =>
+        if total == 0u64 {
+            let st: ui.StyleId = match cursor_disp {
+                .Some(_) => cursor,
+                .None => plain,
+            }
+            v.text("t0", " ".clone(), st)
+        } else {
+            let cuts: Vec<u64> = [0u64, total]
+            match sel_range.clone() {
+                .Some((sd, ed)) => {
+                    push_cut(mut cuts, sd, total)
+                    push_cut(mut cuts, ed, total)
+                }
+                .None => {}
+            }
+            match cursor_disp.clone() {
+                .Some(cd) => {
+                    push_cut(mut cuts, cd, total)
+                    push_cut(mut cuts, cd + 1u64, total)
+                }
+                .None => {}
+            }
+            // Insertion sort (cut lists are tiny).
+            let si: u64 = 1
+            while si < cuts.len() {
+                let mut_j: u64 = si
+                while mut_j > 0u64 && cuts[mut_j] < cuts[mut_j - 1u64] {
+                    let tmp: u64 = cuts[mut_j].clone()
+                    cuts[mut_j] = cuts[mut_j - 1u64].clone()
+                    cuts[mut_j - 1u64] = tmp
+                    mut_j -= 1u64
+                }
+                si += 1u64
+            }
+            let k: u64 = 0
+            while k + 1u64 < cuts.len() {
+                let a: u64 = cuts[k].clone()
+                let b: u64 = cuts[k + 1u64].clone()
+                if b > a {
+                    let seg: str = bmacs.cells_slice(expanded.clone(), a, b)
+                    let is_cursor: bool = match cursor_disp.clone() {
+                        .Some(cd) => a == cd,
+                        .None => false,
+                    }
+                    let in_sel: bool = match sel_range.clone() {
+                        .Some((sd, ed)) => a >= sd && b <= ed,
+                        .None => false,
+                    }
+                    let st: ui.StyleId = if is_cursor {
+                        cursor
+                    } else if in_sel {
+                        sel
+                    } else {
+                        plain
+                    }
+                    v.text("t${k}", seg, st)
+                }
+                k += 1u64
+            }
+        }
+    }
+}
+
+/// The echo/minibuffer row at the bottom of the window.
+priv fn draw_echo(s: GuiState, mut v: ui.View<Msg>) {
+    let t: ui.Theme = ui.Theme.dark()
+    let style = v.style(ui.Style {
+        font: mono(), color: .Some(t.text),
+        pad: ui.Insets.xy(6.0, 3.0),
+    })
+    let text: str = match s.e.mini.clone() {
+        .Some(m) => {
+            let out: str = m.prompt.clone()
+            out.push(m.input[0..m.cur].clone())
+            out.push("▌")
+            out.push(m.input[m.cur..].clone())
+            out
+        }
+        .None => {
+            if !s.e.echo.is_empty() {
+                s.e.echo.clone()
+            } else if s.e.pending == .CtrlX {
+                "C-x-".clone()
+            } else if s.e.pending == .Help {
+                "C-h-".clone()
+            } else {
+                "".clone()
+            }
+        }
+    }
+    v.text("echo", text, style)
+}

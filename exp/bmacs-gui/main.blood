@@ -1,7 +1,219 @@
-/// GUI frontend entry (Phase 0 spike placeholder).
+// Desktop GUI frontend entry: argument handling, the shared
+// Msg vocabulary, ui input conversion into core KeyChords,
+// effect draining against the real file system, and the
+// ui.app.run wiring. Drawing lives in draw.blood.
 namespace bmacsui
 
-/// The program entry.
+/// Messages the GUI draw/on pair exchange. Keyboard and text
+/// arrive through the root node's raw input handler.
+pub enum Msg {
+    Key(bmacs.KeyChord),
+    Text(str),
+    FocusWin(u64),
+    Start,
+}
+
+/// GUI-side state: the shared core editor plus a focus latch.
+pub struct GuiState {
+    pub e: bmacs.Editor,
+    pub started: bool,
+}
+
+/// Converts a ui key plus modifiers into a core chord.
+/// `cmd` counts as ctrl (on Linux/Windows ui maps Ctrl to
+/// cmd; on macOS this makes Cmd act as Emacs Ctrl — a
+/// documented v1 trade-off).
+priv fn chord_from(key: ui.KeyIn, mods: ui.Mods) -> Option<bmacs.KeyChord> {
+    let ctrl: bool = mods.ctrl || mods.cmd
+    let code: u32 = match key {
+        .Char { ch } => ch,
+        .Space => 32u32,
+        .Enter => terminal.KEY_ENTER,
+        .Backspace => terminal.KEY_BACKSPACE,
+        .Escape => terminal.KEY_ESCAPE,
+        .Delete => terminal.KEY_DELETE,
+        .Home => terminal.KEY_HOME,
+        .End => terminal.KEY_END,
+        .PageUp => terminal.KEY_PAGE_UP,
+        .PageDown => terminal.KEY_PAGE_DOWN,
+        .Left => terminal.KEY_LEFT,
+        .Right => terminal.KEY_RIGHT,
+        .Up => terminal.KEY_UP,
+        .Down => terminal.KEY_DOWN,
+        .Tab => terminal.KEY_TAB,
+        _ => return .None,
+    }
+    .Some(bmacs.KeyChord {
+        code: code, ctrl: ctrl, meta: mods.opt, shift: mods.shift,
+    })
+}
+
+/// Maps a raw ui input event to a reply: keys and committed
+/// text are claimed for the core; everything else passes.
+priv fn input_to_reply(ev: ui.InputEvent) -> ui.Reply<Msg> {
+    match ev.kind {
+        .Key { key, repeat: _ } => match chord_from(key, ev.mods) {
+            .Some(c) => .Send(.Key(c)),
+            .None => .Pass,
+        },
+        .Text { text } => .Send(.Text(text.clone())),
+        _ => .Pass,
+    }
+}
+
+/// Reads a file's text; any failure reads as empty.
+priv fn read_file_text(path: str) -> str needs { std.sys.Fs } {
+    let r: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path.clone())?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    match r {
+        .Some(s) => s,
+        .None => "".clone(),
+    }
+}
+
+/// Writes text atomically, creating parent directories.
+priv fn write_file_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let r: Option<bool> = try {
+        std.sys.Fs.make_dir_all(bmacs.parent_dir(path.clone()))?
+        std.sys.Fs.write_atomic(path.clone(), text.clone())?
+        .Some(true)
+    } catch {
+        std.sys.IoError { .. } => .Some(false),
+    }
+    match r {
+        .Some(ok) => ok,
+        .None => false,
+    }
+}
+
+/// Executes queued core effects against the file system.
+priv fn drain_effects(mut e: bmacs.Editor) needs { std.sys.Fs } {
+    let fx: Vec<bmacs.Effect> = e.effects.clone()
+    e.effects = []
+    let i: u64 = 0
+    while i < fx.len() {
+        match fx[i].clone() {
+            .LoadFile { buf, path } => {
+                let text: str = read_file_text(path.clone())
+                bmacs.apply_loaded(mut e, buf, text)
+            }
+            .SaveFile { buf: _, path, text } => {
+                if !write_file_text(path.clone(), text.clone()) {
+                    bmacs.set_echo(mut e, "Write failed: ${path}".clone())
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// The update half of the GUI: core key/text handling,
+/// click-to-focus, initial keyboard focus, quit.
+priv fn on_msg(
+    mut s: GuiState, move msg: Msg, mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Fs } {
+    if !s.started {
+        s.started = true
+        cmds.focus(ui.key("root"))
+    }
+    match msg {
+        .Start => {}
+        .Key(chord) => {
+            bmacs.exec_key(mut s.e, chord)
+            drain_effects(mut s.e)
+        }
+        .Text(text) => {
+            for c in text.chars() {
+                let code: u32 = c
+                bmacs.exec_key(mut s.e, bmacs.KeyChord {
+                    code: code, ctrl: false, meta: false, shift: false,
+                })
+            }
+            drain_effects(mut s.e)
+        }
+        .FocusWin(w) => {
+            if w < s.e.windows.len() && s.e.windows[w].alive {
+                s.e.focused = w
+            }
+        }
+    }
+    if s.e.quit {
+        cmds.quit()
+    }
+}
+
+/// Writes `text` to stdout, reporting failure as exit code 1.
+priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
+    let r: Option<u8> = try {
+        std.sys.Stdio.write_out(text.clone())?
+        .Some(0u8)
+    } catch {
+        std.sys.IoError { .. } => .Some(1u8),
+    }
+    match r {
+        .Some(c) => c,
+        .None => 1u8,
+    }
+}
+
+/// The program body: parse, open files, run the GUI window.
+priv fn run_main() -> u8
+needs {
+    ui.WindowHost, std.sys.Host, std.os.Libc, std.os.ExitCleanup,
+    std.sys.Fs, std.sys.Stdio,
+} {
+    let args: Vec<str> = std.os.args()
+    let cli: bmacs.Cli = match bmacs.parse_args(args.clone()) {
+        .Ok(c) => c,
+        .Err(msg) => {
+            std.sys.Stdio.eprintln(msg.clone())
+            std.sys.Stdio.eprintln(bmacs.USAGE.clone())
+            return 2u8
+        }
+    }
+    if cli.help {
+        return write_stdout("${bmacs.USAGE}\n".clone())
+    }
+    if cli.version {
+        return write_stdout("${bmacs.BANNER}\n".clone())
+    }
+    let home: str = match std.sys.Env.var("HOME".clone()) {
+        .Some(h) => h,
+        .None => ".".clone(),
+    }
+    let e: bmacs.Editor = bmacs.new_editor(home.clone())
+    let fi: u64 = 0
+    while fi < cli.files.len() {
+        let path: str = bmacs.expand_home(e, cli.files[fi].clone())
+        let idx: u64 = bmacs.open_path(mut e, path.clone())
+        if fi == 0u64 {
+            e.windows[e.focused].buf = idx
+        }
+        fi += 1u64
+    }
+    drain_effects(mut e)
+    if cli.print {
+        let text: str =
+            bmacs.buffer_to_text(e.buffers[bmacs.cur_buf(e)].lines.clone())
+        return write_stdout(text)
+    }
+    let state: GuiState = GuiState { e: e, started: false }
+    ui.app.run(
+        "bmacs", 1000.0, 680.0, move state,
+        { s, mut v => draw_gui(s, mut v) },
+        { mut s, move msg, mut cmds => on_msg(mut s, msg, mut cmds) },
+    )
+}
+
+/// The program entry: wire the window host and sys layers.
 pub fn main() -> u8 {
-    0
+    provide {
+        ui.WindowHost, std.sys.Host, std.os.Libc, std.os.ExitCleanup,
+    } {
+        run_main()
+    }
 }
