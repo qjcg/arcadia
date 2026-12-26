@@ -12,18 +12,18 @@ tasks:
 
   build:
     desc: >-
-      Build the GUI binary with blood (BLOOD_CC filter wrapper;
-      needs system wgpu-native v29 + pkg/ui dev deps — see README)
+      Build the GUI binary with blood (needs system
+      wgpu-native v29 + pkg/ui dev deps — see README)
     cmds:
       - mkdir -p {{.BIN_DIR}}
-      - 'BMACS_WGPU=1 BLOOD_CC="{{.TASKFILE_DIR}}/../bmacs/scripts/clang-filter" "{{.BLOOD}}" build bmacsui.main -o {{.BIN}}'
+      - '"{{.BLOOD}}" build bmacsui.main -o {{.BIN}}'
     generates:
       - "{{.BIN}}"
 
   test:
-    desc: Run the blood test suites (BLOOD_CC filter wrapper)
+    desc: Run the blood test suites
     cmds:
-      - 'BLOOD_CC="{{.TASKFILE_DIR}}/../bmacs/scripts/clang-filter" "{{.BLOOD}}" test'
+      - '"{{.BLOOD}}" test'
 
   check:
     desc: Type-check (and ownership-check) the workspace

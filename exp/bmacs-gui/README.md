@@ -15,11 +15,10 @@ implemented (long lines clip; up/down follow the cursor).
 
 `task test` runs the nested `exp/` workspace suites
 (this package is not in the root workspace, so a bare
-`blood test` at the repo root never links `pkg/ui` C).
-From this directory, a bare `blood test` needs
-`BLOOD_CC=../bmacs/scripts/clang-filter` (the tests link
-`pkg/ui` C sources, which Blood 0.0.23's
-`-fno-gnu-inline-asm` rejects without the filter).
+`blood test` at the repo root never links `pkg/ui` C
+or needs the desktop dev libraries). Bare
+`blood test` from this directory works directly
+on Blood 0.0.24.
 Tests drive the draw/on pair through a headless
 `ui.Scene` (`FakeShell`): pointer focus, key insertion,
 splits, and the minibuffer draw.
@@ -35,21 +34,13 @@ the `pkg/ui` README). Without wgpu-native the build
 succeeds but the binary exits 2 at startup (stub renderer).
 
 ```sh
-task build   # BLOOD_CC=scripts/clang-filter blood build ...
+task build   # blood build bmacsui.main -o bin/bmacs-gui
 ```
 
-The Taskfile builds through `scripts/clang-filter`, a
-`BLOOD_CC` wrapper needed on Blood 0.0.23: Blood compiles
-external C with `-fno-gnu-inline-asm`, but `pkg/ui` at
-0.0.23 emits ELF `.deplibs` via `__asm__` in
-`linux/ui_linux.h`, which that flag rejects. The wrapper
-strips the flag and defines `UI_LINUX_HAS_WGPU=1`. A bare
-`blood build bmacsui.main` without the wrapper fails at
-that C compile step; use `task build`.
-
-TODO (toolchain upgrade): upstream dev already fixed
-`ui_linux.h` to emit a `.blood.deplibs` data section
-instead of asm. When a Blood release containing the fix
-ships: bump the workspace toolchain pin, re-run
-`blood pkg lock`, retest all members, then delete
-`scripts/clang-filter` and the Taskfile `BLOOD_CC`.
+On Blood 0.0.24 a bare `blood build bmacsui.main`
+works: `pkg/ui` emits `.blood.deplibs` data-section
+records instead of the `__asm__` form that
+`-fno-gnu-inline-asm` rejected. The real wgpu
+renderer is selected automatically when the wgpu
+headers are present (`UI_LINUX_HAS_WGPU`); without
+them the build falls back to the exit-2 stub.

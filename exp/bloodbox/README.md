@@ -145,7 +145,7 @@ Install Blood, then put it on your PATH (see the
 [Blood releases][releases]):
 
 ```sh
-blood --version   # blood 0.0.23
+blood --version   # blood 0.0.24
 ```
 
 Needs Clang 16+; see the [Blood guide][guide] for

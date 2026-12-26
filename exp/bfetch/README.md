@@ -14,7 +14,7 @@ task build        # blood build -o bin/bfetch .
 ./bin/bfetch --help
 ```
 
-Requires Blood 0.0.23 and a Linux host. Probes read `/proc`,
+Requires Blood 0.0.24 and a Linux host. Probes read `/proc`,
 `/sys`, `/etc/os-release` and a few child commands (`df`,
 `ip`, `who`, `getconf`, `gsettings`, version probes).
 
