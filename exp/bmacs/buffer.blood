@@ -1,0 +1,286 @@
+// Buffer model: a named text holding, its undo history, and the
+// pure line operations every frontend shares. Columns are byte
+// offsets into a line, always kept on UTF-8 character boundaries
+// by the boundary helpers below. The core never touches the file
+// system: frontends load text in and drain `SaveFile` effects out.
+namespace bmacs
+
+/// A position in a buffer: zero-based line and byte column.
+@derive(Copy, Eq)
+pub struct Point {
+    pub line: u64,
+    pub col: u64,
+}
+
+/// One primitive edit, recorded so it can be applied forward
+/// or inverted (undo). `text` is the inserted text for `Ins`
+/// and the removed text for `Del` (multi-line removals join
+/// lines with "\n"). The span (`line`,`col`)..(`eline`,`ecol`)
+/// is where the text lives after a forward application.
+pub enum Edit {
+    Ins { line: u64, col: u64, eline: u64, ecol: u64, text: str },
+    Del { line: u64, col: u64, eline: u64, ecol: u64, text: str },
+}
+
+/// A buffer plus its undo history. `hist` holds edit groups;
+/// `hpos` counts how many groups are currently applied, so
+/// undo walks `hpos` down applying inverses in reverse order.
+pub struct Buffer {
+    pub name: str,
+    pub path: Option<str>,
+    pub lines: Vec<str>,
+    pub dirty: bool,
+    pub alive: bool,
+    pub hist: Vec<Vec<Edit>>,
+    pub hpos: u64,
+}
+
+/// A buffer holding `text` (already normalized) under `name`.
+pub fn new_buffer(name: str, path: Option<str>, text: str) -> Buffer {
+    Buffer {
+        name: name.clone(),
+        path: path.clone(),
+        lines: normalize_text(text),
+        dirty: false,
+        alive: true,
+        hist: [],
+        hpos: 0,
+    }
+}
+
+/// Splits raw file text into buffer lines: CRLF and CR become
+/// LF, a trailing newline is dropped, and empty text yields
+/// one empty line (a buffer always holds at least one line).
+pub fn normalize_text(text: str) -> Vec<str> {
+    let t: str = text.replace("\r\n", "\n")
+    let t: str = t.replace("\r", "\n")
+    let out: Vec<str> = t.lines()
+    if out.is_empty() {
+        out.push("")
+    }
+    out
+}
+
+/// Joins buffer lines back to file text. Normalized form ends
+/// with a newline; a single empty line is an empty file.
+pub fn buffer_to_text(lines: Vec<str>) -> str {
+    if lines.len() == 1 && lines[0].is_empty() {
+        return ""
+    }
+    let out: str = ""
+    let i: u64 = 0
+    while i < lines.len() {
+        out.push(lines[i].clone())
+        out.push("\n")
+        i += 1u64
+    }
+    out
+}
+
+/// Whether byte `b` is a UTF-8 continuation byte.
+priv fn is_cont(b: u8) -> bool {
+    (b & 192u8) == 128u8
+}
+
+/// Clamps a byte column onto `line_text`: at most its length,
+/// and never inside a multi-byte character.
+pub fn clamp_col(line_text: str, col: u64) -> u64 {
+    let b: [u8] = line_text
+    let n: u64 = b.len()
+    let mut_c: u64 = if col > n { n } else { col }
+    while mut_c > 0 && mut_c < n && is_cont(b[mut_c]) {
+        mut_c -= 1u64
+    }
+    mut_c
+}
+
+/// The byte column one character before `col` in `line_text`.
+pub fn prev_boundary(line_text: str, col: u64) -> u64 {
+    let b: [u8] = line_text
+    let n: u64 = b.len()
+    let mut_c: u64 = if col > n { n } else { col }
+    if mut_c == 0 {
+        return 0
+    }
+    mut_c -= 1u64
+    while mut_c > 0 && is_cont(b[mut_c]) {
+        mut_c -= 1u64
+    }
+    mut_c
+}
+
+/// The byte column one character after `col` in `line_text`.
+pub fn next_boundary(line_text: str, col: u64) -> u64 {
+    let b: [u8] = line_text
+    let n: u64 = b.len()
+    let mut_c: u64 = if col > n { n } else { col }
+    if mut_c >= n {
+        return n
+    }
+    mut_c += 1u64
+    while mut_c < n && is_cont(b[mut_c]) {
+        mut_c += 1u64
+    }
+    mut_c
+}
+
+/// Whether a byte is an ASCII word character.
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8)
+        || (b >= 48u8 && b <= 57u8) || b == 95u8 || b >= 128u8
+}
+
+/// Clamps a point into `buf` (line ranges, column on a boundary).
+pub fn clamp_point(buf: Buffer, p: Point) -> Point {
+    let line: u64 = if p.line >= buf.lines.len() {
+        buf.lines.len() - 1u64
+    } else {
+        p.line
+    }
+    Point { line: line, col: clamp_col(buf.lines[line].clone(), p.col) }
+}
+
+/// The end position of inserting `text` (possibly multi-line)
+/// at (`line`, `col`).
+pub fn span_after(line: u64, col: u64, text: str) -> (u64, u64) {
+    let parts: Vec<str> = text.split("\n")
+    if parts.len() == 1 {
+        return (line, col + text.len())
+    }
+    let last: str = parts[parts.len() - 1u64].clone()
+    (line + parts.len() - 1u64, last.len())
+}
+
+/// Inserts `text` (possibly multi-line) at (`line`, `col`),
+/// keeping line/byte positions exact. Caller clamps first.
+pub fn raw_insert(mut buf: Buffer, line: u64, col: u64, text: str) {
+    let src: Vec<str> = buf.lines.clone()
+    let parts: Vec<str> = text.split("\n")
+    let head: str = src[line][0..col].clone()
+    let tail: str = src[line][col..].clone()
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < src.len() {
+        if i < line {
+            out.push(src[i].clone())
+        } else if i == line {
+            if parts.len() == 1 {
+                let joined: str = head.clone()
+                joined.push(parts[0].clone())
+                joined.push(tail.clone())
+                out.push(joined)
+            } else {
+                let first: str = head.clone()
+                first.push(parts[0].clone())
+                out.push(first)
+                let j: u64 = 1
+                while j + 1u64 < parts.len() {
+                    out.push(parts[j].clone())
+                    j += 1u64
+                }
+                let last: str = parts[parts.len() - 1u64].clone()
+                last.push(tail.clone())
+                out.push(last)
+            }
+        } else {
+            out.push(src[i].clone())
+        }
+        i += 1u64
+    }
+    buf.lines = out
+}
+
+/// Deletes the span (`sl`,`sc`)..(`el`,`ec`), returning the
+/// removed text with interior line breaks as "\n".
+pub fn raw_delete(mut buf: Buffer, sl: u64, sc: u64, el: u64, ec: u64) -> str {
+    let src: Vec<str> = buf.lines.clone()
+    let removed: str = ""
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < src.len() {
+        if i < sl {
+            out.push(src[i].clone())
+        } else if i == sl && sl == el {
+            let kept: str = src[i][0..sc].clone()
+            kept.push(src[i][ec..].clone())
+            out.push(kept)
+        } else if i == sl {
+            let kept: str = src[i][0..sc].clone()
+            kept.push(src[el][ec..].clone())
+            out.push(kept)
+        } else if i > el {
+            out.push(src[i].clone())
+        }
+        i += 1u64
+    }
+    if sl == el {
+        removed.push(src[sl][sc..ec].clone())
+    } else {
+        removed.push(src[sl][sc..].clone())
+        let j: u64 = sl + 1u64
+        while j < el {
+            removed.push("\n")
+            removed.push(src[j].clone())
+            j += 1u64
+        }
+        removed.push("\n")
+        removed.push(src[el][0..ec].clone())
+    }
+    buf.lines = out
+    removed
+}
+
+/// Applies an edit forward (the edit itself).
+pub fn apply_forward(mut buf: Buffer, edit: Edit) {
+    match edit {
+        .Ins { line, col, eline: _, ecol: _, text } =>
+            raw_insert(mut buf, line, col, text.clone()),
+        .Del { line, col, eline, ecol, text: _ } => {
+            let _ = raw_delete(mut buf, line, col, eline, ecol)
+        }
+    }
+}
+
+/// Applies an edit's inverse (undo of the edit).
+pub fn apply_inverse(mut buf: Buffer, edit: Edit) {
+    match edit {
+        .Ins { line, col, eline, ecol, text: _ } => {
+            let _ = raw_delete(mut buf, line, col, eline, ecol)
+        }
+        .Del { line, col, eline: _, ecol: _, text } =>
+            raw_insert(mut buf, line, col, text.clone()),
+    }
+}
+
+/// The start point of an edit's span.
+pub fn edit_start(edit: Edit) -> Point {
+    match edit {
+        .Ins { line, col, eline: _, ecol: _, text: _ } => Point { line: line, col: col },
+        .Del { line, col, eline: _, ecol: _, text: _ } => Point { line: line, col: col },
+    }
+}
+
+/// Encodes a Unicode scalar as a one-character string.
+/// Surrogates and out-of-range values become "?".
+pub fn char_text(code: u32) -> str {
+    if code >= 1114112u32 || (code >= 55296u32 && code <= 57343u32) {
+        return "?"
+    }
+    let bs: Vec<u8> = []
+    if code < 128u32 {
+        bs.push(code.to_u8())
+    } else if code < 2048u32 {
+        bs.push(((code >> 6u32) | 192u32).to_u8())
+        bs.push(((code & 63u32) | 128u32).to_u8())
+    } else if code < 65536u32 {
+        bs.push(((code >> 12u32) | 224u32).to_u8())
+        bs.push((((code >> 6u32) & 63u32) | 128u32).to_u8())
+        bs.push(((code & 63u32) | 128u32).to_u8())
+    } else {
+        bs.push(((code >> 18u32) | 240u32).to_u8())
+        bs.push((((code >> 12u32) & 63u32) | 128u32).to_u8())
+        bs.push((((code >> 6u32) & 63u32) | 128u32).to_u8())
+        bs.push(((code & 63u32) | 128u32).to_u8())
+    }
+    std.text.from_utf8_lossy(bs.view_of())
+}

@@ -1,0 +1,10 @@
+/// `bmacs` entry point (Phase 0 spike placeholder).
+namespace bmacs
+
+/// The release version, as `--version` prints it.
+pub const VERSION: str = "0.1.0"
+
+/// The program entry.
+pub fn main() -> u8 {
+    0
+}

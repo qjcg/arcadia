@@ -1,0 +1,8 @@
+/// Wasm frontend entry (Phase 0 spike placeholder).
+namespace bmacsweb
+
+/// The program entry (native placeholder; the Wasm build
+/// exports the ui.web surface instead).
+pub fn main() -> u8 {
+    0
+}

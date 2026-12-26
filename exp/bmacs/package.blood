@@ -1,0 +1,16 @@
+/// `bmacs`: an Emacs-like editor written in Blood. This package
+/// holds the pure editor core plus the terminal frontend. The
+/// desktop GUI (`exp/bmacs-gui`) and browser/Wasm
+/// (`exp/bmacs-web`) frontends are sibling packages over the
+/// same core, so native terminal builds never link GUI code.
+Package {
+    name: "bmacs"
+    version: "0.1.0"
+    src: "."
+    entry: "bmacs.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true },
+    ]
+}

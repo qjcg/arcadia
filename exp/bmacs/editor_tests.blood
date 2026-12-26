@@ -1,0 +1,246 @@
+// Seam: exec_key driving the public Editor interface —
+// typing, undo grouping, splits, buffers, search, save.
+namespace bmacs
+
+/// A plain key chord for `code`.
+priv fn key(code: u32) -> KeyChord {
+    KeyChord { code: code, ctrl: false, meta: false, shift: false }
+}
+
+/// A Ctrl key chord for `code` (an ASCII letter usually).
+priv fn ckey(code: u32) -> KeyChord {
+    KeyChord { code: code, ctrl: true, meta: false, shift: false }
+}
+
+/// A Meta key chord for `code`.
+priv fn mkey(code: u32) -> KeyChord {
+    KeyChord { code: code, ctrl: false, meta: true, shift: false }
+}
+
+/// `C-x` followed by `code`.
+priv fn cx(mut e: Editor, code: u32) {
+    exec_key(mut e, ckey(120u32))
+    exec_key(mut e, key(code))
+}
+
+/// `C-x C-` followed by `code` (both strokes ctrl).
+priv fn cxx(mut e: Editor, code: u32) {
+    exec_key(mut e, ckey(120u32))
+    exec_key(mut e, ckey(code))
+}
+
+/// Types ASCII `text` as individual key presses.
+priv fn type_text(mut e: Editor, text: str) {
+    let b: [u8] = text
+    let i: u64 = 0
+    while i < b.len() {
+        exec_key(mut e, key(b[i].to_u32()))
+        i += 1u64
+    }
+}
+
+/// Line `n` of buffer `buf` as an owned string.
+priv fn line_of(e: Editor, buf: u64, n: u64) -> str {
+    e.buffers[buf].lines[n].clone()
+}
+
+/// The focused window's buffer text.
+priv fn cur_text(e: Editor) -> str {
+    buffer_to_text(e.buffers[cur_buf(e)].lines.clone())
+}
+
+test "typing inserts and moves point" {
+    let e: Editor = new_editor("/home/test".clone())
+    type_text(mut e, "hello")
+    assert cur_text(e) == "hello\n"
+    assert e.windows[e.focused].point.col == 5u64
+    assert e.buffers[0].dirty
+}
+
+test "backspace deletes chars and joins lines" {
+    let e: Editor = new_editor("/home/test".clone())
+    type_text(mut e, "ab")
+    exec_key(mut e, key(terminal.KEY_ENTER))
+    type_text(mut e, "cd")
+    exec_key(mut e, key(terminal.KEY_BACKSPACE))
+    exec_key(mut e, key(terminal.KEY_BACKSPACE))
+    assert line_of(e, 0, 1) == ""
+    exec_key(mut e, key(terminal.KEY_BACKSPACE))
+    assert e.buffers[0].lines.len() == 1u64
+    assert line_of(e, 0, 0) == "ab"
+}
+
+test "undo groups consecutive typing into one group" {
+    let e: Editor = new_editor("/home/test".clone())
+    type_text(mut e, "abc")
+    exec_key(mut e, ckey(95u32))
+    assert cur_text(e) == "\n" || cur_text(e) == ""
+    assert line_of(e, 0, 0) == ""
+}
+
+test "motion breaks the undo group" {
+    let e: Editor = new_editor("/home/test".clone())
+    type_text(mut e, "a")
+    exec_key(mut e, ckey(97u32))
+    type_text(mut e, "b")
+    assert line_of(e, 0, 0) == "ba"
+    exec_key(mut e, ckey(95u32))
+    assert line_of(e, 0, 0) == "a"
+    exec_key(mut e, ckey(95u32))
+    assert line_of(e, 0, 0) == ""
+    cmd_redo(mut e)
+    assert line_of(e, 0, 0) == "a"
+}
+
+test "kill line and yank round-trip, consecutive kills append" {
+    let e: Editor = new_editor("/home/test".clone())
+    apply_loaded(mut e, 0, "ab\ncd\n".clone())
+    exec_key(mut e, ckey(107u32))
+    exec_key(mut e, ckey(107u32))
+    assert line_of(e, 0, 0) == "cd"
+    exec_key(mut e, ckey(121u32))
+    assert cur_text(e) == "ab\ncd\n"
+}
+
+test "copy and kill region via mark" {
+    let e: Editor = new_editor("/home/test".clone())
+    type_text(mut e, "hello world")
+    exec_key(mut e, ckey(97u32))
+    exec_key(mut e, ckey(32u32))
+    exec_key(mut e, mkey(102u32))
+    exec_key(mut e, mkey(119u32))
+    assert line_of(e, 0, 0) == "hello world"
+    exec_key(mut e, ckey(119u32))
+    assert line_of(e, 0, 0) == " world"
+    exec_key(mut e, ckey(121u32))
+    assert line_of(e, 0, 0) == "hello world"
+}
+
+test "splits create, focus, grow, delete, and only windows" {
+    let e: Editor = new_editor("/home/test".clone())
+    e.view_w = 80
+    e.view_h = 24
+    cx(mut e, 50u32)
+    let rects: Vec<LeafRect> = layout(e, 80, 24)
+    assert rects.len() == 2u64
+    assert rects[0].h == 12u64 && rects[1].h == 12u64
+    assert rects[1].y == 12u64
+    cx(mut e, 94u32)
+    let rects2: Vec<LeafRect> = layout(e, 80, 24)
+    // Focused (bottom) window grew: top shrinks 12 -> 10.
+    assert rects2[0].h == 10u64
+    cx(mut e, 111u32)
+    let before: u64 = e.focused
+    cx(mut e, 111u32)
+    assert e.focused != before
+    cx(mut e, 48u32)
+    assert layout(e, 80, 24).len() == 1u64
+    cx(mut e, 51u32)
+    assert layout(e, 80, 24).len() == 2u64
+    cx(mut e, 49u32)
+    assert layout(e, 80, 24).len() == 1u64
+}
+
+test "multiple files open as buffers and switch by name" {
+    let e: Editor = new_editor("/home/test".clone())
+    let a: u64 = open_path(mut e, "/tmp/one.txt".clone())
+    let b: u64 = open_path(mut e, "/tmp/two.txt".clone())
+    assert a != b
+    apply_loaded(mut e, a, "first\n".clone())
+    apply_loaded(mut e, b, "second\r\nfile\n".clone())
+    assert line_of(e, b, 0) == "second"
+    e.windows[e.focused].buf = a
+    cx(mut e, 98u32)
+    type_text(mut e, "two.txt")
+    exec_key(mut e, key(terminal.KEY_ENTER))
+    assert cur_buf(e) == b
+    assert line_of(e, b, 1) == "file"
+}
+
+test "open_path dedupes the same path" {
+    let e: Editor = new_editor("/home/test".clone())
+    let a: u64 = open_path(mut e, "/tmp/same.txt".clone())
+    let b: u64 = open_path(mut e, "/tmp/same.txt".clone())
+    assert a == b
+    cxx(mut e, 102u32)
+    type_text(mut e, "~/notes.txt")
+    exec_key(mut e, key(terminal.KEY_ENTER))
+    let bi: u64 = cur_buf(e)
+    match e.buffers[bi].path.clone() {
+        .Some(p) => assert p == "/home/test/notes.txt",
+        .None => assert false,
+    }
+}
+
+test "save emits normalized text and clears dirty" {
+    let e: Editor = new_editor("/home/test".clone())
+    let a: u64 = open_path(mut e, "/tmp/x.txt".clone())
+    apply_loaded(mut e, a, "hi\r\nthere".clone())
+    e.windows[e.focused].buf = a
+    type_text(mut e, "!")
+    e.effects = []
+    exec_key(mut e, ckey(120u32))
+    exec_key(mut e, ckey(115u32))
+    assert e.effects.len() == 1u64
+    match e.effects[0].clone() {
+        .SaveFile { buf: _, path: _, text } =>
+            assert text == "!hi\nthere\n",
+        .LoadFile { buf: _, path: _ } => assert false,
+    }
+    assert !e.buffers[a].dirty
+}
+
+test "quit asks when dirty and y confirms" {
+    let e: Editor = new_editor("/home/test".clone())
+    type_text(mut e, "x")
+    cxx(mut e, 99u32)
+    assert !e.quit
+    assert e.confirm_quit
+    exec_key(mut e, key(110u32))
+    assert !e.quit
+    assert !e.confirm_quit
+    cxx(mut e, 99u32)
+    exec_key(mut e, key(121u32))
+    assert e.quit
+}
+
+test "incremental search finds and repeats with wrap" {
+    let e: Editor = new_editor("/home/test".clone())
+    apply_loaded(mut e, 0, "one two one\n".clone())
+    exec_key(mut e, ckey(115u32))
+    type_text(mut e, "one")
+    exec_key(mut e, key(terminal.KEY_ENTER))
+    assert e.windows[e.focused].point.col == 8u64
+    exec_key(mut e, ckey(115u32))
+    exec_key(mut e, key(terminal.KEY_ENTER))
+    assert e.windows[e.focused].point.col == 0u64
+    assert e.echo == "Wrapped"
+}
+
+test "C-g cancels the minibuffer" {
+    let e: Editor = new_editor("/home/test".clone())
+    cxx(mut e, 102u32)
+    type_text(mut e, "somefile")
+    exec_key(mut e, ckey(103u32))
+    match e.mini.clone() {
+        .Some(_) => assert false,
+        .None => {}
+    }
+    assert e.echo == "Cancelled"
+}
+
+test "word motion and kill word" {
+    let e: Editor = new_editor("/home/test".clone())
+    apply_loaded(mut e, 0, "foo  bar baz\n".clone())
+    exec_key(mut e, mkey(102u32))
+    assert e.windows[e.focused].point.col == 3u64
+    exec_key(mut e, mkey(102u32))
+    assert e.windows[e.focused].point.col == 8u64
+    exec_key(mut e, mkey(98u32))
+    assert e.windows[e.focused].point.col == 5u64
+    exec_key(mut e, ckey(97u32))
+    exec_key(mut e, mkey(100u32))
+    assert line_of(e, 0, 0) == "  bar baz"
+    exec_key(mut e, ckey(121u32))
+    assert line_of(e, 0, 0) == "foo  bar baz"
+}

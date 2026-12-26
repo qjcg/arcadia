@@ -1,0 +1,7 @@
+/// GUI frontend entry (Phase 0 spike placeholder).
+namespace bmacsui
+
+/// The program entry.
+pub fn main() -> u8 {
+    0
+}

@@ -1,0 +1,80 @@
+// Seam: pure buffer operations (normalize, insert, delete,
+// apply/invert) — the arithmetic every frontend relies on.
+namespace bmacs
+
+test "normalize converts CRLF and CR to LF" {
+    let lines: Vec<str> = normalize_text("a\r\nb\rc\n")
+    assert lines.len() == 3u64
+    assert lines[0] == "a"
+    assert lines[1] == "b"
+    assert lines[2] == "c"
+}
+
+test "normalize empty text is one empty line" {
+    let lines: Vec<str> = normalize_text("")
+    assert lines.len() == 1u64
+    assert lines[0] == ""
+}
+
+test "buffer_to_text ends with newline except empty buffer" {
+    assert buffer_to_text(normalize_text("one\ntwo")) == "one\ntwo\n"
+    assert buffer_to_text(normalize_text("")) == ""
+    // A lone empty line is the empty file.
+    assert buffer_to_text(normalize_text("\n")) == ""
+}
+
+test "char_text encodes 1 to 4 byte scalars" {
+    assert char_text(97u32) == "a"
+    assert char_text(233u32).len() == 2u64
+    assert char_text(8364u32).len() == 3u64
+    assert char_text(128512u32).len() == 4u64
+    assert char_text(55296u32) == "?"
+}
+
+test "boundaries walk multibyte characters" {
+    let s: str = "aé€b"
+    assert next_boundary(s.clone(), 0) == 1u64
+    assert next_boundary(s.clone(), 1) == 3u64
+    assert next_boundary(s.clone(), 3) == 6u64
+    assert prev_boundary(s.clone(), 6) == 3u64
+    assert prev_boundary(s.clone(), 3) == 1u64
+    assert clamp_col(s.clone(), 2) == 1u64
+    assert clamp_col(s.clone(), 99) == 7u64
+}
+
+test "raw insert and delete round-trip through Edit" {
+    let b: Buffer = new_buffer("t".clone(), .None, "hello".clone())
+    raw_insert(mut b, 0, 5, " world\nagain".clone())
+    assert b.lines.len() == 2u64
+    assert b.lines[0] == "hello world"
+    assert b.lines[1] == "again"
+    let removed: str = raw_delete(mut b, 0, 5, 1, 5)
+    assert removed == " world\nagain"
+    assert b.lines.len() == 1u64
+    assert b.lines[0] == "hello"
+}
+
+test "apply_inverse undoes apply_forward for Ins and Del" {
+    let b: Buffer = new_buffer("t".clone(), .None, "abc".clone())
+    let ins: Edit = .Ins {
+        line: 0, col: 3, eline: 0, ecol: 6, text: "def".clone(),
+    }
+    apply_forward(mut b, ins.clone())
+    assert b.lines[0] == "abcdef"
+    apply_inverse(mut b, ins.clone())
+    assert b.lines[0] == "abc"
+    let del: Edit = .Del {
+        line: 0, col: 1, eline: 0, ecol: 3, text: "bc".clone(),
+    }
+    apply_forward(mut b, del.clone())
+    assert b.lines[0] == "a"
+    apply_inverse(mut b, del.clone())
+    assert b.lines[0] == "abc"
+}
+
+test "span_after counts lines and final column" {
+    let (l1, c1): (u64, u64) = span_after(2, 3, "ab".clone())
+    assert l1 == 2u64 && c1 == 5u64
+    let (l2, c2): (u64, u64) = span_after(2, 3, "ab\ncde\nf".clone())
+    assert l2 == 4u64 && c2 == 1u64
+}
