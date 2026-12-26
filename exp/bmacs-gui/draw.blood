@@ -130,12 +130,12 @@ priv fn draw_line(
     let win: bmacs.Window = s.e.windows[win_idx].clone()
     let bi: u64 = win.buf
     let raw: str = s.e.buffers[bi].lines[line_idx].clone()
-    let expanded: str = bmacs.expand_tabs(raw.clone())
-    let total: u64 = bmacs.cells_len(expanded.clone())
+    let expanded: str = bmacs.expand_tabs(raw)
+    let total: u64 = bmacs.cells_len(expanded)
     let focused: bool = win_idx == s.e.focused
     let p: bmacs.Point = bmacs.clamp_point(s.e.buffers[bi].clone(), win.point)
     let cursor_disp: Option<u64> = if focused && p.line == line_idx {
-        .Some(bmacs.disp_col_of(raw.clone(), p.col))
+        .Some(bmacs.disp_col_of(raw, p.col))
     } else {
         .None
     }
@@ -146,12 +146,12 @@ priv fn draw_line(
             if line_idx >= sa.line && line_idx <= sb.line
                 && bmacs.point_cmp(sa, sb) != 0 {
                 let sd: u64 = if line_idx == sa.line {
-                    bmacs.disp_col_of(raw.clone(), sa.col)
+                    bmacs.disp_col_of(raw, sa.col)
                 } else {
                     0
                 }
                 let ed: u64 = if line_idx == sb.line {
-                    bmacs.disp_col_of(raw.clone(), sb.col)
+                    bmacs.disp_col_of(raw, sb.col)
                 } else {
                     total
                 }

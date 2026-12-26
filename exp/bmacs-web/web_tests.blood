@@ -6,7 +6,7 @@ namespace bmacsweb
 /// A GuiState whose scratch buffer holds `text`.
 priv fn state_with(text: str) -> bmacsui.GuiState {
     let e: bmacs.Editor = bmacs.new_editor(".")
-    bmacs.apply_loaded(mut e, 0, text.clone())
+    bmacs.apply_loaded(mut e, 0, text)
     bmacsui.GuiState { e: e }
 }
 

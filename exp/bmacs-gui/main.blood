@@ -67,7 +67,7 @@ priv fn input_to_reply(ev: ui.InputEvent) -> ui.Reply<Msg> {
 /// Reads a file's text; any failure reads as empty.
 priv fn read_file_text(path: str) -> str needs { std.sys.Fs } {
     let r: Option<str> = try {
-        .Some(std.sys.Fs.read_text(path.clone())?)
+        .Some(std.sys.Fs.read_text(path)?)
     } catch {
         std.sys.IoError { .. } => .None,
         std.Malformed { .. } => .None,
@@ -81,8 +81,8 @@ priv fn read_file_text(path: str) -> str needs { std.sys.Fs } {
 /// Writes text atomically, creating parent directories.
 priv fn write_file_text(path: str, text: str) -> bool needs { std.sys.Fs } {
     let r: Option<bool> = try {
-        std.sys.Fs.make_dir_all(bmacs.parent_dir(path.clone()))?
-        std.sys.Fs.write_atomic(path.clone(), text.clone())?
+        std.sys.Fs.make_dir_all(bmacs.parent_dir(path))?
+        std.sys.Fs.write_atomic(path, text)?
         .Some(true)
     } catch {
         std.sys.IoError { .. } => .Some(false),
@@ -95,17 +95,16 @@ priv fn write_file_text(path: str, text: str) -> bool needs { std.sys.Fs } {
 
 /// Executes queued core effects against the file system.
 priv fn drain_effects(mut e: bmacs.Editor) needs { std.sys.Fs } {
-    let fx: Vec<bmacs.Effect> = e.effects.clone()
-    e.effects = []
+    let fx: Vec<bmacs.Effect> = std.mem.take(mut e.effects)
     let i: u64 = 0
     while i < fx.len() {
         match fx[i].clone() {
             .LoadFile { buf, path } => {
-                let text: str = read_file_text(path.clone())
+                let text: str = read_file_text(path)
                 bmacs.apply_loaded(mut e, buf, text)
             }
             .SaveFile { buf: _, path, text } => {
-                if !write_file_text(path.clone(), text.clone()) {
+                if !write_file_text(path, text) {
                     bmacs.set_echo(mut e, "Write failed: ${path}")
                 }
             }
@@ -142,7 +141,7 @@ pub fn handle_msg(mut s: GuiState, move msg: Msg) {
                 let rects: Vec<bmacs.LeafRect> = bmacs.layout(s.e, 1000, 1000)
                 let i: u64 = 0
                 while i < rects.len() {
-                    let r: bmacs.LeafRect = rects[i].clone()
+                    let r: bmacs.LeafRect = rects[i]
                     if nx >= r.x && nx < r.x + r.w
                         && ny >= r.y && ny < r.y + r.h {
                         s.e.focused = r.win
@@ -157,7 +156,7 @@ pub fn handle_msg(mut s: GuiState, move msg: Msg) {
 
 /// The ui.Id path of window `win`'s leaf column, for focus.
 pub fn leaf_path(e: bmacs.Editor, node_idx: u64, win: u64, cur: ui.Id) -> ui.Id {
-    match e.nodes[node_idx].kind.clone() {
+    match e.nodes[node_idx].kind {
         .Leaf { win: w } => cur.child("w${w}"),
         .Split { vert: _, bps: _, a, b } => {
             let seg: ui.Id = cur.child("s${node_idx}")
@@ -194,7 +193,7 @@ priv fn on_msg(
 /// Writes `text` to stdout, reporting failure as exit code 1.
 priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
     let r: Option<u8> = try {
-        std.sys.Stdio.write_out(text.clone())?
+        std.sys.Stdio.write_out(text)?
         .Some(0u8)
     } catch {
         std.sys.IoError { .. } => .Some(1u8),
@@ -212,10 +211,10 @@ needs {
     std.sys.Fs, std.sys.Stdio,
 } {
     let args: Vec<str> = std.os.args()
-    let cli: bmacs.Cli = match bmacs.parse_args(args.clone()) {
+    let cli: bmacs.Cli = match bmacs.parse_args(args) {
         .Ok(c) => c,
         .Err(msg) => {
-            std.sys.Stdio.eprintln(msg.clone())
+            std.sys.Stdio.eprintln(msg)
             std.sys.Stdio.eprintln(bmacs.USAGE.clone())
             return 2u8
         }
@@ -230,11 +229,11 @@ needs {
         .Some(h) => h,
         .None => ".",
     }
-    let e: bmacs.Editor = bmacs.new_editor(home.clone())
+    let e: bmacs.Editor = bmacs.new_editor(home)
     let fi: u64 = 0
     while fi < cli.files.len() {
         let path: str = bmacs.expand_home(e, cli.files[fi].clone())
-        let idx: u64 = bmacs.open_path(mut e, path.clone())
+        let idx: u64 = bmacs.open_path(mut e, path)
         if fi == 0u64 {
             e.windows[e.focused].buf = idx
         }

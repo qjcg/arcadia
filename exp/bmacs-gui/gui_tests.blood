@@ -18,7 +18,7 @@ pub fn test_on(
 /// A GuiState whose scratch buffer holds `text`, point at 0.
 priv fn state_with(text: str) -> GuiState {
     let e: bmacs.Editor = bmacs.new_editor(".")
-    bmacs.apply_loaded(mut e, 0, text.clone())
+    bmacs.apply_loaded(mut e, 0, text)
     GuiState { e: e }
 }
 

@@ -233,8 +233,8 @@ pub fn bmacs_open_file(handle: u64, name: [u8], text: [u8]) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     let name_s: str = std.text.from_utf8_lossy(name)
     let text_s: str = std.text.from_utf8_lossy(text)
-    let idx: u64 = bmacs.open_path(mut s.model.e, name_s.clone())
-    bmacs.apply_loaded(mut s.model.e, idx, text_s.clone())
+    let idx: u64 = bmacs.open_path(mut s.model.e, name_s)
+    bmacs.apply_loaded(mut s.model.e, idx, text_s)
     s.model.e.windows[s.model.e.focused].buf = idx
     s.model.e.windows[s.model.e.focused].point = bmacs.Point { line: 0, col: 0 }
     s.model.e.windows[s.model.e.focused].mark = .None
