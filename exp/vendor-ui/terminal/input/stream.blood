@@ -1,0 +1,590 @@
+/// Read events across buffer boundaries and track deadlines for incomplete input.
+namespace terminal;
+
+// --- Streaming input cursor ---
+// One cursor owns key, paste and control-string framing. A reply can interrupt a key but never
+// paste payload. Only the interrupted key prefix needs storage outside the caller's read buffer.
+
+@derive(Copy)
+priv struct TiPiece { priv ev: Event, priv n: u64, priv drain_csi: bool = false }
+
+priv fn ti_piece(bytes: [u8], final: bool, form: InputForm, trusted_report: bool) -> TiPiece {
+    let n: u64 = 0
+    let drain_csi: bool = false
+    let ev: Event = if bytes.len == 0 { Event.None } else if bytes[0] == 27 {
+        ti_escape(bytes, mut n, mut drain_csi, 0, final, form, trusted_report)
+    } else { ti_plain(bytes, mut n, 0, final) }
+    TiPiece { ev, n, drain_csi }
+}
+
+priv fn ti_key_piece(d: Decoder, tail: [u8], final: bool, trusted_report: bool) -> TiPiece {
+    if d.saved_len == 0 { ti_piece(tail, final, d.form, trusted_report) } else {
+        let scratch: [u8; 257] = [0u8; 257]
+        let saved: u64 = std.num.min(d.saved_len, TI_SAVED_CAP)
+        let n: u64 = std.num.min(tail.len, TI_SAVED_MAX - saved)
+        for i in 0..saved { scratch[i] = d.saved[i]; }
+        for i in 0..n { scratch[saved + i] = tail[i]; }
+        ti_piece(scratch[0..(saved + n)], final, d.form, trusted_report)
+    }
+}
+
+priv fn ti_read_paste(input: [u8], mut d: Decoder, body: u64, deadline: u64, final: bool) -> Event {
+    let ev: Event = ti_paste(input, mut d, body, final)
+    d.mode = if ev is Event.None {
+        InputMode.Paste { body: if d.overflow { d.at } else { body }, deadline, seen: input.len }
+    } else {
+        InputMode.Key
+    }
+    ev
+}
+
+/// Drains parameter/intermediate bytes (`0x20..0x3f`) of an overlong CSI sequence until its
+/// final byte (`0x40..0x7e`), a non-CSI interrupting byte (left unread for the next event),
+/// `final`, or `deadline`. Advances `d.at` on partial chunks so streaming stays O(1) memory.
+priv fn ti_drain_csi(input: [u8], mut d: Decoder, orig_start: u64, scan_from: u64, final: bool, deadline: u64, now: u64, trusted_report: bool) -> Event {
+    loop (i: u64 = scan_from) {
+        if i >= input.len {
+            d.at = input.len
+            if final {
+                d.scan = 0
+                d.mode = InputMode.Key
+                break if input.len > orig_start { Event.Unknown { span: ti_span(orig_start, input.len) } } else { Event.None }
+            } else {
+                d.scan = input.len
+                d.mode = InputMode.CsiDrain { deadline }
+                break Event.None
+            }
+        }
+        let b: u8 = input[i]
+        if b >= 0x20 && b <= 0x3f {
+            continue(i + 1)
+        } else if b >= 0x40 && b <= 0x7e {
+            d.at = i + 1
+            d.scan = 0
+            d.mode = InputMode.Key
+            break Event.Unknown { span: ti_span(orig_start, i + 1) }
+        } else {
+            d.at = i
+            d.scan = 0
+            d.mode = InputMode.Key
+            break if i > orig_start { Event.Unknown { span: ti_span(orig_start, i) } } else { ti_stream_key(input, mut d, final, now, trusted_report) }
+        }
+    }
+}
+
+/// Map logical key offsets (saved prefix plus unread tail) back to live buffer offsets. After
+/// compaction an Unknown span can describe only the surviving portion of a malformed key.
+priv fn ti_commit_piece(input: [u8], mut d: Decoder, piece: TiPiece, final: bool, now: u64, trusted_report: bool) -> Event {
+    let base: u64 = d.at
+    let saved: u64 = std.num.min(d.saved_len, TI_SAVED_CAP)
+    let from_tail: u64 = piece.n - std.num.min(saved, piece.n)
+    let remain: u64 = saved - std.num.min(saved, piece.n)
+    for i in 0..remain { d.saved[i] = d.saved[piece.n+i]; }
+    d.saved_len = remain
+    if piece.drain_csi {
+        d.at = base + from_tail
+        return ti_drain_csi(input, mut d, base, base + from_tail, final, ti_deadline_add(now, REPLY_TIMEOUT_NS), now, trusted_report)
+    }
+    match piece.ev {
+        Event.Paste { span: _ } => ti_read_paste(input, mut d, base+from_tail, ti_deadline_add(now, PASTE_TIMEOUT_NS), final),
+        Event.Unknown { span } => {
+            d.at = base+from_tail
+            let off: u64 = span.off.to_u64()
+            Event.Unknown { span: ti_span(base + (off - std.num.min(off, saved)), d.at) }
+        },
+        other => { d.at = base+from_tail; other },
+    }
+}
+
+priv fn ti_deadline_add(now: u64, delta: u64) -> u64 {
+    tg_sat_add(now, delta)
+}
+
+/// Storage capacity of `Decoder.saved` (`[u8; 256]`).
+priv const TI_SAVED_CAP: u64 = 256;
+/// Lookahead window for `ti_key_piece` / `ti_stream_key`: one byte past `TI_CSI_MAX` so an
+/// overlong CSI triggers `c.fin == 2` and transitions into bounded `CsiDrain`.
+priv const TI_SAVED_MAX: u64 = TI_CSI_MAX + 1;
+
+priv fn ti_interrupt(input: [u8], mut d: Decoder, at: u64, lead: TiLead, now: u64) -> Event {
+    // A prefix longer than `Decoder.saved` cannot be an interrupted key: leave it unsaved rather
+    // than overrunning the 256-byte array.
+    if at > d.at && at - d.at <= TI_SAVED_CAP && d.saved_len <= TI_SAVED_CAP - (at - d.at) {
+        for i in d.at..at { d.saved[d.saved_len] = input[i]; d.saved_len = d.saved_len+1; }
+    }
+    d.at = at
+    match lead {
+        TiLead.String { kind } => {
+            d.mode = InputMode.String { kind, deadline: ti_deadline_add(now, REPLY_TIMEOUT_NS) }
+            d.scan = at + ti_reply_prefix(kind).len
+            ti_string(input, mut d, kind)
+        },
+        TiLead.Report { ev, end, resumed } => { d.at = end; if resumed { d.resumed = true }; ev },
+        _ => Event.None,
+    }
+}
+
+/// Stop at an embedded ESC only if the preceding bytes do not already finish a key. A failed
+/// reply prefix goes to the regular grammar unchanged (including Alt+Escape, Alt+] and Alt+P).
+priv fn ti_stream_key(input: [u8], mut d: Decoder, final: bool, now: u64, trusted_report: bool) -> Event {
+    let start: u64 = d.at
+    let room: u64 = TI_SAVED_MAX - std.num.min(d.saved_len, TI_SAVED_CAP)
+    let end: u64 = std.num.min(input.len, start + room)
+    loop (i: u64 = start) {
+        let hit: u64 = if i < end && input[i] == 27 { i } else { std.bytes.find_byte(input, i, end, 27u8) }
+        if hit >= end {
+            let k: TiPiece = ti_key_piece(d, input[start..end], final, trusted_report)
+            break if k.ev is Event.None { Event.None } else { ti_commit_piece(input, mut d, k, final, now, trusted_report) }
+        }
+        let k: TiPiece = ti_key_piece(d, input[start..hit], false, trusted_report)
+        if !(k.ev is Event.None) { break ti_commit_piece(input, mut d, k, final, now, trusted_report) }
+        let lead: TiLead = ti_lead(input, hit, final, d.form, trusted_report)
+        if lead is TiLead.Wait { break Event.None }
+        if !(lead is TiLead.Key) { break ti_interrupt(input, mut d, hit, lead, now) }
+        continue(hit + 1)
+    }
+}
+
+/// Pull one event at monotonic `now`. `final` resolves ambiguous key prefixes only. At the
+/// separate string deadline discard bytes already scanned, never bytes from the next read.
+pub fn decoder_expire(mut d: Decoder, now: u64) {
+    match d.mode {
+        InputMode.String { kind: _, deadline } => if now >= deadline {
+            let after: u64 = d.scan
+            ti_end_string(mut d, after)
+        },
+        InputMode.Paste { body: _, deadline, seen } => if now >= deadline {
+            ti_end_string(mut d, seen)
+        },
+        InputMode.CsiDrain { deadline } => if now >= deadline {
+            let after: u64 = d.scan
+            ti_end_string(mut d, after)
+        },
+        InputMode.Key => (),
+    }
+}
+
+/// The next event in `input` at time `now`. Plain ASCII and complete non-ASCII UTF-8 scalars
+/// return directly without scanning ahead for an interrupting reply or checking Kitty text state.
+@inline
+priv fn ti_next_event_at(input: [u8], mut d: Decoder, final: bool, now: u64, trusted_report: bool) -> Event {
+    if d.resumed { d.resumed = false }
+    if d.text_i < d.text_n {
+        if d.text_n > TI_TEXT_MAX { d.text_n = TI_TEXT_MAX }
+        if d.text_i < d.text_n {
+            let code: u32 = d.text[d.text_i]
+            d.text_i = d.text_i + 1
+            return Event.Key { code, mods: d.text_mods, kind: d.text_kind, key: 0, us_key: Option<u32>.None }
+        }
+        d.text_i = d.text_n
+    }
+    if d.mode is InputMode.Key && d.saved_len == 0 {
+        let at: u64 = d.at
+        if at >= input.len { return Event.None }
+        let b: u8 = input[at]
+        if b >= 0x20 && b < 0x7f {
+            d.at = at + 1
+            ti_typed(b.to_u32(), 0)
+        } else if b != 27 && b < 0x80 {
+            d.at = at + 1
+            ti_control(b)
+        } else if b >= 0x80 {
+            if b < 0xc2 || b >= 0xf5 {
+                d.at = at + 1
+                Event.Unknown { span: ti_span(at, at + 1) }
+            } else {
+                let n: u64 = std.text.scalar_len(b)
+                if at + n <= input.len {
+                    if ti_scalar(input, at, n) is .Some(s) {
+                        d.at = at + n
+                        if s >= 0x80u32 && s <= 0x9fu32 {
+                            return Event.Unknown { span: ti_span(at, at + n) }
+                        }
+                        return ti_typed(s, 0)
+                    }
+                }
+                ti_next_input(input, mut d, final, now, trusted_report)
+            }
+        } else {
+            ti_next_input(input, mut d, final, now, trusted_report)
+        }
+    } else {
+        ti_next_input(input, mut d, final, now, trusted_report)
+    }
+}
+
+/// The next event from untrusted wire `input` at time `now`. Host-synthesized `CSI = 48/49 t`
+/// resize/resume reports are treated as `Event.Unknown` here; use [[decode_host_report]] or
+/// [[Screen.keys_from_host]] for reports produced by [[Host.read]].
+@inline
+pub fn next_event_at(input: [u8], mut d: Decoder, final: bool, now: u64) -> Event {
+    ti_next_event_at(input, mut d, final, now, false)
+}
+
+/// No offset the decoder kept from an earlier buffer may index past the one it is handed now: a
+/// caller that compacted (or dropped) bytes, or a reply that expired, leaves `at`, `scan` and a
+/// paste's body/stall offsets pointing into text that is gone. Clamped, never trapped.
+priv fn ti_clamp(mut d: Decoder, len: u64) {
+    let shrunk: bool = d.at > len || d.scan > len
+    if d.at > len { d.at = len }
+    if d.scan > len { d.scan = len }
+    if d.saved_len > TI_SAVED_CAP { d.saved_len = TI_SAVED_CAP }
+    if shrunk && d.mode is InputMode.String {
+        d.overflow = true
+    }
+    if d.mode is InputMode.Paste { body, deadline, seen } {
+        d.mode = InputMode.Paste {
+            body: if body > len { len } else { body },
+            deadline,
+            seen: if seen > len { len } else { seen },
+        }
+    }
+}
+
+priv fn ti_next_input(input: [u8], mut d: Decoder, final: bool, now: u64, trusted_report: bool) -> Event {
+    ti_clamp(mut d, input.len)
+    decoder_expire(mut d, now)
+    let at0: u64 = d.at
+    let saved0: u64 = d.saved_len
+    let ev: Event = match d.mode {
+        InputMode.String { kind, deadline: _ } => ti_string(input, mut d, kind),
+        InputMode.Paste { body, deadline, seen: _ } => ti_read_paste(input, mut d, body, deadline, final),
+        InputMode.CsiDrain { deadline } => ti_drain_csi(input, mut d, d.at, d.at, final, deadline, now, trusted_report),
+        InputMode.Key => ti_stream_key(input, mut d, final, now, trusted_report),
+    }
+    ti_form(mut d, ev)
+    if ev is Event.Key { code: _, mods, kind, key: _, us_key: _ } {
+        if d.saved_len == 0 && d.at > at0 && input[d.at - 1] == 'u' {
+            if saved0 > 0 {
+                ti_more_text(input, mut d, at0, saved0, mods, kind)
+            } else if d.at - at0 >= 6 && input[at0] == 27 && input[at0 + 1] == '[' {
+                if ti_has_more_text(input, at0, d.at) {
+                    ti_more_text(input, mut d, at0, 0, mods, kind)
+                } else if d.text_n != 0 { d.text_n = 0; d.text_i = 0; }
+            }
+        }
+    }
+    ev
+}
+
+/// Whether `CSI .. u` in `input[from..to]` has a `:` sub-parameter in field 2 (associated text).
+@inline
+priv fn ti_has_more_text(input: [u8], from: u64, to: u64) -> bool {
+    let semis: u64 = 0
+    for i in (from + 2)..to {
+        let b: u8 = input[i]
+        if b == 59 { semis = semis + 1; } else if b == 58 && semis == 2 { return true }
+    }
+    false
+}
+
+/// Queues the scalars after the first in the text field of the Kitty key just read: the token is
+/// the decoder's saved prefix (`saved0` bytes, still in place, since the key took all of it) and
+/// then `input[at0..d.at]`, at most `TI_CSI_MAX` bytes.
+priv fn ti_more_text(input: [u8], mut d: Decoder, at0: u64, saved0: u64, mods: u8, kind: u8) {
+    let saved: u64 = std.num.min(saved0, TI_SAVED_CAP)
+    let n: u64 = saved + (d.at - at0)
+    if d.text_n != 0 { d.text_n = 0; d.text_i = 0; }
+    d.text_mods = mods
+    d.text_kind = kind
+    loop (i: u64 = 0, field: u64 = 0, sub: u64 = 0, cur: u64 = 0) {
+        if i >= n || field > 2 { break }
+        let b: u8 = if i < saved { d.saved[i] } else { input[at0 + i - saved] }
+        if b >= '0' && b <= '9' {
+            continue(i + 1, field, sub, if cur > 0x10ffff { cur } else { cur * 10 + (b - 48).to_u64() })
+        } else if b == ';' || b == ':' || b == 'u' {
+            if field == 2 && sub > 0 && ti_is_text_scalar(cur) && d.text_n < TI_TEXT_MAX {
+                d.text[d.text_n] = cur.to_u32()
+                d.text_n = d.text_n + 1
+            }
+            if b == ';' { continue(i + 1, field + 1, 0, 0) } else if b == ':' { continue(i + 1, field, sub + 1, 0) } else { break }
+        } else {
+            continue(i + 1, field, sub, cur)
+        }
+    }
+}
+
+/// What the stream says about the reports after it, each in order with the reports around it: the
+/// terminal's report of DEC mode 1016 switches mouse reports to pixels or back, a size report with
+/// pixels gives the cell's size, and its Kitty flags say whether keys carry their US place.
+priv fn ti_form(mut d: Decoder, ev: Event) {
+    match ev {
+        Event.Mode { mode, value } => if mode == 1016 { d.form.pixels = value == 1 || value == 3; },
+        Event.KittyFlags { flags } => {
+            d.form.kitty_active = (flags & 1u32) != 0u32
+            d.form.us_keys = (flags & 4) != 0
+        },
+        Event.DeviceAttrs => { d.form.expect_cpr = false; },
+        Event.Mouse { kind, button, col: _, row: _, mods: _, sub_x: _, sub_y: _ } => {
+            if button < 3u8 {
+                let bit: u8 = (1u8 << button)
+                if kind == MOUSE_PRESS { d.form.held_buttons = d.form.held_buttons | bit; }
+                else if kind == MOUSE_RELEASE { d.form.held_buttons = d.form.held_buttons & (255u8 ^ bit); }
+            }
+        },
+        Event.Resize { cols, rows, width, height, inband } => if cols > 0 && rows > 0 {
+            if width >= cols && height >= rows {
+                d.form.w = width / cols
+                d.form.h = height / rows
+                d.pixels_source = if inband { 2u8 } else { 1u8 }
+            } else if inband || d.pixels_source == 1u8 {
+                d.form.w = 0
+                d.form.h = 0
+                d.pixels_source = 0u8
+            }
+        },
+        _ => (),
+    }
+}
+
+/// The single wakeup the decoder needs. Partial key ambiguity restarts on input; a committed
+/// reply's absolute expiry never moves. Paste payload has no ESC timeout.
+pub fn decoder_deadline(d: Decoder, len: u64, final: bool, now: u64) -> u64 {
+    match d.mode {
+        InputMode.String { kind: _, deadline } => deadline,
+        InputMode.Paste { body: _, deadline, seen: _ } => deadline,
+        InputMode.CsiDrain { deadline } => deadline,
+        InputMode.Key => if !final && (d.at < len || d.saved_len > 0) { ti_deadline_add(now, ESC_TIMEOUT_NS) } else { 0 },
+    }
+}
+
+/// Adds monotonic `now` to a relative deadline stored while running `next_event_at` at `now = 0`.
+priv fn ti_rebase_deadline(mut d: Decoder, now: u64) {
+    d.mode = match d.mode {
+        InputMode.String { kind, deadline } => InputMode.String { kind, deadline: ti_deadline_add(now, deadline) },
+        InputMode.Paste { body, deadline, seen } => InputMode.Paste { body, deadline: ti_deadline_add(now, deadline), seen },
+        InputMode.CsiDrain { deadline } => InputMode.CsiDrain { deadline: ti_deadline_add(now, deadline) },
+        InputMode.Key => InputMode.Key,
+    }
+}
+
+@inline
+pub fn next_event(input: [u8], mut d: Decoder, final: bool) -> Event {
+    if d.mode is InputMode.Key {
+        let ev: Event = next_event_at(input, mut d, final, 0)
+        if !(d.mode is InputMode.Key) {
+            ti_rebase_deadline(mut d, std.perf.now_ns())
+        }
+        ev
+    } else {
+        next_event_at(input, mut d, final, std.perf.now_ns())
+    }
+}
+
+// --- Clock-free InputStream ---
+// Clock-free input framing for an application-owned event loop. Append to the same
+// buffer until drained; compact with compact_input before reading more bytes.
+
+/// Earlier of two monotonic deadlines, where `0` means no deadline (wait forever).
+priv fn cap_deadline(a: u64, b: u64) -> u64 {
+    if a == 0 { b } else if b == 0 { a } else if a < b { a } else { b }
+}
+
+@derive(Copy)
+pub struct InputStream {
+    pub cursor: Decoder,
+    pub observed: u64 = 0,
+    pub deadline: u64 = 0,
+}
+
+pub fn input_stream() -> InputStream { InputStream { cursor: decoder() } }
+
+/// Caps an event loop's poll deadline (`0` = wait forever) to any pending escape/reply/paste
+/// deadline so a lone `Esc` flushes promptly within `ESC_TIMEOUT_NS` (25 ms).
+pub fn InputStream.wait_deadline(s: InputStream, deadline: u64) -> u64 {
+    cap_deadline(deadline, s.deadline)
+}
+
+priv fn ti_mode_tag(m: InputMode) -> u8 {
+    match m {
+        InputMode.Key => 0u8,
+        InputMode.Paste { body: _, deadline: _, seen: _ } => 1u8,
+        InputMode.String { kind: _, deadline: _ } => 2u8,
+        InputMode.CsiDrain { deadline: _ } => 3u8,
+    }
+}
+
+priv fn ti_mode_deadline(m: InputMode) -> u64 {
+    match m {
+        InputMode.Key => 0u64,
+        InputMode.Paste { body: _, deadline, seen: _ } => deadline,
+        InputMode.String { kind: _, deadline } => deadline,
+        InputMode.CsiDrain { deadline } => deadline,
+    }
+}
+
+/// Whether `bytes` begins with a complete host-synthesized resize (`CSI = 48 ; ... t`) or resume
+/// (`CSI = 49 ; ... t`) report. `ti_decode_step` only runs this pre-report flush when the caller
+/// passes `trusted_report = true` (from [[Host.last_read_was_report]]): `Host` only emits one
+/// once no escape prefix, control string, paste, or CSI drain is open, so we expire any open non-Key mode and
+/// flush any previously observed escape prefix (or saved key) first regardless of clock skew,
+/// while raw terminal bytes carrying the same escape remain untrusted wire payload.
+priv fn ti_starts_host_report(bytes: [u8]) -> bool {
+    if bytes.len < 6u64 || bytes[0] != 27u8 || bytes[1] != '[' || bytes[2] != '=' {
+        return false
+    }
+    let c: TiCsi = ti_parse_csi(bytes, 2u64)
+    c.marker == 61u8 && c.inter == 0u8 && c.fin == 't' && (c.p0 == 48u64 || c.p0 == 49u64)
+}
+
+/// Whether `ti_stream_key` on `prev` (`d.mode is InputMode.Key`) stalls on a `TiLead.Wait`
+/// prefix that commits to `TiLead.String` when `final = true` (e.g. `ESC ] 1`, `ESC P 1`).
+/// Reused directly by `Host` so `Host` and the decoder anchor the promoted
+/// `REPLY_TIMEOUT_NS` window to the prefix deadline even when the 25 ms tick is skipped.
+priv fn ti_has_promotable_str(d: Decoder, prev: [u8]) -> bool {
+    if !(d.mode is InputMode.Key) || d.text_i < d.text_n || d.at >= prev.len { return false }
+    let start: u64 = d.at
+    let room: u64 = TI_SAVED_MAX - std.num.min(d.saved_len, TI_SAVED_CAP)
+    let end: u64 = std.num.min(prev.len, start + room)
+    loop (i: u64 = start) {
+        let hit: u64 = if i < end && prev[i] == 27u8 { i } else { std.bytes.find_byte(prev, i, end, 27u8) }
+        if hit >= end { break false }
+        let k: TiPiece = ti_key_piece(d, prev[start..hit], false, false)
+        if !(k.ev is Event.None) { break false }
+        match ti_lead(prev, hit, false, d.form, false) {
+            TiLead.Wait => break ti_lead(prev, hit, true, d.form, false) is TiLead.String,
+            TiLead.Key => continue(hit + 1u64),
+            _ => break false,
+        }
+    }
+}
+
+priv fn ti_compact_stream(mut d: Decoder, mut buf: std.bytes.Bytes, mut observed: u64) {
+    let before: u64 = buf.len()
+    decoder_compact(mut d, mut buf)
+    let after: u64 = buf.len()
+    let dropped: u64 = if before > after { before - after } else { 0u64 }
+    observed = if observed > dropped { std.num.min(observed - dropped, after) } else { 0u64 }
+}
+
+/// Expires any open non-`Key` mode (`String`, `Paste`, or `CsiDrain`) up to `observed`, returning
+/// its stored deadline (or `0` when already in `InputMode.Key`). Mirrors [[decoder_expire]] for
+/// trusted host reports where `Host` already waited for the open frame to finish or time out.
+priv fn ti_expire_open_mode(mut d: Decoder, observed: u64) -> u64 {
+    match d.mode {
+        InputMode.String { kind: _, deadline } => {
+            ti_end_string(mut d, std.num.min(d.scan, observed))
+            deadline
+        },
+        InputMode.Paste { body: _, deadline, seen } => {
+            ti_end_string(mut d, std.num.min(seen, observed))
+            deadline
+        },
+        InputMode.CsiDrain { deadline } => {
+            ti_end_string(mut d, std.num.min(d.scan, observed))
+            deadline
+        },
+        InputMode.Key => 0u64,
+    }
+}
+
+priv fn ti_decode_step(bytes: [u8], mut d: Decoder, mut observed: u64, mut deadline: u64, now: u64, trusted_report: bool) -> Event {
+    let unchanged: bool = observed == bytes.len
+    if d.text_i < d.text_n {
+        let prev: [u8] = bytes[0u64..std.num.min(observed, bytes.len)]
+        let ev: Event = next_event_at(prev, mut d, false, now)
+        if !(ev is Event.None) {
+            return ev
+        }
+    }
+    if trusted_report
+        && observed < bytes.len
+        && d.text_i >= d.text_n
+        && (d.at < observed || d.saved_len > 0u64 || !(d.mode is InputMode.Key))
+        && ti_starts_host_report(bytes[observed..bytes.len])
+    {
+        let prev: [u8] = bytes[0u64..observed]
+        let ev_pre: Event = loop (step: u8 = 0u8, key_due: u64 = deadline, expired_str: bool = false) {
+            if step >= 2u8 || (d.at >= observed && d.saved_len == 0u64 && d.mode is InputMode.Key) {
+                break Event.None
+            }
+            if !(d.mode is InputMode.Key) {
+                let mode_due: u64 = ti_expire_open_mode(mut d, observed)
+                continue(step + 1u8, mode_due, true)
+            }
+            if !(d.mode is InputMode.Key) {
+                break Event.None
+            }
+            let esc_prefix: bool = (d.saved_len > 0u64 && d.saved[0] == 27u8)
+                || (d.at < observed && std.bytes.find_byte(prev, d.at, observed, 27u8) < observed)
+            if !expired_str && !esc_prefix && (key_due == 0u64 || now < key_due) {
+                break Event.None
+            }
+            let flush_now: u64 = if key_due != 0u64 && now >= key_due { key_due } else { now }
+            let mode_before: u8 = ti_mode_tag(d.mode)
+            let due_before: u64 = ti_mode_deadline(d.mode)
+            let first: Event = next_event_at(prev, mut d, false, flush_now)
+            let mode_changed: bool = ti_mode_tag(d.mode) != mode_before || ti_mode_deadline(d.mode) != due_before
+            let ev: Event = if first is Event.None && !mode_changed {
+                next_event_at(prev, mut d, true, flush_now)
+            } else {
+                first
+            }
+            if !(ev is Event.None) { break ev }
+            if !(d.mode is InputMode.Key) {
+                let mode_due: u64 = ti_expire_open_mode(mut d, observed)
+                continue(step + 1u8, mode_due, true)
+            }
+            break Event.None
+        }
+        if !(ev_pre is Event.None) {
+            if d.at < observed || d.saved_len > 0u64 || d.text_i < d.text_n {
+                return ev_pre
+            }
+            deadline = decoder_deadline(d, bytes.len, false, now)
+            observed = bytes.len
+            return ev_pre
+        }
+    }
+    let expired: bool = unchanged && deadline != 0u64 && now >= deadline
+    let mode_before: u8 = ti_mode_tag(d.mode)
+    let due_before: u64 = ti_mode_deadline(d.mode)
+    let obs: u64 = std.num.min(observed, bytes.len)
+    if d.mode is InputMode.Key && deadline != 0u64 && now >= deadline && ti_has_promotable_str(d, bytes[0u64..obs]) {
+        let _ = next_event_at(bytes[0u64..obs], mut d, true, deadline)
+    }
+    let first: Event = ti_next_event_at(bytes, mut d, false, now, trusted_report)
+    let mode_changed: bool = ti_mode_tag(d.mode) != mode_before || ti_mode_deadline(d.mode) != due_before
+    let flushed: bool = expired && first is Event.None && !mode_changed
+    let ev: Event = if flushed { ti_next_event_at(bytes, mut d, true, now, trusted_report) } else { first }
+    let done: bool = flushed && ev is Event.None
+    if !(ev is Event.None) || !unchanged || deadline == 0u64 || expired || mode_changed {
+        deadline = decoder_deadline(d, bytes.len, done, now)
+    }
+    observed = bytes.len
+    ev
+}
+
+/// Decodes the next event from raw terminal `bytes` at monotonic `now`. For a chunk where
+/// [[Host.last_read_was_report]] is `true`, call [[decode_host_report]] while draining that
+/// chunk (before appending any subsequent raw bytes).
+pub fn decode(mut s: InputStream, bytes: [u8], now: u64) -> Event {
+    ti_decode_step(bytes, mut s.cursor, mut s.observed, mut s.deadline, now, false)
+}
+
+/// Same as [[decode]] when the newly appended bytes in `bytes` begin with a host-synthesized
+/// resize or resume report ([[Host.last_read_was_report]] returned `true`), flushing any open
+/// control string, bracketed paste, CSI drain, or incomplete escape prefix before it despite Host/decoder clock skew.
+pub fn decode_host_report(mut s: InputStream, bytes: [u8], now: u64) -> Event {
+    ti_decode_step(bytes, mut s.cursor, mut s.observed, mut s.deadline, now, true)
+}
+
+/// Applies a host-queried window size (for example `Host.size()` after `WakeChannel.wait_host`
+/// returns `WAIT_RESIZE`) to the decoder's cached cell-pixel geometry using the same
+/// `inband = false` rules as a synthetic `CSI = 48 t` report, returning the clamped
+/// `Event.Resize` for `Modes.hear`.
+pub fn note_host_resize(mut s: InputStream, ws: Winsize) -> Event {
+    let ev: Event = ti_resize_event(
+        ws.ws_col.to_u64(),
+        ws.ws_row.to_u64(),
+        ws.ws_xpixel.to_u64(),
+        ws.ws_ypixel.to_u64(),
+        false,
+    )
+    ti_form(mut s.cursor, ev)
+    ev
+}
+
+pub fn compact_input(mut s: InputStream, mut buf: std.bytes.Bytes) {
+    ti_compact_stream(mut s.cursor, mut buf, mut s.observed)
+}

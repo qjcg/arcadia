@@ -7,6 +7,16 @@ Workspace {
         "exp/bmacs"
         "exp/bmacs-gui"
         "exp/bmacs-web"
+        "exp/vendor-ui/ui"
+        "exp/vendor-ui/app"
+        "exp/vendor-ui/web"
+        "exp/vendor-ui/tokens"
+        "exp/vendor-ui/authority"
+        "exp/vendor-ui/doc"
+        "exp/vendor-ui/handoff"
+        "exp/vendor-ui/render_plan"
+        "exp/vendor-ui/terminal"
+        "exp/vendor-ui/ansi"
     ]
     toolchain: "0.0.23"
 }

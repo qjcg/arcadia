@@ -1,0 +1,5 @@
+/// Pure terminal control sequence scanner shared by renderers and the TTY host.
+Package {
+    name: "ansi"
+    caps: []
+}

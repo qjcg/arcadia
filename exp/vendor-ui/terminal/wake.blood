@@ -1,0 +1,648 @@
+/// Cross-thread wake channel for interrupting a waiting terminal loop without polling or sharing
+/// capacity with the POSIX `SIGWINCH` pipe (`std/rt/term_exit/host.blood`).
+///
+/// On Linux and macOS, waits multiplex the user-wake pipe via `poll`/`kqueue`; on Windows, waits
+/// multiplex an anonymous auto-reset Win32 Event alongside the verified console input handle via
+/// `WaitForMultipleObjects` (`std.hot` generation-guarded so post-close wakers never touch a
+/// closed or OS-recycled `HANDLE`). Unsupported targets (such as Wasm) return `-ENOSYS`.
+///
+/// `HostSys` is intentionally not `shareable`, so the thread-safe wake call lives on its own
+/// `pub shareable extern service TermWakeSys`, allowing background `fork` workers and `par_map`
+/// callbacks to wake the UI thread without receiving terminal lifecycle, owned-I/O, or
+/// `std.os.Libc` authority.
+///
+/// Protocol: producers push to `std.sync.Channel` before calling `Waker.wake()`; the UI thread
+/// drains the channel after `WakeChannel.wait` or `WakeChannel.wait_host` returns `WAIT_WAKE`.
+/// Each successful `open` assigns a monotonic generation token so stale wakers from a closed
+/// channel (or an inactive failed open) cannot wake a later channel.
+namespace terminal
+
+/// Wait bitmask: terminal input descriptor is readable (or at EOF).
+pub const WAIT_INPUT: i32 = 1
+/// Wait bitmask: a window-size change arrived (already drained).
+pub const WAIT_RESIZE: i32 = 2
+/// Wait bitmask: one or more `Waker.wake()` calls arrived (coalesced and drained).
+pub const WAIT_WAKE: i32 = 4
+/// Wait bitmask: the caller-supplied `extra_fd` is readable (or at EOF/hangup).
+pub const WAIT_EXTRA: i32 = 8
+/// Wait bitmask: the process resumed from `SIGTSTP`/`SIGCONT` (paired with `WAIT_RESIZE`).
+pub const WAIT_RESUMED: i32 = 16
+
+priv const WIN_WAKE_WAIT_FAILED: u32 = std.u32.MAX
+
+@derive(Copy)
+@repr(C)
+priv struct WinWaitHandles {
+    priv items: [u64; 2],
+}
+
+@derive(Copy)
+priv struct WinWakeSlot {
+    priv event_h: u64,
+}
+
+priv const WIN_WAKE_KEY: std.hot.BoxKey<WinWakeSlot> = std.hot.box_key()
+
+/// Thread-safe, lock-free, 1-bit coalesced wake operation (`blood_term_wake` in
+/// `std/rt/term_exit/host.blood` on POSIX; `SetEvent` behind a generation-checked `std.hot` slot
+/// on Windows). Because `TermWakeSys` is a non-`std` `extern service`, holding it grants `0`
+/// ambient capabilities under Law S1 (no escalation to `std.os.Libc` or `std.sys.Poll.Live`), and
+/// providing it outside a root costs `Cap.Ffi | Cap.Unsafe` (so `std.os.Libc` holders cannot
+/// conjure `TermWakeSys`). Every op is `priv` so callers outside this package route through
+/// [[Waker.wake]] (keeping `blood_term_wake` rooted and blocking raw-`u64` calls).
+pub shareable extern service TermWakeSys {
+    @target(os: "linux", os: "macos")
+    priv fn wake(gen: u64) -> i32 = "blood_term_wake";
+    @target(os: "windows")
+    priv fn win_set_event(handle: u64) -> i32 = "SetEvent";
+    @target(os: "windows")
+    priv fn win_switch_to_thread() -> i32 = "SwitchToThread";
+}
+
+/// UI-thread owner capability token for the user-wake channel (POSIX wait/open/close live in
+/// `std.os.term_*`; Windows binds the `kernel32` event and console-wait primitives here).
+pub extern service TermWakeCtlSys {
+    @target(os: "linux", os: "macos")
+    priv fn _marker(gen: u64) -> i32 = "blood_term_wake";
+    @target(os: "windows")
+    priv fn win_get_std_handle(std_handle: i32) -> Option<TermWinHandle> = "GetStdHandle";
+    @target(os: "windows")
+    priv fn win_get_file_type(handle: u64) -> u32 = "GetFileType";
+    @target(os: "windows")
+    priv fn win_get_console_mode(handle: u64, mut mode: u32) -> i32 = "GetConsoleMode";
+    @target(os: "windows")
+    priv fn win_get_last_error() -> u32 = "GetLastError";
+    @target(os: "windows")
+    priv fn win_set_last_error(code: u32) = "SetLastError";
+    @target(os: "windows")
+    priv fn win_get_current_process_id() -> u32 = "GetCurrentProcessId";
+    @target(os: "windows")
+    priv fn win_create_event_a(sec: Option<TermWinHandle>, manual_reset: i32, initial_state: i32, mut name: WinLockName) -> u64 = "CreateEventA";
+    @target(os: "windows")
+    priv fn win_create_event_w(sec: Option<TermWinHandle>, manual_reset: i32, initial_state: i32, name: Option<TermWinHandle>) -> u64 = "CreateEventW";
+    @target(os: "windows")
+    priv fn win_wait_for_single_object(handle: u64, timeout_ms: u32) -> u32 = "WaitForSingleObject";
+    @target(os: "windows")
+    priv fn win_wait_for_multiple_objects(count: u32, mut handles: WinWaitHandles, wait_all: i32, timeout_ms: u32) -> u32 = "WaitForMultipleObjects";
+    @target(os: "windows")
+    priv fn win_get_number_of_console_input_events(handle: u64, mut count: u32) -> i32 = "GetNumberOfConsoleInputEvents";
+    @target(os: "windows")
+    priv fn win_read_console_input_w(handle: u64, mut buf: WinInputBatch, len: u32, mut read: u32) -> i32 = "ReadConsoleInputW";
+    @target(os: "windows")
+    priv fn win_switch_to_thread() -> i32 = "SwitchToThread";
+    @target(os: "windows")
+    priv fn win_close_handle(handle: u64) -> i32 = "CloseHandle";
+}
+
+/// Package-private [[std.os.TermWaitBridge]] layer backed by `std.os.term_exit_*` (`std/rt/term_exit/`).
+priv layer TermWaitBridgeLive: std.os.TermWaitBridge needs { std.os.Libc } {
+    fn take_resumed() -> i32 { std.os.term_exit_take_resumed() }
+    fn resume_err_for(fd: i32) -> i32 { std.os.term_exit_resume_err_for(fd) }
+    fn resume_err_for_wait(fd: i32, extra_fd: i32) -> i32 { std.os.term_exit_resume_err_for_wait(fd, extra_fd) }
+    fn wait_watch_tty(fd: i32, extra_fd: i32, owner_in: i32, owner_out: i32) -> i32 {
+        std.os.term_exit_wait_watch_tty(fd, extra_fd, owner_in, owner_out)
+    }
+}
+
+/// Linear token proving a `WakeChannel` is paired 1:1 with `WakeChannel.close`.
+priv linear struct WakeGuard {}
+priv fn WakeGuard.open() -> WakeGuard { WakeGuard {} }
+priv fn WakeGuard.close(move g: WakeGuard) { let WakeGuard {} = g }
+
+/// Copyable handle given to background workers to interrupt `WakeChannel.wait` or `WakeChannel.wait_host`.
+/// Bound to a single channel generation; stale or inert handles are no-ops.
+@derive(std.Eq, std.Show, Copy)
+pub struct Waker {
+    priv handle: std.os.TermWakeHandle,
+    priv win_box: u64 = 0u64,
+}
+
+priv fn Waker.make(handle: std.os.TermWakeHandle, win_box: u64) -> Waker {
+    Waker { handle, win_box }
+}
+
+/// Wakes the matching `WakeChannel.wait` or `WakeChannel.wait_host` (or records one pending wake
+/// for the next wait). Returns 0 on POSIX, Windows, and inert/stale handles; coalesces redundant wakes.
+pub fn Waker.wake(w: Waker) -> i32 needs { TermWakeSys } {
+    if std.os.target() == .Windows {
+        if w.win_box == 0u64 { return 0i32 }
+        loop {
+            match std.hot.try_box_ticket<WinWakeSlot>(w.win_box, WIN_WAKE_KEY) {
+                .Invalid => { return 0i32 },
+                .Claimed(ticket) => {
+                    let (lease, slot) = std.hot.box_open<WinWakeSlot>(move ticket)
+                    let ev: u64 = slot.event_h
+                    let _ = if ev != 0u64 { TermWakeSys.win_set_event(ev) } else { 0i32 }
+                    std.hot.box_restore<WinWakeSlot>(move lease, slot)
+                    return 0i32
+                },
+                .Busy => {
+                    let _ = TermWakeSys.win_switch_to_thread()
+                },
+            }
+        }
+    }
+    if std.os.target() == .Wasm { return 0 }
+    // Keep `blood_term_wake` (`th_wake`) rooted when `Waker.wake` is reached without a constructor.
+    if false { let _ = std.os.TermWakeHandle.inert() }
+    if !std.os.TermWakeHandle.is_valid(w.handle) { return 0i32 }
+    TermWakeSys.wake(std.os.TermWakeHandle.to_u64(w.handle))
+}
+
+/// Single-owner wake channel isolated from `SIGWINCH`. Always consume via
+/// `WakeChannel.close(move ch)`.
+pub struct WakeChannel {
+    priv guard: WakeGuard,
+    priv handle: std.os.TermWakeHandle,
+    priv win_box: u64 = 0u64,
+    priv win_event: u64 = 0u64,
+    priv win_lock: u64 = 0u64,
+    priv status: i32,
+}
+
+priv fn win_wake_open() -> WakeChannel needs { TermWakeCtlSys } {
+    if std.os.target() != .Windows {
+        return WakeChannel { guard: WakeGuard.open(), handle: std.os.TermWakeHandle.inert(), status: -std.os.ENOSYS }
+    }
+    let name: WinLockName = win_wake_lock_name(TermWakeCtlSys.win_get_current_process_id())
+    TermWakeCtlSys.win_set_last_error(0u32)
+    let lock_h = TermWakeCtlSys.win_create_event_a(.None, 1, 0, mut name)
+    let lock_err: u32 = TermWakeCtlSys.win_get_last_error()
+    if lock_h == 0u64 {
+        let code: i32 = if lock_err == 0u32 { std.os.EIO } else { std.sys.win32_error_to_errno(lock_err) }
+        return WakeChannel { guard: WakeGuard.open(), handle: std.os.TermWakeHandle.inert(), status: -host_fail_errno(code) }
+    }
+    if lock_err == WIN_ERROR_ALREADY_EXISTS {
+        let _ = TermWakeCtlSys.win_close_handle(lock_h)
+        return WakeChannel { guard: WakeGuard.open(), handle: std.os.TermWakeHandle.inert(), status: -std.os.EBUSY }
+    }
+    let ev_h = TermWakeCtlSys.win_create_event_w(.None, 0, 0, .None)
+    if ev_h == 0u64 {
+        let ev_err: u32 = TermWakeCtlSys.win_get_last_error()
+        let _ = TermWakeCtlSys.win_close_handle(lock_h)
+        let code: i32 = if ev_err == 0u32 { std.os.EIO } else { std.sys.win32_error_to_errno(ev_err) }
+        return WakeChannel { guard: WakeGuard.open(), handle: std.os.TermWakeHandle.inert(), status: -host_fail_errno(code) }
+    }
+    match std.hot.try_box_new_shared_with_key<WinWakeSlot>(WinWakeSlot { event_h: ev_h }, WIN_WAKE_KEY) {
+        .Ok(box_id) => WakeChannel {
+            guard: WakeGuard.open(),
+            handle: std.os.TermWakeHandle.inert(),
+            win_box: box_id,
+            win_event: ev_h,
+            win_lock: lock_h,
+            status: 0i32,
+        },
+        .Err(_) => {
+            let _ = TermWakeCtlSys.win_close_handle(ev_h)
+            let _ = TermWakeCtlSys.win_close_handle(lock_h)
+            WakeChannel {
+                guard: WakeGuard.open(),
+                handle: std.os.TermWakeHandle.inert(),
+                status: -std.os.ENOMEM,
+            }
+        },
+    }
+}
+
+priv fn win_wake_is_console(h: u64) -> bool needs { TermWakeCtlSys } {
+    if std.os.target() != .Windows { return false }
+    if h == 0u64 || h == WIN_INVALID_HANDLE { return false }
+    if TermWakeCtlSys.win_get_file_type(h) != WIN_FILE_TYPE_CHAR { return false }
+    let mode: u32 = 0u32
+    TermWakeCtlSys.win_get_console_mode(h, mut mode) != 0i32
+}
+
+/// Waits up to `wait_ms` on `ev_h` alone (when `in_h == 0`) or `[in_h, ev_h]` via
+/// `WaitForMultipleObjects`, capturing `GetLastError` immediately on `WAIT_FAILED`.
+priv fn win_wait_handles_once(in_h: u64, ev_h: u64, wait_ms: u32) -> (u32, u32) needs { TermWakeCtlSys } {
+    if std.os.target() != .Windows { return (WIN_WAKE_WAIT_FAILED, 0) }
+    if in_h == 0u64 {
+        let w: u32 = TermWakeCtlSys.win_wait_for_single_object(ev_h, wait_ms)
+        let err: u32 = if w == WIN_WAKE_WAIT_FAILED { TermWakeCtlSys.win_get_last_error() } else { 0u32 }
+        (w, err)
+    } else {
+        let hs = WinWaitHandles { items: [in_h, ev_h] }
+        let w: u32 = TermWakeCtlSys.win_wait_for_multiple_objects(2u32, mut hs, 0i32, wait_ms)
+        let err: u32 = if w == WIN_WAKE_WAIT_FAILED { TermWakeCtlSys.win_get_last_error() } else { 0u32 }
+        (w, err)
+    }
+}
+
+/// Drains pending Win32 `INPUT_RECORD` batches from `in_h` into `st.rx`, returning
+/// `(saw_resize, raw_read_count, neg_errno_or_0)`.
+priv fn win_drain_console_events_once(mut st: WinConsoleState, in_h: u64) -> (bool, u64, i32) needs { TermWakeCtlSys } {
+    if std.os.target() != .Windows || in_h == 0 { return (false, 0, 0) }
+    let batch = WinInputBatch { items: [win_input_record_zero(); 32] }
+    let any_resized: bool = false
+    let total_read: u64 = 0u64
+    let batches: u32 = 0u32
+    loop {
+        let count: u32 = 0u32
+        if TermWakeCtlSys.win_get_number_of_console_input_events(in_h, mut count) == 0i32 {
+            let err: u32 = TermWakeCtlSys.win_get_last_error()
+            let code: i32 = if err == 0u32 { std.os.EIO } else { std.sys.win32_error_to_errno(err) }
+            return (any_resized, total_read, -host_fail_errno(code))
+        }
+        if count == 0u32 { break }
+        let want: u32 = if count > WIN_INPUT_BATCH_CAP.to_u32() { WIN_INPUT_BATCH_CAP.to_u32() } else { count }
+        let got: u32 = 0u32
+        if TermWakeCtlSys.win_read_console_input_w(in_h, mut batch, want, mut got) == 0i32 {
+            let err: u32 = TermWakeCtlSys.win_get_last_error()
+            let code: i32 = if err == 0u32 { std.os.EIO } else { std.sys.win32_error_to_errno(err) }
+            return (any_resized, total_read, -host_fail_errno(code))
+        }
+        if got == 0u32 { break }
+        let n_got: u64 = if got.to_u64() > WIN_INPUT_BATCH_CAP { WIN_INPUT_BATCH_CAP } else { got.to_u64() }
+        total_read += n_got
+        let hi: u16 = st.high_surrogate
+        let resized: bool = win_decode_input_records(batch.items[0..n_got], n_got, mut hi, mut st.rx)
+        st.high_surrogate = hi
+        if resized { any_resized = true }
+        batches += 1u32
+        if (st.rx.len() > st.rx_head) || batches >= WIN_EXPIRED_DRAIN_CAP {
+            break
+        }
+    }
+    (any_resized, total_read, 0i32)
+}
+
+/// Non-blocking readiness check on `(h, in_h, ev_h)` returning `(ready_mask_or_neg_errno, raw_read_count)`.
+priv fn win_poll_host_ready_now(mut h: Host, in_h: u64, ev_h: u64) -> (i32, u64) needs { TermWakeCtlSys } {
+    if std.os.target() != .Windows { return (-std.os.ENOSYS, 0) }
+    let has_queued_rx: bool = h.active && h.win.rx.len() > h.win.rx_head
+    let (resized, raw_read, err_rc) = if !has_queued_rx && in_h != 0u64 {
+        win_drain_console_events_once(mut h.win, in_h)
+    } else {
+        (false, 0u64, 0i32)
+    }
+    // Check console errors before consuming the auto-reset wake event, and keep an earlier resize.
+    if err_rc < 0i32 && !resized { return (err_rc, raw_read) }
+    let wake_bit: i32 = if TermWakeCtlSys.win_wait_for_single_object(ev_h, 0u32) == WIN_WAIT_OBJECT_0 {
+        WAIT_WAKE
+    } else {
+        0i32
+    }
+    let in_bit: i32 = if h.active && h.win.rx.len() > h.win.rx_head { WAIT_INPUT } else { 0i32 }
+    let res_bit: i32 = if resized { WAIT_RESIZE } else { 0i32 }
+    (in_bit | res_bit | wake_bit, raw_read)
+}
+
+priv fn win_wake_wait(ch: WakeChannel, fd: i32, extra_fd: i32, ns: i64) -> i32 needs { TermWakeCtlSys } {
+    if std.os.target() != .Windows { return -std.os.ENOSYS }
+    if ch.win_box == 0u64 || ch.win_event == 0u64 { return -std.os.EBADF }
+    if extra_fd >= 0i32 || fd > 0i32 { return -std.os.ENOSYS }
+    let in_h: u64 = if fd == 0i32 {
+        let raw_in: u64 = term_win_handle_raw(TermWakeCtlSys.win_get_std_handle(WIN_STD_INPUT_HANDLE))
+        if !win_wake_is_console(raw_in) { return -std.os.ENOSYS }
+        raw_in
+    } else {
+        0u64
+    }
+    let deadline: u64 = if ns <= 0i64 { 0u64 } else { ti_deadline_add(std.perf.now_ns(), ns.to_u64()) }
+    let empty_signals: u32 = 0u32
+    loop {
+        let wait_ms: u32 = if ns == 0i64 {
+            0u32
+        } else {
+            win_wait_timeout_ms(std.perf.now_ns(), deadline)
+        }
+        let (w, err) = win_wait_handles_once(in_h, ch.win_event, wait_ms)
+        if w == WIN_WAKE_WAIT_FAILED {
+            let code: i32 = if err == 0u32 { std.os.EIO } else { std.sys.win32_error_to_errno(err) }
+            return -host_fail_errno(code)
+        }
+        if w == WIN_WAIT_TIMEOUT {
+            if ns == 0i64 { return 0i32 }
+            let now: u64 = std.perf.now_ns()
+            if deadline == 0u64 || now < deadline { continue }
+            return 0i32
+        }
+        if in_h == 0u64 {
+            if w == WIN_WAIT_OBJECT_0 { return WAIT_WAKE }
+            return -std.os.EIO
+        }
+        if w == WIN_WAIT_OBJECT_0 + 1u32 {
+            let count: u32 = 0u32
+            let has_in: bool = TermWakeCtlSys.win_get_number_of_console_input_events(in_h, mut count) != 0i32 && count > 0u32
+            return WAIT_WAKE | (if has_in { WAIT_INPUT } else { 0i32 })
+        }
+        if w == WIN_WAIT_OBJECT_0 {
+            let count: u32 = 0u32
+            if TermWakeCtlSys.win_get_number_of_console_input_events(in_h, mut count) == 0i32 {
+                let cerr: u32 = TermWakeCtlSys.win_get_last_error()
+                let code: i32 = if cerr == 0u32 { std.os.EIO } else { std.sys.win32_error_to_errno(cerr) }
+                return -host_fail_errno(code)
+            }
+            let wake_bit: i32 = if TermWakeCtlSys.win_wait_for_single_object(ch.win_event, 0u32) == WIN_WAIT_OBJECT_0 {
+                WAIT_WAKE
+            } else {
+                0i32
+            }
+            if count > 0u32 {
+                return WAIT_INPUT | wake_bit
+            }
+            if wake_bit != 0i32 { return wake_bit }
+            if ns == 0i64 || (deadline != 0u64 && std.perf.now_ns() >= deadline) { return 0i32 }
+            empty_signals += 1u32
+            if empty_signals >= 16u32 {
+                in_h = 0u64
+            } else {
+                let _ = TermWakeCtlSys.win_switch_to_thread()
+            }
+            continue
+        }
+        return -std.os.EIO
+    }
+}
+
+priv fn win_wake_wait_host(ch: WakeChannel, mut h: Host, extra_fd: i32, ns: i64) -> i32 needs { TermWakeCtlSys } {
+    if std.os.target() != .Windows { return -std.os.ENOSYS }
+    if ch.win_box == 0u64 || ch.win_event == 0u64 { return -std.os.EBADF }
+    if extra_fd >= 0i32 { return -std.os.ENOSYS }
+    let raw_in: u64 = if h.active { h.win.in_handle } else { 0u64 }
+    let in_h: u64 = if win_wake_is_console(raw_in) { raw_in } else { 0u64 }
+    let deadline: u64 = if ns < 0i64 {
+        0u64
+    } else if ns == 0i64 {
+        1u64
+    } else {
+        ti_deadline_add(std.perf.now_ns(), ns.to_u64())
+    }
+    let ignore_cap: bool = false
+    let empty_signals: u32 = 0u32
+    loop {
+        let pre_queued: bool = h.active && h.win.rx.len() > h.win.rx_head
+        if pre_queued || (h.active && (h.pending_resize || h.pending_resume)) {
+            let (r0, _) = win_poll_host_ready_now(mut h, in_h, ch.win_event)
+            if r0 < 0i32 { return r0 }
+            let f0: i32 = host_filter_wait_ready(mut h, r0)
+            if f0 != 0i32 { return f0 }
+            if ns == 0i64 { return 0i32 }
+        }
+        let has_pending: bool = h.active && (h.pending_resize || h.pending_resume)
+        let eff_dl: u64 = if has_pending && !ignore_cap { host_effective_deadline(h, deadline) } else { deadline }
+        let wait_ms: u32 = if ns == 0i64 {
+            0u32
+        } else {
+            win_wait_timeout_ms(std.perf.now_ns(), eff_dl)
+        }
+        let (w, err) = win_wait_handles_once(in_h, ch.win_event, wait_ms)
+        if w == WIN_WAKE_WAIT_FAILED {
+            let code: i32 = if err == 0u32 { std.os.EIO } else { std.sys.win32_error_to_errno(err) }
+            return -host_fail_errno(code)
+        }
+        let raw_read: u64 = 0u64
+        let ready: i32 = if w == WIN_WAIT_TIMEOUT {
+            0i32
+        } else if in_h == 0u64 {
+            if w == WIN_WAIT_OBJECT_0 { WAIT_WAKE } else { return -std.os.EIO }
+        } else if w == WIN_WAIT_OBJECT_0 {
+            let (r_in, n_raw) = win_poll_host_ready_now(mut h, in_h, ch.win_event)
+            if r_in < 0i32 { return r_in }
+            raw_read = n_raw
+            r_in
+        } else if w == WIN_WAIT_OBJECT_0 + 1u32 {
+            // `ch.win_event` was already auto-reset by `WaitForMultipleObjects`; preserve
+            // `WAIT_WAKE` on console drain failure (matching `win_wake_wait`).
+            let (resized, n_raw, _) = if h.active && h.win.rx.len() <= h.win.rx_head {
+                win_drain_console_events_once(mut h.win, in_h)
+            } else {
+                (false, 0u64, 0i32)
+            }
+            raw_read = n_raw
+            let in_bit: i32 = if h.active && h.win.rx.len() > h.win.rx_head { WAIT_INPUT } else { 0i32 }
+            let res_bit: i32 = if resized { WAIT_RESIZE } else { 0i32 }
+            WAIT_WAKE | in_bit | res_bit
+        } else {
+            return -std.os.EIO
+        }
+        if ready != 0i32 {
+            empty_signals = 0u32
+            let filtered: i32 = host_filter_wait_ready(mut h, ready)
+            if filtered != 0i32 { return filtered }
+            if !has_pending { ignore_cap = false }
+            if ns == 0i64 || (deadline != 0u64 && std.perf.now_ns() >= deadline) { return 0i32 }
+            continue
+        }
+        if w != WIN_WAIT_TIMEOUT {
+            if ns == 0i64 { return host_take_pending_resize(mut h) }
+            if raw_read > 0u64 {
+                empty_signals = 0u32
+            } else {
+                empty_signals += 1u32
+                if empty_signals >= 16u32 {
+                    in_h = 0u64
+                } else {
+                    let _ = TermWakeCtlSys.win_switch_to_thread()
+                }
+            }
+            let now_ign: u64 = std.perf.now_ns()
+            if deadline != 0u64 && now_ign >= deadline {
+                if host_continue_after_timeout_at(mut h, deadline, has_pending, now_ign) {
+                    ignore_cap = false
+                    continue
+                }
+                return 0i32
+            }
+            continue
+        }
+        if ns == 0i64 {
+            return host_take_pending_resize(mut h)
+        }
+        let now: u64 = std.perf.now_ns()
+        if host_continue_after_timeout_at(mut h, deadline, has_pending, now) {
+            ignore_cap = false
+            continue
+        }
+        if wait_ms != 0u32 && (eff_dl == 0u64 || now < eff_dl) {
+            continue
+        }
+        if deadline == 0u64 || now < deadline {
+            if has_pending && host_effective_deadline(h, deadline) == eff_dl { ignore_cap = true }
+            continue
+        }
+        return 0i32
+    }
+}
+
+/// Opens the process's user-wake channel. Returns an inactive channel (`!is_open()`) if one is
+/// already open (`-EBUSY`) or on unsupported targets (`-ENOSYS` on Wasm).
+pub fn WakeChannel.open() -> WakeChannel needs { TermWakeCtlSys, std.os.Libc } {
+    if std.os.target() == .Windows {
+        return win_wake_open()
+    }
+    if std.os.target() == .Wasm {
+        return WakeChannel { guard: WakeGuard.open(), handle: std.os.TermWakeHandle.inert(), status: -std.os.ENOSYS }
+    }
+    let (handle, err) = std.os.term_wake_open()
+    if err == 0i32 {
+        WakeChannel { guard: WakeGuard.open(), handle, status: 0 }
+    } else {
+        WakeChannel { guard: WakeGuard.open(), handle: std.os.TermWakeHandle.inert(), status: err }
+    }
+}
+
+/// Whether this channel opened cleanly and has not been closed.
+pub fn WakeChannel.is_open(ch: WakeChannel) -> bool {
+    std.os.TermWakeHandle.is_valid(ch.handle) || ch.win_box != 0u64
+}
+
+/// Zero on open, or `-errno` (for example `-EBUSY` when another channel is already open or
+/// `-ENOSYS` on unsupported targets). Unlike `Host.status()`, which returns `0` or positive
+/// `+errno`, `WakeChannel` consistently reports negative `-errno` across `status`, `wait`, and
+/// `wait_host`.
+pub fn WakeChannel.status(ch: WakeChannel) -> i32 { ch.status }
+
+/// Returns a copyable `Waker` bound to this channel's generation (inert when `!is_open()`).
+pub fn WakeChannel.waker(ch: WakeChannel) -> Waker {
+    Waker.make(ch.handle, ch.win_box)
+}
+
+/// Waits up to `ns` nanoseconds (`< 0` forever, `0` poll once) for input on `fd` (pass `-1` to
+/// omit; on Windows only `-1` or console `0` is accepted), `SIGWINCH`, a `Waker.wake()`, or
+/// `extra_fd` (pass `-1` to omit; POSIX-only). When a terminal host owns the active TTY cleanup
+/// slot on POSIX, `SIGWINCH`/`WAIT_RESUMED` are watched only when `fd` or `extra_fd` matches that
+/// terminal, or both are `-1`; use [[WakeChannel.wait_host]] for an owned `Host`. Retries `-EINTR`
+/// internally against the remaining monotonic deadline. Returns a bitmask of `WAIT_*`, `0` on
+/// timeout, `-EBADF` when closed/unopened, `-ENOSYS` on unsupported targets/descriptors, or
+/// another negative `-errno`.
+///
+/// Each `std.os.target()` check stands in its own `if` so target pruning removes foreign OS externs.
+pub fn WakeChannel.wait(ch: WakeChannel, fd: i32, extra_fd: i32, ns: i64) -> i32 needs { TermWakeCtlSys, std.os.Libc } {
+    if std.os.target() == .Windows {
+        return win_wake_wait(ch, fd, extra_fd, ns)
+    }
+    if std.os.target() == .Wasm { return -std.os.ENOSYS }
+    if !std.os.TermWakeHandle.is_valid(ch.handle) { return -std.os.EBADF }
+    let deadline: u64 = if ns <= 0i64 { 0u64 } else { ti_deadline_add(std.perf.now_ns(), ns.to_u64()) }
+    loop {
+        let wait_ns: i64 = if ns <= 0i64 { ns } else { host_wait_timeout_ns(std.perf.now_ns(), deadline) }
+        let rc: i32 = provide { TermWaitBridgeLive } { std.os.term_wait_ex(fd, extra_fd, wait_ns) }
+        if rc == -std.os.EINTR { continue }
+        return rc
+    }
+}
+
+/// Waits on `h`'s terminal input descriptor/handle, window resize (plus `WAIT_RESUMED` on POSIX
+/// `SIGCONT`), this wake channel, and optional POSIX `extra_fd`. Buffered resize/resume flags are
+/// held back while `h` is deferring a synthetic report (open paste, control string, or incomplete
+/// escape); when ready, they are combined with a non-blocking poll so already-ready input, wake,
+/// extra, or resume bits are never masked. Note: when `WAIT_RESIZE` is returned, the resize signal
+/// or console record has already been drained, so the caller must query `h.size()` directly rather
+/// than expecting `Host.read` to rediscover it. Retries `-EINTR` internally against the remaining
+/// monotonic deadline. Returns a bitmask of `WAIT_*`, `0` on timeout, `-EBADF` when
+/// closed/unopened, `-ENOSYS` on unsupported targets, or another negative `-errno`.
+pub fn WakeChannel.wait_host(ch: WakeChannel, mut h: Host, extra_fd: i32, ns: i64) -> i32 needs { TermWakeCtlSys, std.os.Libc } {
+    if std.os.target() == .Windows {
+        return win_wake_wait_host(ch, mut h, extra_fd, ns)
+    }
+    if std.os.target() == .Wasm { return -std.os.ENOSYS }
+    if !std.os.TermWakeHandle.is_valid(ch.handle) { return -std.os.EBADF }
+    let fd: i32 = if h.active { h.in_fd } else { -1 }
+    let owns: bool = h.entered || h.owns_cleanup
+    let owner_in: i32 = if owns { h.in_fd } else { -1i32 }
+    let owner_out: i32 = if owns { h.out_fd } else { -1i32 }
+    let check_resume: bool = owns && owner_out >= 0i32
+    let deadline: u64 = if ns < 0i64 {
+        0u64
+    } else if ns == 0i64 {
+        1u64
+    } else {
+        ti_deadline_add(std.perf.now_ns(), ns.to_u64())
+    }
+    let ignore_cap: bool = false
+    loop {
+        if check_resume {
+            let rerr: i32 = std.os.term_exit_resume_err_for(h.out_fd)
+            if rerr != 0i32 { return -rerr }
+        }
+        if h.active && (h.pending_resize || h.pending_resume) {
+            let r0: i32 = provide { TermWaitBridgeLive } { std.os.term_wait_ex_for(fd, extra_fd, owner_in, owner_out, 0i64) }
+            if check_resume {
+                let rerr: i32 = std.os.term_exit_resume_err_for(h.out_fd)
+                if rerr != 0i32 { return -rerr }
+            }
+            if r0 >= 0i32 {
+                let f0: i32 = host_filter_wait_ready(mut h, r0)
+                if f0 != 0i32 { return f0 }
+                if ns == 0i64 { return 0i32 }
+            } else if r0 == -std.os.EINTR {
+                continue
+            } else {
+                return r0
+            }
+        }
+        let has_pending: bool = h.active && (h.pending_resize || h.pending_resume)
+        let eff_dl: u64 = if has_pending && !ignore_cap { host_effective_deadline(h, deadline) } else { deadline }
+        let wait_ns: i64 = if ns == 0i64 {
+            0i64
+        } else if eff_dl == 0u64 {
+            -1i64
+        } else {
+            host_wait_timeout_ns(std.perf.now_ns(), eff_dl)
+        }
+        let ready: i32 = provide { TermWaitBridgeLive } { std.os.term_wait_ex_for(fd, extra_fd, owner_in, owner_out, wait_ns) }
+        if check_resume {
+            let rerr: i32 = std.os.term_exit_resume_err_for(h.out_fd)
+            if rerr != 0i32 { return -rerr }
+        }
+        if ready == -std.os.EINTR { continue }
+        if ready < 0i32 { return ready }
+        if ready != 0i32 {
+            let filtered: i32 = host_filter_wait_ready(mut h, ready)
+            if filtered != 0i32 { return filtered }
+            if !has_pending { ignore_cap = false }
+            if ns == 0i64 || (deadline != 0u64 && std.perf.now_ns() >= deadline) { return 0i32 }
+            continue
+        }
+        if ns == 0i64 {
+            return host_take_pending_resize(mut h)
+        }
+        let now: u64 = std.perf.now_ns()
+        if host_continue_after_timeout_at(mut h, deadline, has_pending, now) {
+            ignore_cap = false
+            continue
+        }
+        if wait_ns != 0i64 && (eff_dl == 0u64 || now < eff_dl) {
+            continue
+        }
+        if deadline == 0u64 || now < deadline {
+            if has_pending && host_effective_deadline(h, deadline) == eff_dl { ignore_cap = true }
+            continue
+        }
+        return 0i32
+    }
+}
+
+/// Closes the wake channel after waiting for any in-flight `Waker.wake()` calls to finish.
+pub fn WakeChannel.close(move ch: WakeChannel) needs { TermWakeCtlSys, std.os.Libc } {
+    let WakeChannel { guard, handle, win_box, win_event, win_lock, status: _ } = ch
+    if std.os.target() == .Windows {
+        if win_box != 0u64 {
+            loop {
+                match std.hot.try_box_ticket<WinWakeSlot>(win_box, WIN_WAKE_KEY) {
+                    .Claimed(ticket) => {
+                        let (lease, _slot) = std.hot.box_open<WinWakeSlot>(move ticket)
+                        std.hot.box_retire<WinWakeSlot>(move lease)
+                        break
+                    },
+                    .Invalid => { break },
+                    .Busy => {
+                        let _ = TermWakeCtlSys.win_switch_to_thread()
+                    },
+                }
+            }
+        }
+        if win_event != 0u64 {
+            let _ = TermWakeCtlSys.win_close_handle(win_event)
+        }
+        if win_lock != 0u64 {
+            let _ = TermWakeCtlSys.win_close_handle(win_lock)
+        }
+    } else if std.os.target() is .Linux | .MacOs {
+        if std.os.TermWakeHandle.is_valid(handle) {
+            let _ = std.os.term_wake_close()
+        }
+    }
+    WakeGuard.close(move guard)
+}

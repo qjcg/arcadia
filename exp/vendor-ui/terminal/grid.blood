@@ -1,0 +1,1153 @@
+/// Terminal cell grid:
+/// - 16-byte cells stored SoA in two `u64` lanes:
+///     a = glyph:u32 | attr:u16 | width:2 | flags:14
+///     b = fg:u32 | bg:u32  (each color word: tag:8 << 24 | rgb_or_idx:24)
+/// - Single-scalar graphemes (<= 0x10ffff) sit inline in `glyph`; multi-scalar extended grapheme
+///   clusters (ZWJ emoji, VS16, skin tones, combining marks, flags) are interned in the per-grid
+///   `GraphemePool` (`0x8000_0000 | pool_index`) so `front` and `next` share canonical `u64` ids.
+/// - Double-buffered `Grid` retains `next` across frames and tracks per-row damage bits in
+///   `row_damage` (64 rows per `u64`).
+/// - Overwriting either half of a width-2 glyph blanks its partner cell; all draws clip against
+///   the nested scissor stack and keep wide-glyph invariants intact at clip/grid edges.
+namespace terminal
+
+priv fn tg_make_u64_buf(len: u64, init: u64) -> buf<u64> { std.buf.filled<u64>(len, init) }
+
+/// Capacity threshold above which `resize` replaces its four cell lanes when fewer than a quarter
+/// of the tracked slots are needed, preventing a transient huge grid from pinning memory.
+priv const TG_CELL_SHRINK_MIN: u64 = 8192
+
+/// Overwrites `b[start..end]` with `val` through one mutable slice so the store loop stays free of
+/// per-element bounds checks and vectorizes.
+priv fn tg_fill_u64_range(mut b: buf<u64>, start: u64, end: u64, val: u64) {
+    if start < end {
+        let s: [u64] = std.buf.slice_mut<u64>(mut b, start, end)
+        let count: u64 = end - start
+        if count <= s.len() {
+            for i in 0..count { s[i] = val }
+        }
+    }
+}
+
+/// Fills an empty `b` (with capacity already reserved for at least `total` items) to length `total`
+/// with `init`, doubling via `copy_within` instead of checking capacity on every element.
+priv fn tg_append_u64_filled(mut b: buf<u64>, total: u64, init: u64) {
+    if total > 0u64 {
+        std.buf.push<u64>(mut b, init)
+        loop (written: u64 = 1u64) {
+            if written >= total {
+                break
+            } else {
+                let rem: u64 = total - written
+                let step: u64 = if written < rem { written } else { rem }
+                std.buf.copy_within<u64>(mut b, written, 0u64, step)
+                continue(written + step)
+            }
+        }
+    }
+}
+
+/// Reuses `b`'s backing storage at length `total` filled with `init`, returning the updated
+/// tracked capacity lower bound (never above `b`'s real capacity). Releases storage when
+/// `total == 0`, allocates one fresh `filled` buffer when starting empty or when
+/// `cap > TG_CELL_SHRINK_MIN && total * 4 < cap`, and otherwise resizes in place (truncating to `0`
+/// before `reserve` when growing so reallocation never copies discarded cells).
+priv fn tg_reuse_u64_buf(mut b: buf<u64>, old_cap: u64, total: u64, init: u64) -> u64 {
+    let old_len: u64 = b.len()
+    let cap: u64 = std.num.max<u64>(old_cap, old_len)
+    if total == 0u64 {
+        if cap > 0u64 {
+            b = std.buf.new<u64>()
+        }
+        0u64
+    } else if cap == 0u64 || (cap > TG_CELL_SHRINK_MIN && total <= (cap - 1u64) / 4u64) {
+        b = tg_make_u64_buf(total, init)
+        total
+    } else if total <= old_len {
+        std.buf.truncate<u64>(mut b, total)
+        tg_fill_u64_range(mut b, 0u64, total, init)
+        cap
+    } else {
+        std.buf.truncate<u64>(mut b, 0u64)
+        std.buf.reserve<u64>(mut b, total)
+        tg_append_u64_filled(mut b, total, init)
+        std.num.max<u64>(cap, total)
+    }
+}
+
+/// `cols * rows`, saturating: a size no grid can hold is refused by the allocation that follows,
+/// never by an overflow trap here.
+priv fn tg_cells(cols: u64, rows: u64) -> u64 {
+    if cols == 0 || rows == 0 { 0 } else if cols > 0xffff_ffff_ffff_ffff / rows { 0xffff_ffff_ffff_ffff } else { cols * rows }
+}
+
+priv fn damage_words(rows: u64) -> u64 {
+    if rows == 0 { 0 } else { ((rows - 1) / 64) + 1 }
+}
+
+priv fn tg_last_damage_mask(rows: u64) -> u64 {
+    let rem: u64 = rows & 63
+    if rem == 0 { 0xffff_ffff_ffff_ffff } else { (1 << rem) - 1 }
+}
+
+/// Maximum grid width or height representable by `rect` (`std.u16.MAX`).
+pub const GRID_MAX_DIM: u64 = 65535
+
+/// Creates a double-buffered `cols x rows` grid (each dimension clamped to `GRID_MAX_DIM`)
+/// initialized to `BLANK` with clean damage bits and 32 pre-allocated scissor stack slots so
+/// steady-state frames never allocate on `push_clip`.
+pub fn new_grid(cols: u64, rows: u64) -> Grid {
+    let c: u64 = std.num.min<u64>(cols, GRID_MAX_DIM)
+    let r: u64 = std.num.min<u64>(rows, GRID_MAX_DIM)
+    let total: u64 = tg_cells(c, r)
+    let empty_hash: u64 = if r == 0 { 0u64 } else { blank_hash(c) }
+    Grid {
+        cols: c,
+        rows: r,
+        front_a: tg_make_u64_buf(total, BLANK_A),
+        front_b: tg_make_u64_buf(total, BLANK_B),
+        next_a: tg_make_u64_buf(total, BLANK_A),
+        next_b: tg_make_u64_buf(total, BLANK_B),
+        cell_cap: total,
+        generation: 1, painted: tg_make_u64_buf(r, 0),
+        anchors: ts_scratch(r),
+        front_hashes: tg_make_u64_buf(r, empty_hash),
+        row_damage: tg_make_u64_buf(damage_words(r), 0),
+        clip: rect(0, 0, c, r),
+        clips: std.buf.filled<ui.tokens.Area>(32, rect(0, 0, 0, 0)),
+        clip_depth: 0,
+        pool: new_pool(),
+        cursor_col: 0,
+        cursor_row: 0,
+        cursor_visible: false,
+        glyphs: .Octant,
+        links: [],
+    }
+}
+
+pub fn is_row_damaged(g: Grid, row: u64) -> bool {
+    row < g.rows && ((g.row_damage.get(row >> 6) >> (row & 63)) & 1) != 0
+}
+
+@inline
+pub fn mark_row_damaged(mut g: Grid, row: u64) {
+    if row < g.rows {
+        if g.painted.get(row) != g.generation { g.painted.set(row, g.generation) }
+        let word_idx: u64 = row >> 6
+        let cur: u64 = g.row_damage.get(word_idx)
+        let next_w: u64 = cur | (1 << (row & 63))
+        if cur != next_w {
+            g.row_damage.set(word_idx, next_w)
+        }
+    }
+}
+
+pub fn mark_all_damaged(mut g: Grid) {
+    if g.rows > 0 {
+        for r in 0..g.rows { g.painted.set(r, g.generation) }
+        let words: u64 = damage_words(g.rows)
+        let last_mask: u64 = tg_last_damage_mask(g.rows)
+        for i in 0..(words - 1) {
+            g.row_damage.set(i, 0xffff_ffff_ffff_ffff)
+        }
+        g.row_damage.set(words - 1, last_mask)
+    }
+}
+
+pub fn has_damage(g: Grid) -> bool {
+    let words: u64 = g.row_damage.len()
+    loop (i: u64 = 0) {
+        if i >= words {
+            break false
+        } else if g.row_damage.get(i) != 0 {
+            break true
+        } else {
+            continue(i + 1)
+        }
+    }
+}
+
+pub fn damaged_row_count(g: Grid) -> u64 {
+    let words: u64 = g.row_damage.len()
+    let n: u64 = 0
+    for i in 0..words {
+        n = n + g.row_damage.get(i).popcount()
+    }
+    n
+}
+
+/// Invalidates `front` (`INVALID_CELL_A`) and marks every row damaged while keeping `next` intact.
+pub fn invalidate(mut g: Grid) {
+    let total: u64 = g.cols * g.rows
+    if total > 0 {
+        {
+            let fa: [u64] = std.buf.slice_mut<u64>(mut g.front_a, 0, total)
+            if total <= fa.len() {
+                for i in 0..total { fa[i] = INVALID_CELL_A }
+            }
+        }
+    }
+    for row in 0..g.rows { g.front_hashes.set(row, 0) }
+    mark_all_damaged(mut g)
+}
+
+/// Reset the scissor and clear only rows marked since the previous clear. Raw lane
+/// readers must see blanks immediately; no cell of an untouched row is visited.
+///
+/// Inside the plain block: one slice pair a row: the loop has no bounds checks and
+/// vectorizes, where `buf.get` and `buf.set` cost a call a cell.
+pub fn clear(mut g: Grid) {
+    g.clip = rect(0, 0, g.cols, g.rows)
+    g.clip_depth = 0
+    let cols: u64 = g.cols
+    for r in 0..g.rows {
+        if g.painted.get(r) != g.generation { continue }
+        let start: u64 = r * cols
+        let end: u64 = start + cols
+        let changed: bool = {
+            let na: [u64] = std.buf.slice_mut<u64>(mut g.next_a, start, end)
+            let nb: [u64] = std.buf.slice_mut<u64>(mut g.next_b, start, end)
+            if cols <= na.len() && cols <= nb.len() {
+                let diff: u64 = 0
+                for i in 0..cols {
+                    diff = diff | (na[i] ^ BLANK_A) | (nb[i] ^ BLANK_B)
+                    na[i] = BLANK_A
+                    nb[i] = BLANK_B
+                }
+                diff != 0
+            } else {
+                false
+            }
+        }
+        if changed {
+            mark_row_damaged(mut g, r)
+        }
+    }
+    if g.generation == 0xffff_ffff_ffff_ffff {
+        g.painted = tg_make_u64_buf(g.rows, 0)
+        g.generation = 1
+    } else { g.generation += 1 }
+
+}
+
+/// Resizes `g` to `cols x rows`, retaining overlapping `next` cells (blanking any wide glyph split
+/// by a narrower right edge), invalidating `front`, resetting clips, clamping cursor, and compacting `pool`.
+/// Reuses the discarded `front` lanes for the new `next` buffer (copying each retained row as one
+/// contiguous slice) and recycles the old `next` lanes into the invalidated `front` buffer.
+pub fn resize(mut g: Grid, cols: u64, rows: u64) {
+    let nc: u64 = std.num.min<u64>(cols, GRID_MAX_DIM)
+    let nr: u64 = std.num.min<u64>(rows, GRID_MAX_DIM)
+    let old_cols: u64 = g.cols
+    let old_rows: u64 = g.rows
+    let old_cap: u64 = g.cell_cap
+    let total: u64 = tg_cells(nc, nr)
+    let new_na: buf<u64> = std.mem.replace<buf<u64>>(mut g.front_a, std.buf.new<u64>())
+    let new_nb: buf<u64> = std.mem.replace<buf<u64>>(mut g.front_b, std.buf.new<u64>())
+    let cap_na: u64 = tg_reuse_u64_buf(mut new_na, old_cap, total, BLANK_A)
+    let cap_nb: u64 = tg_reuse_u64_buf(mut new_nb, old_cap, total, BLANK_B)
+    let copy_cols: u64 = if old_cols < nc { old_cols } else { nc }
+    let copy_rows: u64 = if old_rows < nr { old_rows } else { nr }
+    if copy_cols > 0u64 {
+        for r in 0..copy_rows {
+            let old_base: u64 = r * old_cols
+            let new_base = r * nc
+            {
+                let src_a: [u64] = slice_u64(g.next_a, old_base, old_base + copy_cols)
+                let src_b: [u64] = slice_u64(g.next_b, old_base, old_base + copy_cols)
+                std.buf.copy_from_slice<u64>(mut new_na, new_base, src_a, 0u64, copy_cols)
+                std.buf.copy_from_slice<u64>(mut new_nb, new_base, src_b, 0u64, copy_cols)
+            }
+            if (nc < old_cols && unpack_width(g.next_a.get(old_base + nc)) == 0u8)
+                || unpack_width(new_na.get(new_base + nc - 1u64)) == 2u8 {
+                let k: u64 = nc
+                while k > 0u64 {
+                    k = k - 1u64
+                    let kw: u8 = unpack_width(new_na.get(new_base + k))
+                    new_na.set(new_base + k, BLANK_A)
+                    new_nb.set(new_base + k, BLANK_B)
+                    if kw != 0u8 { break }
+                }
+            }
+        }
+    }
+    let old_na: buf<u64> = std.mem.replace<buf<u64>>(mut g.next_a, move new_na)
+    let old_nb: buf<u64> = std.mem.replace<buf<u64>>(mut g.next_b, move new_nb)
+    let cap_fa: u64 = tg_reuse_u64_buf(mut old_na, old_cap, total, INVALID_CELL_A)
+    let cap_fb: u64 = tg_reuse_u64_buf(mut old_nb, old_cap, total, BLANK_B)
+    g.cols = nc
+    g.rows = nr
+    g.front_a = move old_na
+    g.front_b = move old_nb
+    g.cell_cap = std.num.min<u64>(std.num.min<u64>(cap_na, cap_nb), std.num.min<u64>(cap_fa, cap_fb))
+    g.painted = tg_make_u64_buf(nr, 0)
+    g.anchors = ts_scratch(nr)
+    g.front_hashes = tg_make_u64_buf(nr, 0)
+    g.row_damage = tg_make_u64_buf(damage_words(nr), 0)
+    mark_all_damaged(mut g)
+    g.clip = rect(0, 0, nc, nr)
+    g.clip_depth = 0
+    if nc == 0 { g.cursor_col = 0 } else if g.cursor_col >= nc { g.cursor_col = nc - 1 }
+    if nr == 0 { g.cursor_row = 0 } else if g.cursor_row >= nr { g.cursor_row = nr - 1 }
+    compact_pool(mut g)
+}
+
+/// Whether row `row` of `next` differs from `front`: one hoisted slice length check, then sixteen
+/// cells at a time folded into `acc = acc | (fa[i] ^ na[i]) | (fb[i] ^ nb[i])` (no bounds or
+/// overflow checks, so LLVM unrolls it), stopping at the first block that differs. A changed row
+/// is usually decided in its first block; an unchanged one is read once.
+pub fn row_differs(g: Grid, row: u64) -> bool {
+    let cols: u64 = g.cols
+    if row >= g.rows || cols == 0 {
+        false
+    } else {
+        let start: u64 = row * cols
+        let end = start + cols
+        {
+            let fa: [u64] = slice_u64(g.front_a, start, end)
+            let na: [u64] = slice_u64(g.next_a, start, end)
+            let fb: [u64] = slice_u64(g.front_b, start, end)
+            let nb: [u64] = slice_u64(g.next_b, start, end)
+            if cols <= fa.len() && cols <= na.len() && cols <= fb.len() && cols <= nb.len() {
+                loop (c: u64 = 0) {
+                    if c >= cols {
+                        break false
+                    }
+                    let end: u64 = if cols - c > 16 { c + 16 } else { cols }
+                    let acc: u64 = 0
+                    for i in c..end {
+                        acc = acc | (fa[i] ^ na[i]) | (fb[i] ^ nb[i])
+                    }
+                    if acc != 0 {
+                        break true
+                    }
+                    continue(end)
+                }
+            } else {
+                false
+            }
+        }
+    }
+}
+
+/// Copies row `row` of `next` over `front`. The row's hash is the caller's to record.
+priv fn tg_copy_row_next_to_front(mut g: Grid, row: u64) {
+    let cols: u64 = g.cols
+    if cols > 0 {
+        let start: u64 = row * cols
+        let end: u64 = start + cols
+        let na: [u64] = slice_u64(g.next_a, start, end)
+        let nb: [u64] = slice_u64(g.next_b, start, end)
+        std.buf.copy_from_slice<u64>(mut g.front_a, start, na, 0, cols)
+        std.buf.copy_from_slice<u64>(mut g.front_b, start, nb, 0, cols)
+    }
+}
+
+/// Copies row `row` from `next` into `front` and clears `row`'s damage bit.
+pub fn commit_row(mut g: Grid, row: u64) {
+    if row < g.rows {
+        let h: u64 = row_hash(g, row)
+        g.front_hashes.set(row, h)
+        tg_copy_row_next_to_front(mut g, row)
+        let word_idx: u64 = row >> 6
+        let cur: u64 = g.row_damage.get(word_idx)
+        g.row_damage.set(word_idx, cur & ~(1 << (row & 63)))
+    }
+}
+
+/// Copies every damaged row from `next` into `front`, records its hash and clears `row_damage`.
+/// When `hashed`, the scroll search has already left every row's hash in `g.anchors.hashes`
+/// this frame, so no row is hashed twice. When `!keep`, no row is hashed and each copied row's
+/// hash is 0, unknown, as after `invalidate`.
+priv fn tg_commit(mut g: Grid, hashed: bool, keep: bool) {
+    let words: u64 = g.row_damage.len()
+    for w_idx in 0..words {
+        let w: u64 = g.row_damage.get(w_idx)
+        if w != 0 {
+            let base_row: u64 = w_idx * 64
+            loop (rem: u64 = w) {
+                if rem == 0 { break }
+                let bit: u64 = rem.trailing_zeros()
+                let row: u64 = base_row + bit
+                if row < g.rows {
+                    let h: u64 = if hashed { g.anchors.hashes.get(row) } else if keep { row_hash(g, row) } else { 0 }
+                    g.front_hashes.set(row, h)
+                    tg_copy_row_next_to_front(mut g, row)
+                }
+                continue(rem & (rem - 1))
+            }
+            g.row_damage.set(w_idx, 0)
+        }
+    }
+}
+
+/// Copies every damaged row from `next` into `front` and clears `row_damage`.
+pub fn commit(mut g: Grid) { tg_commit(mut g, false, true) }
+
+/// `commit` for a frame whose scroll search ran (`scroll_if_cheaper` returned true).
+priv fn commit_hashed(mut g: Grid) { tg_commit(mut g, true, true) }
+
+/// `commit` for an encoder that never searches for a scroll: the copied rows' hashes become
+/// unknown instead of being computed for nobody. A scroll search finds no match for them until
+/// they are copied again.
+priv fn commit_unhashed(mut g: Grid) { tg_commit(mut g, false, false) }
+
+/// Drops the damage bit of every row whose `next` cells equal `front` (a row cleared and painted
+/// again the same) and returns how many rows are left: the rows this frame changes. `diff` runs it
+/// first, so a row that did not change is compared once and then neither searched for a scroll,
+/// encoded, hashed nor copied.
+pub fn settle_damage(mut g: Grid) -> u64 {
+    let words: u64 = g.row_damage.len()
+    let changed: u64 = 0
+    for w_idx in 0..words {
+        let w: u64 = g.row_damage.get(w_idx)
+        if w != 0 {
+            let base_row: u64 = w_idx * 64
+            let kept: u64 = w
+            loop (rem: u64 = w) {
+                if rem == 0 { break }
+                let bit: u64 = rem.trailing_zeros()
+                if row_differs(g, base_row + bit) { changed += 1 } else { kept &= ~(1 << bit) }
+                continue(rem & (rem - 1))
+            }
+            if kept != w { g.row_damage.set(w_idx, kept) }
+        }
+    }
+    changed
+}
+
+/// Debug check: every row whose cells differ between `front` and `next` has its damage bit set,
+/// and no out-of-range trailing bits are set in `row_damage`.
+pub fn verify_damage(g: Grid) -> bool {
+    let rows_ok: bool = loop (r: u64 = 0) {
+        if r >= g.rows {
+            break true
+        } else if row_differs(g, r) && !is_row_damaged(g, r) {
+            break false
+        } else {
+            continue(r + 1)
+        }
+    }
+    let words: u64 = g.row_damage.len()
+    let tail_ok: bool = if words != damage_words(g.rows) {
+        false
+    } else if words == 0 {
+        true
+    } else {
+        (g.row_damage.get(words - 1) & ~tg_last_damage_mask(g.rows)) == 0
+    }
+    rows_ok && tail_ok
+}
+
+/// Verifies buffer lengths, `verify_damage`, and the wide-glyph pairing invariant across `next`:
+/// `width` is `0 | 1 | 2`, and `width(c) == 2 <==> (c + 1 < cols && width(c + 1) == 0)`.
+pub fn verify_invariants(g: Grid) -> bool {
+    let total: u64 = g.cols * g.rows
+    let sizes_ok: bool = g.front_a.len() == total
+        && g.front_b.len() == total
+        && g.next_a.len() == total
+        && g.next_b.len() == total
+    if !sizes_ok || !verify_damage(g) {
+        false
+    } else {
+        loop (r: u64 = 0) {
+            if r >= g.rows {
+                break true
+            } else {
+                let base: u64 = r * g.cols
+                // cont_state: 0 = idle, 1 = must see continuation, 2 = may see extra continuations (cw > 2).
+                let row_ok: bool = loop (c: u64 = 0, cont_state: u8 = 0u8) {
+                    if c >= g.cols {
+                        break cont_state != 1u8
+                    } else {
+                        let a: u64 = g.next_a.get(base + c)
+                        let w: u8 = unpack_width(a)
+                        if w == 0 && unpack_glyph(a) == 0 {
+                            if cont_state != 0u8 { continue(c + 1, 2u8) } else { break false }
+                        } else if cont_state == 1u8 {
+                            break false
+                        } else if w == 1 {
+                            continue(c + 1, 0u8)
+                        } else if w == 2 && c + 1 < g.cols {
+                            continue(c + 1, 1u8)
+                        } else {
+                            break false
+                        }
+                    }
+                }
+                if row_ok { continue(r + 1) } else { break false }
+            }
+        }
+    }
+}
+
+pub fn clip_rect(g: Grid) -> ui.tokens.Area { g.clip }
+
+/// Pushes `r` intersected with `g.clip` onto pre-allocated `g.clips` slots (0 allocs up to depth 32).
+pub fn push_clip(mut g: Grid, r: ui.tokens.Area) {
+    let depth: u64 = g.clip_depth
+    let cur: ui.tokens.Area = g.clip
+    if depth < g.clips.len() {
+        g.clips.set(depth, cur)
+    } else {
+        g.clips.push(cur)
+    }
+    g.clip_depth = depth + 1
+    g.clip = rect_intersect(cur, r)
+}
+
+pub fn pop_clip(mut g: Grid) {
+    if g.clip_depth > 0 {
+        let prev: u64 = g.clip_depth - 1
+        g.clip_depth = prev
+        g.clip = g.clips.get(prev)
+    }
+}
+
+pub fn reset_clips(mut g: Grid) {
+    g.clip_depth = 0
+    g.clip = rect(0, 0, std.num.min<u64>(g.cols, GRID_MAX_DIM), std.num.min<u64>(g.rows, GRID_MAX_DIM))
+}
+
+pub fn set_cursor(mut g: Grid, col: u64, row: u64, visible: bool) {
+    g.cursor_col = col
+    g.cursor_row = row
+    g.cursor_visible = visible
+}
+
+pub fn hide_cursor(mut g: Grid) { g.cursor_visible = false }
+
+pub fn cell(g: Grid, col: u64, row: u64) -> Cell requires col < g.cols && row < g.rows {
+    let idx: u64 = row * g.cols + col
+    Cell { a: g.next_a.get(idx), b: g.next_b.get(idx) }
+}
+
+pub fn front_cell(g: Grid, col: u64, row: u64) -> Cell requires col < g.cols && row < g.rows {
+    let idx: u64 = row * g.cols + col
+    Cell { a: g.front_a.get(idx), b: g.front_b.get(idx) }
+}
+
+pub fn cell_width(g: Grid, col: u64, row: u64) -> u8 requires col < g.cols && row < g.rows {
+    unpack_width(g.next_a.get(row * g.cols + col))
+}
+
+pub fn cell_style(g: Grid, col: u64, row: u64) -> Style requires col < g.cols && row < g.rows {
+    let c: Cell = cell(g, col, row)
+    unpack_style(c.a, c.b)
+}
+
+/// Replacement scalar (`'?'`) emitted for stale pooled glyph indices past `pool_len`.
+priv const STALE_POOL_GLYPH: u32 = '?'
+
+/// Owned `str` for the grapheme at `(col, row)` in `next`; `""` on `width == 0` continuation cells,
+/// and `"?"` for a stale pooled glyph index past `pool_len(g.pool)` (matching `write_cell_utf8`).
+pub fn cell_text(g: Grid, col: u64, row: u64) -> str requires col < g.cols && row < g.rows {
+    let a: u64 = g.next_a.get(row * g.cols + col)
+    if unpack_width(a) == 0 {
+        ""
+    } else {
+        let gl: u32 = unpack_glyph(a)
+        if is_pooled_glyph(gl) {
+            if pooled_glyph_index(gl).to_u64() >= pool_len(g.pool) { "?" } else { pool_str(g.pool, pooled_glyph_index(gl)) }
+        } else { std.text.from_scalar(gl) }
+    }
+}
+
+/// Appends the UTF-8 encoding of cell lane `a` directly into `out` (`0` heap allocations when
+/// `out` has spare capacity; writes nothing for `width == 0` continuation cells).
+pub fn write_cell_utf8(g: Grid, a: u64, mut out: std.bytes.Bytes) {
+    if unpack_width(a) != 0 {
+        let gl: u32 = unpack_glyph(a)
+        if is_pooled_glyph(gl) {
+            if pooled_glyph_index(gl).to_u64() < pool_len(g.pool) {
+                {
+                    let sl: [u8] = pool_slice(g.pool, pooled_glyph_index(gl))
+                    out.push_bytes(sl)
+                }
+            } else {
+                let _: u64 = out.push_scalar(STALE_POOL_GLYPH)
+            }
+        } else {
+            let _: u64 = out.push_scalar(gl)
+        }
+    }
+}
+
+/// The link of cell lane `a`: its slot in `Grid.links`, or 0.
+pub fn cell_link(a: u64) -> u64 { (a >> FLAGS_SHIFT) & LINK_MASK }
+
+/// Length of the well-formed UTF-8 scalar starting at `src[i]` including its lead byte, or 0
+/// for an invalid lead, a truncated sequence, a bad continuation, an overlong form or a surrogate.
+priv fn osc8_seq_len(src: str, i: u64) -> u64 {
+    let bytes: [u8] = src
+    if i >= bytes.len() { return 0 }
+    try {
+        let n: u64 = std.bytes.utf8_step(bytes, i)?
+        if n >= 2 && i + n <= bytes.len() { n } else { 0 }
+    } catch {
+        std.Malformed { .. } => 0u64,
+    }
+}
+
+/// A printable, well-formed UTF-8 copy of `src`: C0 controls, DEL, raw 8-bit C1 bytes
+/// and encoded C1 code points are dropped, so a URL cannot inject an OSC terminator or a CSI.
+/// Bytes that are not valid UTF-8 are dropped whole.
+priv fn osc8_url_clean(src: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < src.len() {
+        let b: u8 = src.byte(i)
+        if b < 0x20u8 || b == 0x7fu8 {
+            i += 1u64
+        } else if b < 0x80u8 {
+            out.push_byte(b)
+            i += 1u64
+        } else {
+            let n: u64 = osc8_seq_len(src, i)
+            if n == 0u64 {
+                i += 1u64
+            } else {
+                let encoded_c1: bool = b == 0xc2u8 && src.byte(i + 1u64) >= 0x80u8 && src.byte(i + 1u64) <= 0x9fu8
+                if !encoded_c1 { std.text.push(mut out, src[i..i + n]) }
+                i += n
+            }
+        }
+    }
+    out
+}
+
+/// The slot of `url` in `g.links`, added when new. When every slot is taken the table starts
+/// over and every cell is rewritten, so no cell keeps a slot that now names another URL.
+/// `url` is sanitized when stored: an OSC 8 payload can neither close its opener (`ESC`, `BEL`,
+/// 8-bit C1 `0x9B`/`0x9C`) nor carry any other C0/C1 control into the terminal.
+pub fn link_slot(mut g: Grid, url: str) -> u64 {
+    let clean: str = osc8_url_clean(url)
+    let n: u64 = g.links.len()
+    let found: u64 = if n > 16u64 {
+        if g.link_idx_len != n {
+            g.link_idx.clear()
+            for i in 0..n {
+                let u: str = g.links[i]
+                if g.link_idx.lookup_str(u) is .None {
+                    g.link_idx.insert(u.clone(), i + 1u64)
+                }
+            }
+            g.link_idx_len = n
+        }
+        g.link_idx.lookup_str(clean) ?? 0u64
+    } else {
+        if g.link_idx_len != 0u64 {
+            g.link_idx.clear()
+            g.link_idx_len = 0u64
+        }
+        loop (i: u64 = 0) {
+            if i == n { break 0 }
+            if g.links[i] == clean { break i + 1 } else { continue(i + 1) }
+        }
+    }
+    if found != 0 { found } else {
+        if n == LINK_MASK {
+            g.links.clear()
+            g.link_idx.clear()
+            g.link_idx_len = 0u64
+            let keep: u64 = ~(LINK_MASK << FLAGS_SHIFT)
+            let total: u64 = g.cols * g.rows
+            if total > 0 {
+                {
+                    let na: [u64] = std.buf.slice_mut<u64>(mut g.next_a, 0, total)
+                    if total <= na.len() {
+                        for i in 0..total { na[i] &= keep }
+                    }
+                }
+            }
+            invalidate(mut g)
+        }
+        let slot: u64 = g.links.len() + 1u64
+        if g.link_idx_len == slot - 1u64 && slot > 16u64 {
+            g.link_idx.insert(clean.clone(), slot)
+            g.link_idx_len = slot
+        }
+        g.links.push(clean)
+        slot
+    }
+}
+
+
+/// Writes `v` in decimal right-aligned in `w` cells from `(col, row)`, padding with blanks in
+/// `style`; every digit lands even when `v` is wider than `w`. Returns the column after the
+/// last digit. Nothing is allocated: each blank and digit is one `put_char`.
+pub fn put_u64(mut g: Grid, col: u64, row: u64, w: u64, v: u64, style: Style) -> u64 {
+    let len: u64 = std.text.decimal_len(v)
+    let pad: u64 = if len < w { w - len } else { 0 }
+    let at: u64 = tg_sat_add(col, pad)
+    let end: u64 = tg_sat_add(at, len)
+    let cy0: u64 = g.clip.y.to_u64()
+    let cy1: u64 = cy0 + g.clip.h.to_u64()
+    let cx0: u64 = g.clip.x.to_u64()
+    let cx1: u64 = cx0 + g.clip.w.to_u64()
+    if row >= cy0 && row < cy1 && cx0 < cx1 && col < cx1 {
+        let pad_hi: u64 = std.num.min<u64>(pad, cx1 - col)
+        let pad_lo: u64 = if cx0 > col { std.num.min<u64>(cx0 - col, pad_hi) } else { 0 }
+        for k in pad_lo..pad_hi {
+            put_char(mut g, col + k, row, std.text.Char(32), style)
+        }
+        if at < cx1 {
+            loop (k: u64 = 0, rest: u64 = v) {
+                if k >= len { break }
+                put_char(mut g, at + len - 1 - k, row, std.text.Char((48 + rest % 10).to_u32()), style)
+                continue(k + 1, rest / 10)
+            }
+        }
+    }
+    end
+}
+
+// --- Grapheme pool ---
+// Per-grid intern pool for multi-scalar grapheme clusters, and its compaction once a grid's
+// cells stop referencing most of its entries.
+
+pub fn new_pool() -> GraphemePool {
+    GraphemePool {
+        bytes: std.buf.new<u8>(),
+        spans: std.buf.new<u64>(),
+        hashes: std.buf.new<u64>(),
+        slots: std.buf.new<u32>(),
+    }
+}
+
+pub fn pool_len(p: GraphemePool) -> u64 { p.spans.len() }
+
+/// Byte span of pooled grapheme `idx` inside `p.bytes`, or `(0, 0)` when `idx` is out of range
+/// or its packed range exceeds `p.bytes.len()`. Indices are invalidated or remapped by
+/// `compact_pool`, `maybe_compact_pool`, `resize`, and amortized compaction during `diff`.
+priv fn pool_span(p: GraphemePool, idx: u32) -> std.bytes.Span {
+    let i: u64 = idx.to_u64()
+    if i >= p.spans.len() {
+        return std.bytes.Span { off: 0u32, len: 0u32 }
+    }
+    let raw: u64 = p.spans.get(i)
+    let off: u64 = raw >> 32
+    let len: u64 = raw & 0xffff_ffffu64
+    let blen: u64 = p.bytes.len()
+    if off > blen || len > blen - off {
+        std.bytes.Span { off: 0u32, len: 0u32 }
+    } else {
+        std.bytes.Span { off: off.to_u32(), len: len.to_u32() }
+    }
+}
+
+/// Zero-copy read-only `[u8]` slice of pooled grapheme `idx` inside `p.bytes` (call inside a block).
+/// Returns an empty slice when `idx` is out of range or its span exceeds `p.bytes.len()`.
+priv fn pool_slice(p: GraphemePool, idx: u32) -> [u8] {
+    let sp: std.bytes.Span = pool_span(p, idx)
+    let off: u64 = sp.off.to_u64()
+    p.bytes.slice_u8(off, off + sp.len.to_u64())
+}
+
+/// Owned `str` copy of pooled grapheme `idx`, or `""` when `idx` is out of range or its span
+/// exceeds `p.bytes.len()`. Pool indices are invalidated or remapped
+/// by `compact_pool`, `maybe_compact_pool`, `resize`, and amortized compaction during `diff`.
+/// Encoders use `pool_slice` or `write_cell_utf8`.
+pub fn pool_str(p: GraphemePool, idx: u32) -> str {
+    let sp: std.bytes.Span = pool_span(p, idx)
+    if sp.len == 0u32 {
+        ""
+    } else {
+        let out: str = ""
+        out.push(std.bytes.to_str(pool_slice(p, idx)) ?? "")
+        out
+    }
+}
+
+/// Whether pooled grapheme `idx` is the bytes of `cluster`.
+priv fn tg_pool_eq_str(p: GraphemePool, idx: u64, cluster: str) -> bool {
+    let raw: u64 = p.spans.get(idx)
+    let off: u64 = raw >> 32
+    let len: u64 = raw & 0xffff_ffff
+    if len != cluster.len() {
+        false
+    } else {
+        let sb: [u8] = cluster
+        std.bytes.eq(p.bytes.view_of()[off..off + len], sb)
+    }
+}
+
+priv fn tg_pool_place_slot(mut slots: buf<u32>, h: u64, entry_plus_one: u32) {
+    let mask: u64 = slots.len() - 1
+    loop (probe: u64 = h & mask) {
+        if slots.get(probe) == 0 {
+            slots.set(probe, entry_plus_one)
+            break
+        } else {
+            continue((probe + 1) & mask)
+        }
+    }
+}
+
+priv fn tg_pool_reindex(mut p: GraphemePool, new_cap: u64) {
+    let fresh: buf<u32> = std.buf.filled<u32>(new_cap, 0)
+    let n: u64 = p.hashes.len()
+    for idx in 0..n {
+        tg_pool_place_slot(mut fresh, p.hashes.get(idx), (idx + 1).to_u32())
+    }
+    p.slots = fresh
+}
+
+priv fn tg_pool_insert_raw(mut p: GraphemePool, h: u64, off: u64, len: u64) -> u32 {
+    let idx: u64 = p.spans.len()
+    if off > 0xffff_ffffu64 || len > 0xffff_ffffu64 || idx >= 0x7fff_ffffu64 {
+        return 0xfffdu32
+    }
+    p.spans.push((off << 32) | len)
+    p.hashes.push(h)
+    let count: u64 = idx + 1
+    let scap: u64 = p.slots.len()
+    if count * 4 > scap * 3 {
+        tg_pool_reindex(mut p, if scap == 0 { 16 } else { scap * 2 })
+    } else {
+        tg_pool_place_slot(mut p.slots, h, count.to_u32())
+    }
+    GLYPH_POOL_BIT | idx.to_u32()
+}
+
+/// Interns `cluster` in `p`, returning `GLYPH_POOL_BIT | idx`. Zero heap allocations on a hit.
+/// Returned indices are invalidated or remapped by `compact_pool`, `maybe_compact_pool`, `resize`,
+/// and amortized compaction during `diff`.
+pub fn pool_intern(mut p: GraphemePool, cluster: str) -> u32 {
+    let cb: [u8] = cluster
+    let h: u64 = std.hash.fnv1a(cb)
+    let scap: u64 = p.slots.len()
+    let found: u32 = if scap == 0 {
+        0xffff_ffff
+    } else {
+        let mask: u64 = scap - 1
+        loop (probe: u64 = h & mask) {
+            let slot: u32 = p.slots.get(probe)
+            if slot == 0 {
+                break 0xffff_ffff
+            } else {
+                let idx: u64 = (slot - 1).to_u64()
+                if p.hashes.get(idx) == h && tg_pool_eq_str(p, idx, cluster) {
+                    break GLYPH_POOL_BIT | idx.to_u32()
+                } else {
+                    continue((probe + 1) & mask)
+                }
+            }
+        }
+    }
+    if found != 0xffff_ffff {
+        found
+    } else {
+        let off: u64 = p.bytes.len()
+        let clen = cluster.len()
+        if off > 0xffff_ffffu64 || clen > 0xffff_ffffu64 || off > 0xffff_ffffu64 - clen || p.spans.len() >= 0x7fff_ffffu64 {
+            return 0xfffdu32
+        }
+        if clen > 0u64 {
+            p.bytes.reserve(clen)
+            std.buf.copy_from_str(mut p.bytes, off, cluster, 0u64, clen)
+        }
+        tg_pool_insert_raw(mut p, h, off, clen)
+    }
+}
+
+priv fn tg_pool_copy_entry(old: GraphemePool, old_idx: u64, mut fresh: GraphemePool) -> u32 {
+    let raw: u64 = old.spans.get(old_idx)
+    let old_off: u64 = raw >> 32
+    let len: u64 = raw & 0xffff_ffff
+    let h: u64 = old.hashes.get(old_idx)
+    let new_off: u64 = fresh.bytes.len()
+    if len > 0u64 {
+        fresh.bytes.reserve(len)
+        let src: [u8] = std.buf.slice<u8>(old.bytes, old_off, old_off + len)
+        std.buf.copy_from_slice<u8>(mut fresh.bytes, new_off, src, 0u64, len)
+    }
+    tg_pool_insert_raw(mut fresh, h, new_off, len)
+}
+
+/// Normalizes a stale pooled lane-`a` word: `width == 0` continuations clear their glyph to `0`
+/// (matching `verify_invariants`), while `width >= 1` becomes 1-column `STALE_POOL_GLYPH` (`?`),
+/// preserving `attr` and `flags`.
+priv fn tg_sanitize_stale_word(a: u64) -> u64 {
+    let mask: u64 = GLYPH_MASK | (WIDTH_MASK << WIDTH_SHIFT)
+    if unpack_width(a) == 0u8 {
+        a & ~mask
+    } else {
+        (a & ~mask) | STALE_POOL_GLYPH.to_u64() | (1u64 << WIDTH_SHIFT)
+    }
+}
+
+/// Replaces a stale pooled cell: `width == 0` continuations clear their glyph to `0` keeping `bg`,
+/// while `width >= 1` becomes 1-column `?`. For `width >= 2`, blanks any trailing `width == 0`
+/// continuations on the same row (and any immediately preceding `width == 2` head when
+/// `width == 3`) while preserving `bg`, so `verify_invariants` and cursor tracking stay exact.
+priv fn tg_sanitize_stale_cell(mut lane_a: buf<u64>, mut lane_b: buf<u64>, cols: u64, i: u64, a: u64) {
+    let w: u8 = unpack_width(a)
+    lane_a.set(i, tg_sanitize_stale_word(a))
+    if w >= 2u8 && cols > 0u64 {
+        let row_start: u64 = (i / cols) * cols
+        if w == 3u8 && i > row_start {
+            let prev: u64 = i - 1u64
+            if unpack_width(lane_a.get(prev)) == 2u8 {
+                lane_a.set(prev, BLANK_A)
+                if prev < lane_b.len() {
+                    lane_b.set(prev, lane_b.get(prev) & 0xffff_ffff_0000_0000u64)
+                }
+            }
+        }
+        let row_end: u64 = row_start + cols
+        let lim: u64 = std.num.min<u64>(row_end, std.num.min<u64>(lane_a.len(), lane_b.len()))
+        let k: u64 = i + 1u64
+        while k < lim && unpack_width(lane_a.get(k)) == 0u8 {
+            lane_a.set(k, BLANK_A)
+            lane_b.set(k, lane_b.get(k) & 0xffff_ffff_0000_0000u64)
+            k = k + 1u64
+        }
+    }
+}
+
+priv fn tg_remap_lane(mut lane_a: buf<u64>, mut lane_b: buf<u64>, cols: u64, old: GraphemePool, mut remap: [u32], mut fresh: GraphemePool) -> bool {
+    let total: u64 = lane_a.len()
+    let pool_n = remap.len()
+    let sanitized: bool = false
+    for i in 0..total {
+        let a: u64 = lane_a.get(i)
+        if a != INVALID_CELL_A {
+            let gl: u32 = unpack_glyph(a)
+            if is_pooled_glyph(gl) {
+                let idx: u64 = pooled_glyph_index(gl).to_u64()
+                if idx < pool_n {
+                    let mapped: u32 = if remap[idx] != 0xffff_ffff {
+                        remap[idx]
+                    } else {
+                        let ng: u32 = tg_pool_copy_entry(old, idx, mut fresh)
+                        remap[idx] = ng
+                        ng
+                    }
+                    lane_a.set(i, (a & ~GLYPH_MASK) | mapped.to_u64())
+                } else {
+                    tg_sanitize_stale_cell(mut lane_a, mut lane_b, cols, i, a)
+                    sanitized = true
+                }
+            }
+        }
+    }
+    sanitized
+}
+
+priv fn tg_lane_has_pooled(lane: buf<u64>) -> bool {
+    let total: u64 = lane.len()
+    let pool_bit: u64 = GLYPH_POOL_BIT.to_u64()
+    for i in 0..total {
+        let a: u64 = lane.get(i)
+        if a != INVALID_CELL_A && (a & pool_bit) != 0u64 { return true }
+    }
+    false
+}
+
+priv fn tg_clear_stale_pool_lane(mut lane_a: buf<u64>, mut lane_b: buf<u64>, cols: u64) -> bool {
+    let total: u64 = lane_a.len()
+    let pool_bit: u64 = GLYPH_POOL_BIT.to_u64()
+    let sanitized: bool = false
+    for i in 0..total {
+        let a: u64 = lane_a.get(i)
+        if a != INVALID_CELL_A && (a & pool_bit) != 0u64 {
+            tg_sanitize_stale_cell(mut lane_a, mut lane_b, cols, i, a)
+            sanitized = true
+        }
+    }
+    sanitized
+}
+
+/// Compacts `g.pool` to only the multi-scalar graphemes still referenced by `next_a` or `front_a`,
+/// rewriting their pooled indices in place and replacing any stale pooled indices (`>= pool_len`)
+/// with 1-column `?` (blanking trailing continuations of wide stale heads and refreshing
+/// `front_hashes` when `front` changed) so later interns cannot alias them. Never called
+/// automatically inside frame drawing.
+pub fn compact_pool(mut g: Grid) {
+    let n: u64 = pool_len(g.pool)
+    let front_sanitized: bool = if n > 0 {
+        provide { std.mem.Arena } {
+            let remap: [u32] = std.slice.new<u32>(n, 0xffff_ffff)
+            let fresh: GraphemePool = new_pool()
+            let snap: GraphemePool = g.pool
+            let _ = tg_remap_lane(mut g.next_a, mut g.next_b, g.cols, snap, mut remap, mut fresh)
+            let fs: bool = tg_remap_lane(mut g.front_a, mut g.front_b, g.cols, snap, mut remap, mut fresh)
+            g.pool = fresh
+            fs
+        }
+    } else {
+        let _ = tg_clear_stale_pool_lane(mut g.next_a, mut g.next_b, g.cols)
+        tg_clear_stale_pool_lane(mut g.front_a, mut g.front_b, g.cols)
+    }
+    if front_sanitized && g.cols > 0u64 {
+        for r in 0..g.rows {
+            if g.front_a.get(r * g.cols) != INVALID_CELL_A {
+                g.front_hashes.set(r, tg_row_hash_lanes(g, g.front_a, g.front_b, r))
+            }
+        }
+    }
+}
+
+priv fn tg_mark_live_lane(lane: buf<u64>, mut seen: [bool], mut live: u64, mut has_stale: bool) {
+    let total: u64 = lane.len()
+    let n = seen.len()
+    for i in 0..total {
+        let a: u64 = lane.get(i)
+        if a != INVALID_CELL_A {
+            let gl: u32 = unpack_glyph(a)
+            if is_pooled_glyph(gl) {
+                let idx: u64 = pooled_glyph_index(gl).to_u64()
+                if idx >= n {
+                    has_stale = true
+                } else if !seen[idx] {
+                    seen[idx] = true
+                    live += 1
+                }
+            }
+        }
+    }
+}
+
+/// Compacts `g.pool` when total interned entries exceed `2 * live_entries` or any cell holds a
+/// stale pooled index (`>= pool_len`).
+priv fn tg_pool_should_compact(g: Grid, check_bytes: bool) -> bool {
+    let n: u64 = pool_len(g.pool)
+    if n == 0 { return tg_lane_has_pooled(g.next_a) || tg_lane_has_pooled(g.front_a) }
+    let total_b: u64 = g.pool.bytes.len()
+    provide { std.mem.Arena } {
+        let seen: [bool] = std.slice.new<bool>(n, false)
+        let live: u64 = 0
+        let has_stale: bool = false
+        tg_mark_live_lane(g.next_a, mut seen, mut live, mut has_stale)
+        tg_mark_live_lane(g.front_a, mut seen, mut live, mut has_stale)
+        if has_stale || n > live * 2 { return true }
+        if check_bytes && n > live {
+            let live_b: u64 = 0
+            for idx in 0..n {
+                if seen[idx] { live_b = live_b + (g.pool.spans.get(idx) & 0xffff_ffffu64) }
+            }
+            return total_b > live_b * 2
+        }
+        false
+    }
+}
+
+pub fn maybe_compact_pool(mut g: Grid) {
+    if tg_pool_should_compact(g, false) {
+        compact_pool(mut g)
+    }
+}
+
+priv fn tg_maybe_amortized_compact(mut g: Grid) {
+    let before_n: u64 = pool_len(g.pool)
+    let before_b: u64 = g.pool.bytes.len()
+    if before_n <= g.pool.compact_spans && before_b <= g.pool.compact_bytes { return }
+    if tg_pool_should_compact(g, true) {
+        compact_pool(mut g)
+    }
+    let after_n: u64 = pool_len(g.pool)
+    let after_b: u64 = g.pool.bytes.len()
+    g.pool.compact_spans = std.num.max<u64>(256u64, if after_n < before_n { after_n * 2u64 } else { before_n * 2u64 })
+    g.pool.compact_bytes = std.num.max<u64>(4096u64, if after_b < before_b { after_b * 2u64 } else { before_b * 2u64 })
+}
+
+// --- Row hashes ---
+// Row hashes: the identity of a rasterized row, for scroll detection.
+// Four multiply chains run side by side over the row (cell `c` goes to chain `c % 4`), so the
+// processor works on four cells at once instead of waiting on one chain of two multiplies a
+// cell; the chains are folded together at the end.
+
+@inline
+priv fn row_mix(h: u64, word: u64) -> u64 {
+    (h ^ word).wrapping_mul(std.hash.FNV_PRIME)
+}
+
+priv const ROW_SEED: u64 = std.hash.FNV_BASIS
+
+/// One cell's lanes as one word; the color lane is multiplied so equal lanes do not cancel.
+@inline
+priv fn row_cell(a: u64, b: u64) -> u64 {
+    a ^ b.wrapping_mul(0x9e3779b97f4a7c15)
+}
+
+/// The four chains folded into one hash, in chain order.
+priv fn row_fold(h0: u64, h1: u64, h2: u64, h3: u64) -> u64 {
+    row_mix(row_mix(row_mix(row_mix(ROW_SEED, h0), h1), h2), h3)
+}
+
+/// The hash of a row of `cols` blanks, as `row_hash` computes it.
+priv fn blank_hash(cols: u64) -> u64 {
+    let w: u64 = row_cell(BLANK_A, BLANK_B)
+    let h0: u64 = ROW_SEED
+    let h1: u64 = ROW_SEED
+    let h2: u64 = ROW_SEED
+    let h3: u64 = ROW_SEED
+    for c in 0..cols {
+        if c & 3 == 0 { h0 = row_mix(h0, w) } else if c & 3 == 1 { h1 = row_mix(h1, w) } else if c & 3 == 2 { h2 = row_mix(h2, w) } else { h3 = row_mix(h3, w) }
+    }
+    row_fold(h0, h1, h2, h3)
+}
+
+/// Lane `a` as it is hashed: a pooled cluster by its text's hash, so pool numbering does not
+/// show.
+priv fn row_lane_a(g: Grid, a: u64) -> u64 {
+    let gl: u32 = unpack_glyph(a)
+    if is_pooled_glyph(gl) {
+        // A pooled index the pool no longer holds hashes identically to `tg_sanitize_stale_word`
+        // (glyph `0` for `width == 0`, 1-column `?` for `width >= 1`) without reading past pool.
+        let idx: u64 = pooled_glyph_index(gl).to_u64()
+        if idx >= pool_len(g.pool) {
+            tg_sanitize_stale_word(a)
+        } else {
+            (a & ~GLYPH_MASK) ^ row_mix(ROW_SEED, g.pool.hashes.get(idx))
+        }
+    } else {
+        a
+    }
+}
+
+priv fn tg_row_hash_lanes(g: Grid, lane_a: buf<u64>, lane_b: buf<u64>, row: u64) -> u64 {
+    let cols: u64 = g.cols
+    let base = row * cols
+    {
+        let na: [u64] = slice_u64(lane_a, base, base + cols)
+        let nb: [u64] = slice_u64(lane_b, base, base + cols)
+        if cols <= na.len() && cols <= nb.len() {
+            let whole: u64 = cols & ~3
+            let pool_bit: u64 = GLYPH_POOL_BIT.to_u64()
+            let h: [u64; 4] = loop (c: u64 = 0, h0: u64 = ROW_SEED, h1: u64 = ROW_SEED, h2: u64 = ROW_SEED, h3: u64 = ROW_SEED) {
+                if c >= whole {
+                    break [h0, h1, h2, h3]
+                }
+                let a0: u64 = na[c]
+                let a1: u64 = na[c + 1]
+                let a2: u64 = na[c + 2]
+                let a3: u64 = na[c + 3]
+                if ((a0 | a1 | a2 | a3) & pool_bit) == 0 {
+                    continue(c + 4,
+                        row_mix(h0, row_cell(a0, nb[c])),
+                        row_mix(h1, row_cell(a1, nb[c + 1])),
+                        row_mix(h2, row_cell(a2, nb[c + 2])),
+                        row_mix(h3, row_cell(a3, nb[c + 3])))
+                } else {
+                    continue(c + 4,
+                        row_mix(h0, row_cell(row_lane_a(g, a0), nb[c])),
+                        row_mix(h1, row_cell(row_lane_a(g, a1), nb[c + 1])),
+                        row_mix(h2, row_cell(row_lane_a(g, a2), nb[c + 2])),
+                        row_mix(h3, row_cell(row_lane_a(g, a3), nb[c + 3])))
+                }
+            }
+            let h0: u64 = if whole < cols { row_mix(h[0], row_cell(row_lane_a(g, na[whole]), nb[whole])) } else { h[0] }
+            let h1: u64 = if whole + 1 < cols { row_mix(h[1], row_cell(row_lane_a(g, na[whole + 1]), nb[whole + 1])) } else { h[1] }
+            let h2: u64 = if whole + 2 < cols { row_mix(h[2], row_cell(row_lane_a(g, na[whole + 2]), nb[whole + 2])) } else { h[2] }
+            row_fold(h0, h1, h2, h[3])
+        } else {
+            ROW_SEED
+        }
+    }
+}
+
+/// Identity of the rasterized row, independent of its position and pool numbering.
+priv fn row_hash(g: Grid, row: u64) -> u64 {
+    tg_row_hash_lanes(g, g.next_a, g.next_b, row)
+}

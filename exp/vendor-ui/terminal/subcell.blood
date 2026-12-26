@@ -1,0 +1,218 @@
+/// Sub-cell glyphs: pictures finer than a cell, drawn with characters. An octant or braille cell
+/// splits a cell into 2 x 4 dots (two colours per cell, 400 x 220 at 200 x 55); an eighth block
+/// fills a cell to 1/8 of its height or width. A mask's bit `row * 2 + col` is the dot at `(col,
+/// row)`, `row` 0 at the top: bits 0 1 / 2 3 / 4 5 / 6 7, the octant numbering 1 2 / 3 4 / 5 6 /
+/// 7 8 less one. Each `put_*` draws in the grid's `glyphs`: `Octant` as asked, `Block` with Block
+/// Elements only (quadrants, halves, eighths), `Ascii` with printable ASCII.
+namespace terminal
+
+/// What a terminal can draw below a cell. `BLOOD_TERM_GLYPHS=octant|block|ascii` picks one; without it
+/// a terminal that draws octants itself (Ghostty, libghostty, kitty, WezTerm, by `TERM_PROGRAM`) gets
+/// `Octant`, and every other terminal `Block`.
+@derive(std.Eq, std.Show, Copy)
+pub enum Glyphs {
+    Octant,
+    Block,
+    Ascii,
+}
+
+/// `octant`, `block` or `ascii` (any case), or `None`.
+pub fn glyphs_named(s: str) -> Option<Glyphs> {
+    if s.eq_ignore_ascii_case("octant") {
+        .Some(.Octant)
+    } else if s.eq_ignore_ascii_case("block") {
+        .Some(.Block)
+    } else if s.eq_ignore_ascii_case("ascii") {
+        .Some(.Ascii)
+    } else {
+        .None
+    }
+}
+
+/// The glyphs for `BLOOD_TERM_GLYPHS` and `TERM_PROGRAM`: a known `BLOOD_TERM_GLYPHS` wins, then `Octant` for
+/// terminals supported by `term_kind_supports_octants` (Ghostty, libghostty, kitty and WezTerm), then `Block`.
+pub fn glyphs_for(glyph_override: Option<str>, term_program: Option<str>) -> Glyphs {
+    if glyph_override is .Some(value) && glyphs_named(value) is .Some(named) { return named }
+    match term_program {
+        .Some(value) => if term_kind_supports_octants(term_kind_from_name(value)) {
+            .Octant
+        } else {
+            .Block
+        },
+        .None => .Block,
+    }
+}
+
+/// The octant that draws `mask`: one of 256 distinct width-1 scalars (`OCTANTS`).
+pub fn octant_char(mask: u8) -> u32 { OCTANTS[mask.to_u64()] }
+
+/// The mask `scalar` draws as an octant, or `None` when no mask draws as it.
+pub fn octant_mask(scalar: u32) -> Option<u8> {
+    for m in 0..256 {
+        if OCTANTS[m] == scalar { break .Some(m.to_u8()) }
+    } else {
+        .None
+    }
+}
+
+/// The braille cell (U+2800..U+28FF) whose dots are `mask`.
+/// Braille numbers its dots down the left column (0,1,2 -> bits 0,2,4), then the right
+/// (3,4,5 -> bits 1,3,5), then the bottom row (6,7 -> bits 6,7).
+pub fn braille_char(mask: u8) -> u32 {
+    let m: u32 = mask.to_u32()
+    let dots: u32 = (m & 0xe1u32) | ((m & 0x02u32) << 2u32) | ((m & 0x04u32) >> 1u32) | ((m & 0x08u32) << 1u32) | ((m & 0x10u32) >> 2u32)
+    0x2800u32 + dots
+}
+
+/// The mask of braille cell `scalar`, or `None` outside U+2800..U+28FF.
+pub fn braille_mask(scalar: u32) -> Option<u8> {
+    if scalar < 0x2800u32 || scalar > 0x28ffu32 {
+        .None
+    } else {
+        let d: u32 = scalar - 0x2800u32
+        let m: u32 = (d & 0xe1u32) | ((d & 0x08u32) >> 2u32) | ((d & 0x02u32) << 1u32) | ((d & 0x10u32) >> 1u32) | ((d & 0x04u32) << 2u32)
+        .Some(m.to_u8())
+    }
+}
+
+/// `mask` in quadrants: a quarter is inked when either of its two dots is, so a one-dot line
+/// stays visible. Every result is a quadrant, a half, a full block or a space.
+pub fn quadrant_char(mask: u8) -> u32 {
+    let m: u8 = mask
+    let q: u8 = (if m & 0x05 != 0 { 0x05 } else { 0 })
+        | (if m & 0x0a != 0 { 0x0a } else { 0 })
+        | (if m & 0x50 != 0 { 0x50 } else { 0 })
+        | (if m & 0xa0 != 0 { 0xa0 } else { 0 })
+    OCTANTS[q.to_u64()]
+}
+
+/// `mask` in one ASCII character: `#` nearly full, `:` ink above and below, `'` above only,
+/// `.` below only, space for none.
+pub fn ascii_dots_char(mask: u8) -> u32 {
+    if mask.popcount() >= 7 {
+        0x23
+    } else if mask & 0x0f != 0 && mask & 0xf0 != 0 {
+        0x3a
+    } else if mask & 0x0f != 0 {
+        0x27
+    } else if mask & 0xf0 != 0 {
+        0x2e
+    } else {
+        0x20
+    }
+}
+
+/// The scalar a 2 x 4 `mask` draws as in `glyphs`, with braille or octants at full fidelity.
+pub fn dots_char(glyphs: Glyphs, mask: u8, braille: bool) -> u32 {
+    match glyphs {
+        .Octant => if braille { braille_char(mask) } else { octant_char(mask) },
+        .Block => quadrant_char(mask),
+        .Ascii => ascii_dots_char(mask),
+    }
+}
+
+/// The block filled from the bottom to `n` eighths of the cell (`▁` .. `█`; `n` past 8 is 8), or
+/// in `Ascii` a level mark `_ . - '` and `#` for full. `Block` draws it as `Octant` does.
+pub fn eighth_v_char(glyphs: Glyphs, n: u8) -> u32 {
+    let k: u8 = if n > 8 { 8 } else { n }
+    match glyphs {
+        .Ascii => if k == 0 {
+            0x20
+        } else if k <= 2 {
+            0x5f
+        } else if k <= 4 {
+            0x2e
+        } else if k <= 6 {
+            0x2d
+        } else if k == 7 {
+            0x27
+        } else {
+            0x23
+        },
+        _ => if k == 0 { 0x20 } else { 0x2580 + k.to_u32() },
+    }
+}
+
+/// The block filled from the left to `n` eighths of the cell (`▏` .. `█`; `n` past 8 is 8), or in
+/// `Ascii` `-` from half and `=` for full. `Block` draws it as `Octant` does.
+pub fn eighth_h_char(glyphs: Glyphs, n: u8) -> u32 {
+    let k: u8 = if n > 8 { 8 } else { n }
+    match glyphs {
+        .Ascii => if k == 8 { 0x3d } else if k >= 4 { 0x2d } else { 0x20 },
+        _ => if k == 0 { 0x20 } else if k == 8 { 0x2588 } else { 0x2590 - k.to_u32() },
+    }
+}
+
+/// Writes width-1 `scalar` at `(col, row)` when the clip holds it.
+priv fn sc_put(mut g: Grid, col: u64, row: u64, scalar: u32, style: Style) {
+    if rect_contains(g.clip, col, row) {
+        let attr_bits: u64 = style.attr.bits.to_u64() << ATTR_SHIFT
+        tg_put_w1_in_clip(mut g, col, row, ui.tokens.cell_a(scalar.to_u64(), attr_bits, 1), pack_cell_b(style.fg, style.bg))
+    }
+}
+
+/// Draws the 2 x 4 dots of `mask` at `(col, row)` as an octant: `style.fg` inks the set dots and
+/// `style.bg` the rest. In `Block` the dots round to quadrants, in `Ascii` to one character.
+pub fn put_octant(mut g: Grid, col: u64, row: u64, mask: u8, style: Style) {
+    let scalar: u32 = dots_char(g.glyphs, mask, false)
+    sc_put(mut g, col, row, scalar, style)
+}
+
+/// Draws the 2 x 4 dots of `mask` at `(col, row)` as braille, the same mask as `put_octant`:
+/// dots, not filled blocks, for a wire or a light trace. Falls back as `put_octant` does.
+pub fn put_braille(mut g: Grid, col: u64, row: u64, mask: u8, style: Style) {
+    let scalar: u32 = dots_char(g.glyphs, mask, true)
+    sc_put(mut g, col, row, scalar, style)
+}
+
+/// Draws a cell filled from the left to `n` eighths (a bar's end, a ruler's fill).
+pub fn put_eighth_h(mut g: Grid, col: u64, row: u64, n: u8, style: Style) {
+    let scalar: u32 = eighth_h_char(g.glyphs, n)
+    sc_put(mut g, col, row, scalar, style)
+}
+
+/// Draws a cell filled from the bottom to `n` eighths (a level, a bar chart's top).
+pub fn put_eighth_v(mut g: Grid, col: u64, row: u64, n: u8, style: Style) {
+    let scalar: u32 = eighth_v_char(g.glyphs, n)
+    sc_put(mut g, col, row, scalar, style)
+}
+
+// --- Octant scalar table ---
+// Octant lookup table derived from Ghostty v1.3.1 and notcurses `octtrans`.
+
+/// The scalar that draws each octant mask, indexed by the mask: bit n-1 is octant n, numbered
+/// across then down a cell (1 2 / 3 4 / 5 6 / 7 8). Every entry is a distinct width-1 scalar.
+priv const OCTANTS: [u32; 256] = [
+    0x20, 0x1CEA8, 0x1CEAB, 0x1FB82, 0x1CD00, 0x2598, 0x1CD01, 0x1CD02,
+    0x1CD03, 0x1CD04, 0x259D, 0x1CD05, 0x1CD06, 0x1CD07, 0x1CD08, 0x2580,
+    0x1CD09, 0x1CD0A, 0x1CD0B, 0x1CD0C, 0x1FBE6, 0x1CD0D, 0x1CD0E, 0x1CD0F,
+    0x1CD10, 0x1CD11, 0x1CD12, 0x1CD13, 0x1CD14, 0x1CD15, 0x1CD16, 0x1CD17,
+    0x1CD18, 0x1CD19, 0x1CD1A, 0x1CD1B, 0x1CD1C, 0x1CD1D, 0x1CD1E, 0x1CD1F,
+    0x1FBE7, 0x1CD20, 0x1CD21, 0x1CD22, 0x1CD23, 0x1CD24, 0x1CD25, 0x1CD26,
+    0x1CD27, 0x1CD28, 0x1CD29, 0x1CD2A, 0x1CD2B, 0x1CD2C, 0x1CD2D, 0x1CD2E,
+    0x1CD2F, 0x1CD30, 0x1CD31, 0x1CD32, 0x1CD33, 0x1CD34, 0x1CD35, 0x1FB85,
+    0x1CEA3, 0x1CD36, 0x1CD37, 0x1CD38, 0x1CD39, 0x1CD3A, 0x1CD3B, 0x1CD3C,
+    0x1CD3D, 0x1CD3E, 0x1CD3F, 0x1CD40, 0x1CD41, 0x1CD42, 0x1CD43, 0x1CD44,
+    0x2596, 0x1CD45, 0x1CD46, 0x1CD47, 0x1CD48, 0x258C, 0x1CD49, 0x1CD4A,
+    0x1CD4B, 0x1CD4C, 0x259E, 0x1CD4D, 0x1CD4E, 0x1CD4F, 0x1CD50, 0x259B,
+    0x1CD51, 0x1CD52, 0x1CD53, 0x1CD54, 0x1CD55, 0x1CD56, 0x1CD57, 0x1CD58,
+    0x1CD59, 0x1CD5A, 0x1CD5B, 0x1CD5C, 0x1CD5D, 0x1CD5E, 0x1CD5F, 0x1CD60,
+    0x1CD61, 0x1CD62, 0x1CD63, 0x1CD64, 0x1CD65, 0x1CD66, 0x1CD67, 0x1CD68,
+    0x1CD69, 0x1CD6A, 0x1CD6B, 0x1CD6C, 0x1CD6D, 0x1CD6E, 0x1CD6F, 0x1CD70,
+    0x1CEA0, 0x1CD71, 0x1CD72, 0x1CD73, 0x1CD74, 0x1CD75, 0x1CD76, 0x1CD77,
+    0x1CD78, 0x1CD79, 0x1CD7A, 0x1CD7B, 0x1CD7C, 0x1CD7D, 0x1CD7E, 0x1CD7F,
+    0x1CD80, 0x1CD81, 0x1CD82, 0x1CD83, 0x1CD84, 0x1CD85, 0x1CD86, 0x1CD87,
+    0x1CD88, 0x1CD89, 0x1CD8A, 0x1CD8B, 0x1CD8C, 0x1CD8D, 0x1CD8E, 0x1CD8F,
+    0x2597, 0x1CD90, 0x1CD91, 0x1CD92, 0x1CD93, 0x259A, 0x1CD94, 0x1CD95,
+    0x1CD96, 0x1CD97, 0x2590, 0x1CD98, 0x1CD99, 0x1CD9A, 0x1CD9B, 0x259C,
+    0x1CD9C, 0x1CD9D, 0x1CD9E, 0x1CD9F, 0x1CDA0, 0x1CDA1, 0x1CDA2, 0x1CDA3,
+    0x1CDA4, 0x1CDA5, 0x1CDA6, 0x1CDA7, 0x1CDA8, 0x1CDA9, 0x1CDAA, 0x1CDAB,
+    0x2582, 0x1CDAC, 0x1CDAD, 0x1CDAE, 0x1CDAF, 0x1CDB0, 0x1CDB1, 0x1CDB2,
+    0x1CDB3, 0x1CDB4, 0x1CDB5, 0x1CDB6, 0x1CDB7, 0x1CDB8, 0x1CDB9, 0x1CDBA,
+    0x1CDBB, 0x1CDBC, 0x1CDBD, 0x1CDBE, 0x1CDBF, 0x1CDC0, 0x1CDC1, 0x1CDC2,
+    0x1CDC3, 0x1CDC4, 0x1CDC5, 0x1CDC6, 0x1CDC7, 0x1CDC8, 0x1CDC9, 0x1CDCA,
+    0x1CDCB, 0x1CDCC, 0x1CDCD, 0x1CDCE, 0x1CDCF, 0x1CDD0, 0x1CDD1, 0x1CDD2,
+    0x1CDD3, 0x1CDD4, 0x1CDD5, 0x1CDD6, 0x1CDD7, 0x1CDD8, 0x1CDD9, 0x1CDDA,
+    0x2584, 0x1CDDB, 0x1CDDC, 0x1CDDD, 0x1CDDE, 0x2599, 0x1CDDF, 0x1CDE0,
+    0x1CDE1, 0x1CDE2, 0x259F, 0x1CDE3, 0x2586, 0x1CDE4, 0x1CDE5, 0x2588,
+]

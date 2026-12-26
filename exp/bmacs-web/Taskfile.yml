@@ -22,9 +22,9 @@ tasks:
       - python3 -m http.server 8791 --directory web
 
   test:
-    desc: Run the blood test suites (BLOOD_CC filter wrapper)
+    desc: Run the blood test suites
     cmds:
-      - 'BLOOD_CC="{{.TASKFILE_DIR}}/../bmacs/scripts/clang-filter" "{{.BLOOD}}" test'
+      - "{{.BLOOD}} test"
 
   check:
     desc: Type-check (and ownership-check) the workspace

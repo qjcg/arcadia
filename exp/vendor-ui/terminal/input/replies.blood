@@ -1,0 +1,315 @@
+/// Recognize terminal replies and decode control strings, including color reports.
+namespace terminal;
+
+// --- Terminal reply grammar ---
+// Terminal replies in the input grammar. The probe consumes decoded events, not bytes.
+
+/// An absolute lifetime, not extended by more input. Longer than both the ESC ambiguity timer
+/// and the first-paint fence. Check before inspecting newly arrived bytes.
+priv const REPLY_TIMEOUT_NS: u64 = 250_000_000;
+
+priv fn ti_prefix(input: [u8], from: u64, end: u64, prefix: str) -> bool {
+    let want: [u8] = prefix
+    if from + want.len > end { false } else { std.bytes.eq(input[from..from + want.len], want) }
+}
+
+@derive(Copy)
+priv enum TiLead { Key, Wait, String { kind: ReplyKind }, Report { ev: Event, end: u64, resumed: bool = false } }
+
+/// At any ESC (including one inside a key), look only far enough to identify a report: a
+/// terminal's reply (`CSI ?`) or something the host or a driver wrote into the stream (`CSI =`).
+priv fn ti_lead(input: [u8], at: u64, final: bool, form: InputForm, trusted_report: bool) -> TiLead {
+    let n: u64 = input.len - at
+    if n > 1 && input[at+1] == '[' {
+        if n == 2 && !final { TiLead.Wait }
+        else if n > 2 && (input[at+2] == '?' || input[at+2] == '=') {
+            let c: TiCsi = ti_parse_csi(input, at+2)
+            if c.fin == 0 && !final { TiLead.Wait }
+            else if c.fin == 1 || c.fin == 2 { TiLead.Key }
+            else {
+                let ev: Event = ti_csi_event(c, at, form, trusted_report)
+                if ev is Event.Unknown { TiLead.Key } else {
+                    let resumed: bool = trusted_report && c.marker == 61 && c.inter == 0 && c.fin == 't' && c.p0 == 49
+                    TiLead.Report { ev, end: c.end, resumed }
+                }
+            }
+        } else { TiLead.Key }
+    } else if n == 1 {
+        if final { TiLead.Key } else { TiLead.Wait }
+    } else if input[at + 1] == 'P' {
+        if n == 2 {
+            if final { TiLead.Key } else { TiLead.Wait }
+        } else {
+            ti_lead_one(input, at, n, final, ReplyKind.Rgb)
+                ?? ti_lead_one(input, at, n, final, ReplyKind.Tc)
+                ?? ti_lead_one(input, at, n, final, ReplyKind.Unsupported)
+                ?? ti_lead_one(input, at, n, final, ReplyKind.Version)
+                ?? ti_lead_unknown(input, at, n, final, ReplyKind.UnknownSt)
+        }
+    } else if input[at + 1] == ']' {
+        if n == 2 {
+            if final { TiLead.Key } else { TiLead.Wait }
+        } else {
+            ti_lead_one(input, at, n, final, ReplyKind.Foreground)
+                ?? ti_lead_one(input, at, n, final, ReplyKind.Background)
+                ?? ti_lead_one(input, at, n, final, ReplyKind.Palette)
+                ?? ti_lead_unknown(input, at, n, final, ReplyKind.UnknownOsc)
+        }
+    } else if input[at + 1] == '_' || input[at + 1] == '^' || input[at + 1] == 'X' {
+        if n == 2 {
+            if final { TiLead.Key } else { TiLead.Wait }
+        } else {
+            ti_lead_unknown(input, at, n, final, ReplyKind.UnknownSt)
+        }
+    } else {
+        TiLead.Key
+    }
+}
+
+/// Frame any unrecognized OSC/DCS/APC/PM/SOS string starting at `at` (`n >= 3`).
+/// A bare 2-byte `ESC ]` / `ESC P` immediately followed by another escape sequence (not `ESC \\`)
+/// stays a key so an interrupting reply right after `Alt+]` or `Alt+P` preserves both.
+priv fn ti_lead_unknown(input: [u8], at: u64, n: u64, final: bool, kind: ReplyKind) -> TiLead {
+    if input[at + 2] == 27 {
+        if n == 3 {
+            if final { TiLead.Key } else { TiLead.Wait }
+        } else if input[at + 3] == 92 {
+            TiLead.String { kind }
+        } else {
+            TiLead.Key
+        }
+    } else {
+        TiLead.String { kind }
+    }
+}
+
+priv fn ti_end_string(mut d: Decoder, at: u64) {
+    d.at = at
+    d.mode = InputMode.Key
+    d.scan = 0
+    d.overflow = false
+    d.reply_esc = false
+}
+
+priv fn ti_lead_one(input: [u8], at: u64, n: u64, final: bool, kind: ReplyKind) -> Option<TiLead> {
+    let prefix: str = ti_reply_prefix(kind)
+    let want: [u8] = prefix
+    let k: u64 = std.num.min(n, want.len)
+    let matches: bool = if k <= 2u64 { true } else { std.bytes.eq(input[at + 2u64..at + k], want[2u64..k]) }
+    if matches && k == prefix.len { Option<TiLead>.Some(TiLead.String { kind }) }
+    else if matches && !final { Option<TiLead>.Some(TiLead.Wait) }
+    else { Option<TiLead>.None }
+}
+
+/// A committed string owns bytes through BEL/ST. Keep only its framing past 128 bytes. ETX
+/// interrupts immediately; it is never payload in any of the supported reports.
+priv fn ti_string(input: [u8], mut d: Decoder, kind: ReplyKind) -> Event {
+    let start: u64 = d.at
+    let allow_bel: bool = kind == ReplyKind.Foreground || kind == ReplyKind.Background || kind == ReplyKind.Palette || kind == ReplyKind.UnknownOsc
+    loop (i: u64 = d.scan) {
+        if i >= input.len {
+            d.scan = input.len
+            if d.overflow { d.at = input.len; }
+            break Event.None
+        }
+        if d.reply_esc {
+            let b: u8 = input[i]
+            if b == 3 {
+                ti_end_string(mut d, i + 1)
+                break ti_control(b)
+            }
+            if i >= start && i - start >= 128 { d.overflow = true; }
+            if b == 92 || (allow_bel && b == 7) {
+                let st: bool = b == 92
+                let body_end: u64 = if st { if i > start { i - 1 } else { start } } else { i }
+                let ev: Event = if d.overflow { Event.Unknown { span: ti_span(start, i + 1) } }
+                    else { ti_string_event(kind, input, start, body_end, i + 1) }
+                ti_end_string(mut d, i + 1)
+                break ev
+            }
+            d.reply_esc = b == 27
+            continue(i + 1)
+        }
+        let hit: u64 = if allow_bel {
+            std.bytes.find_byte3(input, i, input.len, 3u8, 27u8, 7u8)
+        } else {
+            std.bytes.find_byte2(input, i, input.len, 3u8, 27u8)
+        }
+        if hit >= input.len {
+            if input.len >= start && input.len - start > 128 { d.overflow = true; }
+            d.scan = input.len
+            if d.overflow { d.at = input.len; }
+            break Event.None
+        }
+        let b: u8 = input[hit]
+        if b == 3 {
+            ti_end_string(mut d, hit + 1)
+            break ti_control(b)
+        }
+        if hit >= start && hit - start >= 128 { d.overflow = true; }
+        if allow_bel && b == 7 {
+            let ev: Event = if d.overflow { Event.Unknown { span: ti_span(start, hit + 1) } }
+                else { ti_string_event(kind, input, start, hit, hit + 1) }
+            ti_end_string(mut d, hit + 1)
+            break ev
+        }
+        d.reply_esc = true
+        continue(hit + 1)
+    }
+}
+
+/// XParseColor rgb:R/G/B permits one to four digits per channel, each scaled independently.
+priv fn ti_channel(input: [u8], mut at: u64, end: u64) -> u32 {
+    let start: u64 = at
+    loop (v: u32 = 0, max: u32 = 0) {
+        let d: u8 = if at == end { 255u8 } else { std.enc.HEX_VALUES[input[at].to_u64()] }
+        if d > 15u8 {
+            break if max == 0 { 256 } else { (v * 255 + max / 2) / max }
+        } else if at - start == 4 { break 256 } else {
+            at = at + 1
+            continue(v * 16 + d.to_u32(), max * 16 + 15)
+        }
+    }
+}
+
+/// `rgb:R/G/B` from `at` to exactly `end`, as 24-bit RGB.
+priv fn ti_rgb(input: [u8], from: u64, end: u64) -> Option<u32> {
+    if !ti_prefix(input, from, end, "rgb:") { Option<u32>.None } else {
+        let at: u64 = from + 4
+        let r: u32 = ti_channel(input, mut at, end)
+        if r > 255 || at == end || input[at] != '/' { Option<u32>.None } else {
+            at = at + 1
+            let g: u32 = ti_channel(input, mut at, end)
+            if g > 255 || at == end || input[at] != '/' { Option<u32>.None } else {
+                at = at + 1
+                let b: u32 = ti_channel(input, mut at, end)
+                if b > 255 || at != end { Option<u32>.None } else { Option<u32>.Some((r << 16) | (g << 8) | b) }
+            }
+        }
+    }
+}
+
+/// A matched prefix owns its payload. These shapes are input grammar, not outstanding queries.
+@derive(std.Eq, std.Show, Copy)
+priv enum ReplyKind { Rgb, Tc, Unsupported, Version, Foreground, Background, Palette, UnknownOsc, UnknownSt }
+
+priv fn ti_reply_prefix(kind: ReplyKind) -> str {
+    match kind {
+        ReplyKind.Rgb => "\u{1b}P1+r524742",
+        ReplyKind.Tc => "\u{1b}P1+r5463",
+        ReplyKind.Unsupported => "\u{1b}P0+r",
+        ReplyKind.Version => "\u{1b}P>|",
+        ReplyKind.Foreground => "\u{1b}]10;",
+        ReplyKind.Background => "\u{1b}]11;",
+        ReplyKind.Palette => "\u{1b}]4;",
+        ReplyKind.UnknownOsc => "\u{1b}]",
+        ReplyKind.UnknownSt => "\u{1b}_",
+    }
+}
+
+/// Accepts empty, `=38` (`"8"`), or case-insensitive `=382f382f38` (`"8/8/8"`) XTGETTCAP RGB values.
+priv fn ti_is_rgb_val(input: [u8], body: u64, end: u64) -> bool {
+    if body == end || (end == body + 3 && ti_prefix(input, body, end, "=38")) {
+        true
+    } else if end == body + 11 && input[body] == '=' {
+        let want: str = "382f382f38"
+        for i in 0..10 {
+            let b: u8 = input[body + 1 + i]
+            let lo: u8 = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+            if lo != want.byte(i) { break false }
+        } else { true }
+    } else {
+        false
+    }
+}
+
+/// Whether `input[at..end]` starts an XTVERSION version token after a space (trailing end,
+/// `(`, ASCII digit, `v`/`V` + digit, or `next-` + digit).
+priv fn ti_version_starts_at(input: [u8], at: u64, end: u64) -> bool {
+    if at >= end {
+        true
+    } else {
+        let b: u8 = input[at]
+        b == '('
+            || (b >= '0' && b <= '9')
+            || ((b == 'v' || b == 'V') && at + 1 < end && input[at + 1] >= '0' && input[at + 1] <= '9')
+            || (ti_prefix(input, at, end, "next-") && at + 5 < end && input[at + 5] >= '0' && input[at + 5] <= '9')
+    }
+}
+
+priv fn ti_string_event(kind: ReplyKind, input: [u8], esc: u64, end: u64, after: u64) -> Event {
+    let body: u64 = esc + ti_reply_prefix(kind).len
+    let unknown: Event = Event.Unknown { span: ti_span(esc, after) }
+    if body > end || end > input.len { return unknown }
+    match kind {
+        ReplyKind.Unsupported => unknown,
+        ReplyKind.UnknownOsc => unknown,
+        ReplyKind.UnknownSt => unknown,
+        ReplyKind.Rgb => if ti_is_rgb_val(input, body, end) { Event.Truecolor } else { unknown },
+        ReplyKind.Tc => if body == end { Event.Truecolor } else { unknown },
+        ReplyKind.Foreground => match ti_rgb(input, body, end) {
+            .Some(value) => Event.Foreground { rgb: value },
+            .None => unknown,
+        },
+        ReplyKind.Version => {
+            let first_space: u64 = end
+            let stop: u64 = loop (i: u64 = body) {
+                if i >= end || input[i] == '(' {
+                    break i
+                } else if input[i] == ' ' {
+                    if first_space == end { first_space = i; }
+                    let j: u64 = i + 1
+                    while j < end && input[j] == ' ' { j = j + 1; }
+                    if ti_version_starts_at(input, j, end) { break i } else { continue(j) }
+                } else {
+                    continue(i + 1)
+                }
+            }
+            let name_end: u64 = stop
+            while name_end > body && input[name_end - 1] == ' ' { name_end = name_end - 1; }
+            let program: str = std.bytes.to_str(input[body..name_end]) ?? ""
+            let detected: Kind = term_kind_from_name(program)
+            if detected is Kind.Unknown && first_space < name_end {
+                let single: str = std.bytes.to_str(input[body..first_space]) ?? ""
+                let single_kind: Kind = term_kind_from_name(single)
+                if !(single_kind is Kind.Unknown) {
+                    detected = single_kind
+                    stop = first_space
+                }
+            }
+            if detected is Kind.Unknown {
+                unknown
+            } else {
+                let vs: u64 = stop
+                while vs < end && (input[vs] == ' ' || input[vs] == '(') { vs = vs + 1; }
+                let ve: u64 = end
+                while ve > vs && (input[ve - 1] == ')' || input[ve - 1] == ' ') { ve = ve - 1; }
+                if vs + 1 < ve && (input[vs] == 'v' || input[vs] == 'V') && input[vs + 1] >= '0' && input[vs + 1] <= '9' {
+                    vs = vs + 1;
+                }
+                let ver_s: str = if vs < ve { std.bytes.to_str(input[vs..ve]) ?? "" } else { "" }
+                let (major, minor, patch) = parse_version_triple(ver_s)
+                Event.TermVersion { kind: detected, major, minor, patch }
+            }
+        },
+        ReplyKind.Palette => {
+            let at: u64 = body
+            let slot: u64 = loop (n: u64 = 0) {
+                if at < end && input[at] >= '0' && input[at] <= '9' && n < 1000 { let d: u64 = (input[at] - 48).to_u64(); at = at + 1; continue(n * 10 + d) } else { break n }
+            }
+            if at == body || slot > 255 || at == end || input[at] != ';' { unknown } else {
+                match ti_rgb(input, at + 1, end) {
+                    .Some(value) => Event.Palette { slot: slot.to_u8(), rgb: value },
+                    .None => unknown,
+                }
+            }
+        },
+        ReplyKind.Background => match ti_rgb(input, body, end) {
+            .Some(value) => {
+                let r: u32 = (value >> 16) & 255; let g: u32 = (value >> 8) & 255; let b: u32 = value & 255
+                Event.Background { light: 299*r + 587*g + 114*b >= 128000, rgb: Option<u32>.Some(value) }
+            },
+            .None => unknown,
+        },
+    }
+}

@@ -13,14 +13,11 @@ implemented (long lines clip; up/down follow the cursor).
 
 ## Tests
 
-`task test` runs the workspace suites through the
-`BLOOD_CC` filter wrapper from `exp/bmacs/scripts/` (the
-tests link `pkg/ui` C sources; headless tests need no
-wgpu/window-system packages). A bare `blood test` needs
-`BLOOD_CC=exp/bmacs/scripts/clang-filter` in the
-environment for the same reason. Tests drive the draw/on
-pair through a headless `ui.Scene` (`FakeShell`): pointer
-focus, key insertion, splits, and the minibuffer draw.
+`task test` runs the workspace suites. Tests drive the
+draw/on pair through a headless `ui.Scene` (`FakeShell`):
+pointer focus, key insertion, splits, and the minibuffer
+draw. (They link `pkg/ui` C sources, so the Linux dev
+packages below are needed to link them.)
 
 ## Build
 
@@ -36,19 +33,20 @@ succeeds but the binary exits 2 at startup (stub renderer).
 task build   # BMACS_WGPU=1 + BLOOD_CC=../bmacs/scripts/clang-filter
 ```
 
-The Taskfile builds through `../bmacs/scripts/clang-filter`,
-a `BLOOD_CC` wrapper needed on Blood 0.0.23: Blood compiles
-external C with `-fno-gnu-inline-asm`, but `pkg/ui` at
-0.0.23 emits ELF `.deplibs` via `__asm__` in
-`linux/ui_linux.h`, which that flag rejects. The wrapper
-strips the flag; the build task also sets `BMACS_WGPU=1`
-so the wrapper defines `UI_LINUX_HAS_WGPU=1`. A bare
-`blood build bmacsui.main` without the wrapper fails at
-that C compile step; use `task build`.
+`pkg/ui` is vendored under `exp/vendor-ui/` (see its
+README): the 0.0.23 copy with `linux/ui_linux.h` patched
+to emit asm-free `.blood.deplibs` records, because Blood
+0.0.23 compiles external C with `-fno-gnu-inline-asm`,
+which rejects the stock header's `__asm__`. The Taskfile
+build also sets `BMACS_WGPU=1` so the
+`../bmacs/scripts/clang-filter` wrapper defines
+`UI_LINUX_HAS_WGPU=1` (real renderer instead of the
+stub). A bare `blood build bmacsui.main` works without
+the wrapper but produces the stub-renderer binary.
 
-TODO (toolchain upgrade): upstream dev already fixed
-`ui_linux.h` to emit a `.blood.deplibs` data section
-instead of asm. When a Blood release containing the fix
-ships: bump the workspace toolchain pin, re-run
+TODO (toolchain upgrade): upstream dev already carries
+the asm-free header fix. When a Blood release containing
+it ships: bump the workspace toolchain pin, re-run
 `blood pkg lock`, retest all members, then delete
-`scripts/clang-filter` and the Taskfile `BLOOD_CC`.
+`exp/vendor-ui/` (restore `.Blood` deps) and the
+`clang-filter` wrapper.

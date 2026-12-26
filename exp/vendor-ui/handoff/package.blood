@@ -1,0 +1,8 @@
+/// Versioned state records and resident motion samples.
+Package {
+    name: "ui.handoff"
+    caps: []
+    batches: [
+        Batch { name: "ui.handoff", include: ["exp/vendor-ui/handoff/*.blood"] }
+    ]
+}

@@ -1,0 +1,1136 @@
+// Kernel: find_control uses SIMD and SWAR masks to locate ESC and UTF-8 C1 controls, with a scalar fallback for short and 0xC2 tails.
+// Reference: pkg/ansi/scan_tests.blood#ref_find_control
+// Test: pkg/ansi/scan_tests.blood#find_control matches ref_find_control across SIMD, SWAR, and C1 boundaries
+/// Escape boundaries for terminal text. A continuation byte inside an unrelated
+/// scalar is never an 8-bit control.
+namespace ansi
+
+/// Stack staging capacity (bytes) for `strip_into_staged`, leaving 64 bytes of slack past
+/// `STAGE_FLUSH` so a 32-byte chunk can emit branchless overlapping 32-byte wild stores.
+priv const STAGE_FLUSH: u64 = 1984u64
+
+/// L1-friendly tile size (bytes) for scanning and copying large plain prefixes in `strip_into`.
+priv const PLAIN_TILE: u64 = 16384u64
+
+/// Whether `c` is a UTF-8 continuation byte for a C1 control (`0x80..=0x9F`).
+@inline(always)
+priv fn is_c1_trail(c: u8) -> bool {
+    (c & 0xE0u8) == 0x80u8
+}
+
+/// Whether `c` is a CSI parameter or intermediate byte (`0x20..=0x3F`).
+@inline(always)
+@overflow(wrap)
+priv fn is_csi_param(c: u8) -> bool {
+    (c - 0x20u8) <= 0x1Fu8
+}
+
+/// Whether `c` is a CSI final byte (`0x40..=0x7E`).
+@inline(always)
+@overflow(wrap)
+priv fn is_csi_final(c: u8) -> bool {
+    (c - 0x40u8) <= 0x3Eu8
+}
+
+/// Whether `c` is a VT500 cancel byte (`CAN` `0x18` or `SUB` `0x1A`).
+@inline(always)
+priv fn is_cancel(c: u8) -> bool {
+    (c & 0xFDu8) == 0x18u8
+}
+
+/// Whether `b[at]` starts an ESC or UTF-8 C1 control within `b[..end]` (`at < end <= b.len()`).
+@inline(always)
+@overflow(wrap)
+priv fn is_ctrl_at(b: [u8], at: u64, end: u64) -> bool {
+    let c: u8 = b[at]
+    c == 0x1Bu8 || (c == 0xC2u8 && end - at >= 2u64 && is_c1_trail(b[at + 1u64]))
+}
+
+/// Control-string `Pending` state for a normalized introducer byte (`0x40..=0x5F`), or `.None`.
+@inline(always)
+priv fn string_pending_for(code: u8) -> Pending {
+    match code {
+        ']' => .Osc,
+        'P' | 'X' | '^' | '_' => .UntilSt,
+        _ => .None,
+    }
+}
+
+/// Raw 32-lane mask of candidate control lead bytes (`0x1B` or `0xC2`).
+@inline(always)
+priv fn raw_ctrl_mask32(v: simd<u8, 32>) -> u32 {
+    ((v == 0x1Bu8) | (v == 0xC2u8)).bitmask()
+}
+
+/// Raw 16-lane mask of candidate control lead bytes (`0x1B` or `0xC2`).
+@inline(always)
+priv fn raw_ctrl_mask16(v: simd<u8, 16>) -> u32 {
+    ((v == 0x1Bu8) | (v == 0xC2u8)).bitmask()
+}
+
+/// SWAR 8-byte high-bit mask flagging lanes equal to `0x1B` or `0xC2`.
+@inline(always)
+@overflow(wrap)
+priv fn swar_ctrl_mask(w: u64) -> u64 {
+    let xe: u64 = w ^ 0x1B1B_1B1B_1B1B_1B1Bu64
+    let xc: u64 = w ^ 0xC2C2_C2C2_C2C2_C2C2u64
+    ((xe - 0x0101_0101_0101_0101u64) & ~xe & 0x8080_8080_8080_8080u64)
+        | ((xc - 0x0101_0101_0101_0101u64) & ~xc & 0x8080_8080_8080_8080u64)
+}
+
+/// Resolve `raw_ctrl_mask32` (with precomputed `m_c2 != 0`) at `b[at..at + 32]` into exact
+/// ESC or UTF-8 C1 (`0xC2 0x80..=0x9F`) start positions within `b[..end]`.
+@inline(always)
+@overflow(wrap)
+priv fn resolve_ctrl32_c2(b: [u8], at: u64, end: u64, v: simd<u8, 32>, raw: u32, m_c2: u32) -> u32 {
+    let m_esc: u32 = raw ^ m_c2
+    let m_tr: u32 = ((v & std.simd.u8x32.splat(0xE0u8)) == std.simd.u8x32.splat(0x80u8)).bitmask()
+    let edge: u32 = if (m_c2 & 0x8000_0000u32) != 0u32 && at + 32u64 < end && is_c1_trail(b[at + 32u64]) {
+        0x8000_0000u32
+    } else {
+        0u32
+    }
+    m_esc | (m_c2 & (m_tr >> 1u32)) | edge
+}
+
+/// Skip a standard CSI body starting at `body` (right after `ESC [` or `0xC2 0x9B`).
+/// Kept scalar so the branch predictor speculates past short SGR lengths (`0m`, `31m`, `1;32m`)
+/// without stalling the loop-carried index dependency on a SIMD movemask/tzcnt chain.
+/// Returns `1 + end`, or `0` for embedded C0/DEL, CAN/SUB, ESC, or truncated sequences.
+@inline(always)
+@overflow(wrap)
+priv fn try_csi_end_fast(b: [u8], body: u64, n: u64) -> u64 {
+    let j: u64 = body
+    while j < n && is_csi_param(b[j]) { j += 1u64 }
+    if j < n && is_csi_final(b[j]) { return j + 2u64 }
+    0u64
+}
+
+/// Out-of-line SIMD continuation for CSI bodies longer than 37 parameter bytes.
+@cold
+@overflow(wrap)
+priv fn try_csi_end_long(b: [u8], start: u64, n: u64) -> u64 {
+    if start >= n || n > b.len() { return 0u64 }
+    let j: u64 = start
+    if n >= 32u64 {
+        let lim: u64 = n - 32u64
+        let me: simd<u8, 32> = std.simd.u8x32.splat(0xE0u8)
+        let t2: simd<u8, 32> = std.simd.u8x32.splat(0x20u8)
+        while j <= lim {
+            let non_p: u32 = ~((std.simd.u8x32.load(b, j) & me) == t2).bitmask()
+            if non_p != 0u32 {
+                let p: u64 = j + non_p.trailing_zeros().to_u64()
+                return if is_csi_final(b[p]) { p + 2u64 } else { 0u64 }
+            }
+            j += 32u64
+        }
+    }
+    try_csi_end_fast(b, j, n)
+}
+
+/// Skip a standard CSI body when `body + 37 <= n <= b.len()`: scans up to 5 param bytes in scalar
+/// (preserving branch-predictor speculation on `0m`/`31m`/`1;32m`), then scans 5..36 bytes
+/// (e.g. `38;5;n`, `38;2;r;g;bm`) in one branchless 32-byte SIMD load.
+@inline(always)
+@overflow(wrap)
+priv fn try_csi_end_fast32(b: [u8], body: u64, n: u64) -> u64 {
+    let w: [u8] = b[body..body + 37u64]
+    if !is_csi_param(w[0u64]) { return if is_csi_final(w[0u64]) { body + 2u64 } else { 0u64 } }
+    if !is_csi_param(w[1u64]) { return if is_csi_final(w[1u64]) { body + 3u64 } else { 0u64 } }
+    if !is_csi_param(w[2u64]) { return if is_csi_final(w[2u64]) { body + 4u64 } else { 0u64 } }
+    if !is_csi_param(w[3u64]) { return if is_csi_final(w[3u64]) { body + 5u64 } else { 0u64 } }
+    if !is_csi_param(w[4u64]) { return if is_csi_final(w[4u64]) { body + 6u64 } else { 0u64 } }
+    let v: simd<u8, 32> = std.simd.u8x32.load(w, 5u64)
+    let non_p: u32 = ~((v & std.simd.u8x32.splat(0xE0u8)) == std.simd.u8x32.splat(0x20u8)).bitmask()
+    if non_p != 0u32 {
+        let k: u64 = 5u64 + non_p.trailing_zeros().to_u64()
+        return if is_csi_final(w[k]) { body + k + 2u64 } else { 0u64 }
+    }
+    try_csi_end_long(b, body + 37u64, n)
+}
+
+/// Out-of-line SIMD scan for `b[from..end]` (`end <= b.len()`). Uses a 256-byte (8x32) fast skip
+/// for long plain runs and drops into a 32-byte loop with in-register C1 trail masking when
+/// non-C1 `0xC2` bytes appear (such as Latin-1 UTF-8).
+@inline(never)
+@overflow(wrap)
+priv fn find_control_far(b: [u8], from: u64, end: u64) -> u64 {
+    if from >= end || end > b.len() { return end }
+    let at: u64 = from
+    if end >= 256u64 {
+        let lim256: u64 = end - 256u64
+        while at <= lim256 {
+            let v0: simd<u8, 32> = std.simd.u8x32.load(b, at)
+            let v1: simd<u8, 32> = std.simd.u8x32.load(b, at + 32u64)
+            let v2: simd<u8, 32> = std.simd.u8x32.load(b, at + 64u64)
+            let v3: simd<u8, 32> = std.simd.u8x32.load(b, at + 96u64)
+            let v4: simd<u8, 32> = std.simd.u8x32.load(b, at + 128u64)
+            let v5: simd<u8, 32> = std.simd.u8x32.load(b, at + 160u64)
+            let v6: simd<u8, 32> = std.simd.u8x32.load(b, at + 192u64)
+            let v7: simd<u8, 32> = std.simd.u8x32.load(b, at + 224u64)
+            let m0: simd<bool, 32> = (v0 == 0x1Bu8) | (v0 == 0xC2u8) | (v1 == 0x1Bu8) | (v1 == 0xC2u8)
+            let m1: simd<bool, 32> = (v2 == 0x1Bu8) | (v2 == 0xC2u8) | (v3 == 0x1Bu8) | (v3 == 0xC2u8)
+            let m2: simd<bool, 32> = (v4 == 0x1Bu8) | (v4 == 0xC2u8) | (v5 == 0x1Bu8) | (v5 == 0xC2u8)
+            let m3: simd<bool, 32> = (v6 == 0x1Bu8) | (v6 == 0xC2u8) | (v7 == 0x1Bu8) | (v7 == 0xC2u8)
+            if ((m0 | m1) | (m2 | m3)).bitmask() != 0u32 { break }
+            at += 256u64
+        }
+        if at == end { return end }
+    }
+    if end >= 32u64 {
+        let lim32: u64 = end - 32u64
+        while at <= lim32 {
+            let v: simd<u8, 32> = std.simd.u8x32.load(b, at)
+            let raw: u32 = raw_ctrl_mask32(v)
+            if raw != 0u32 {
+                let tz: u64 = raw.trailing_zeros().to_u64()
+                if b[at + tz] == 0x1Bu8 { return at + tz }
+                if end - at >= 64u64 { return find_control_c2(b, at, end) }
+                let m_c2: u32 = (v == 0xC2u8).bitmask()
+                let hit: u32 = resolve_ctrl32_c2(b, at, end, v, raw, m_c2)
+                if hit != 0u32 { return at + hit.trailing_zeros().to_u64() }
+            }
+            at += 32u64
+        }
+        if at < end {
+            let v: simd<u8, 32> = std.simd.u8x32.load(b, lim32)
+            let raw: u32 = raw_ctrl_mask32(v)
+            let shift: u32 = (at - lim32).to_u32()
+            if (raw >> shift) != 0u32 {
+                let m_c2: u32 = (v == 0xC2u8).bitmask()
+                let hit: u32 = (if m_c2 == 0u32 { raw } else { resolve_ctrl32_c2(b, lim32, end, v, raw, m_c2) }) >> shift
+                if hit != 0u32 { return at + hit.trailing_zeros().to_u64() }
+            }
+        }
+        return end
+    }
+    find_control_near_c2(b, at, end)
+}
+
+/// Branchless 128B/64B C1-aware scan entered only once a non-ESC `0xC2` byte is seen.
+@cold
+@overflow(wrap)
+priv fn find_control_c2(b: [u8], from: u64, end: u64) -> u64 {
+    if from >= end || end > b.len() { return end }
+    let at: u64 = from
+    let v_esc: simd<u8, 32> = std.simd.u8x32.splat(0x1Bu8)
+    let v_c2: simd<u8, 32> = std.simd.u8x32.splat(0xC2u8)
+    let v_e0: simd<u8, 32> = std.simd.u8x32.splat(0xE0u8)
+    let v_80: simd<u8, 32> = std.simd.u8x32.splat(0x80u8)
+    let carry_c2: u64 = 0u64
+    if end >= 128u64 {
+        let lim128: u64 = end - 128u64
+        while at <= lim128 {
+            let v0: simd<u8, 32> = std.simd.u8x32.load(b, at)
+            let v1: simd<u8, 32> = std.simd.u8x32.load(b, at + 32u64)
+            let v2: simd<u8, 32> = std.simd.u8x32.load(b, at + 64u64)
+            let v3: simd<u8, 32> = std.simd.u8x32.load(b, at + 96u64)
+            let ea: u32 = ((v0 == v_esc) | (v1 == v_esc) | (v2 == v_esc) | (v3 == v_esc)).bitmask()
+            let c2_a: u64 = (v0 == v_c2).bitmask().to_u64() | ((v1 == v_c2).bitmask().to_u64() << 32u64)
+            let tr_a: u64 = ((v0 & v_e0) == v_80).bitmask().to_u64() | (((v1 & v_e0) == v_80).bitmask().to_u64() << 32u64)
+            let c2_b: u64 = (v2 == v_c2).bitmask().to_u64() | ((v3 == v_c2).bitmask().to_u64() << 32u64)
+            let tr_b: u64 = ((v2 & v_e0) == v_80).bitmask().to_u64() | (((v3 & v_e0) == v_80).bitmask().to_u64() << 32u64)
+            if (ea.to_u64() | (tr_a & ((c2_a << 1u64) | carry_c2)) | (tr_b & ((c2_b << 1u64) | (c2_a >> 63u64)))) != 0u64 { break }
+            carry_c2 = c2_b >> 63u64
+            at += 128u64
+        }
+    }
+    if end >= 64u64 {
+        let lim64: u64 = end - 64u64
+        while at <= lim64 {
+            let v0: simd<u8, 32> = std.simd.u8x32.load(b, at)
+            let v1: simd<u8, 32> = std.simd.u8x32.load(b, at + 32u64)
+            let ea: u32 = ((v0 == v_esc) | (v1 == v_esc)).bitmask()
+            let c2: u64 = (v0 == v_c2).bitmask().to_u64() | ((v1 == v_c2).bitmask().to_u64() << 32u64)
+            let tr: u64 = ((v0 & v_e0) == v_80).bitmask().to_u64() | (((v1 & v_e0) == v_80).bitmask().to_u64() << 32u64)
+            let c1_tr: u64 = tr & ((c2 << 1u64) | carry_c2)
+            if (ea.to_u64() | c1_tr) != 0u64 {
+                if (c1_tr & 1u64) != 0u64 { return at - 1u64 }
+                let e: u64 = (v0 == v_esc).bitmask().to_u64() | ((v1 == v_esc).bitmask().to_u64() << 32u64)
+                return at + (e | (c1_tr >> 1u64)).trailing_zeros()
+            }
+            carry_c2 = c2 >> 63u64
+            at += 64u64
+        }
+    }
+    if carry_c2 != 0u64 && at < end && is_c1_trail(b[at]) { return at - 1u64 }
+    find_control_near_c2(b, at, end)
+}
+
+/// Scalar C1-aware scan used when a `0xC2` byte appears in a `< 32`-byte tail.
+@cold
+@overflow(wrap)
+priv fn find_control_near_c2(b: [u8], from: u64, end: u64) -> u64 {
+    let at: u64 = from
+    while at < end {
+        if is_ctrl_at(b, at, end) { return at }
+        at += 1u64
+    }
+    end
+}
+
+/// Compact inline short-range scan (`1 <= end - from < 32`, `end <= b.len()`).
+@inline(always)
+@overflow(wrap)
+priv fn find_control_near(b: [u8], from: u64, end: u64) -> u64 {
+    let rem: u64 = end - from
+    if rem >= 16u64 {
+        let raw0: u32 = raw_ctrl_mask16(std.simd.u8x16.load(b, from))
+        if raw0 != 0u32 {
+            let tz0: u64 = raw0.trailing_zeros().to_u64()
+            if b[from + tz0] == 0x1Bu8 { return from + tz0 }
+            return find_control_near_c2(b, from + tz0, end)
+        }
+        let tail: u64 = end - 16u64
+        if tail > from {
+            let raw1: u32 = raw_ctrl_mask16(std.simd.u8x16.load(b, tail))
+            if raw1 != 0u32 {
+                let tz1: u64 = raw1.trailing_zeros().to_u64()
+                if b[tail + tz1] == 0x1Bu8 { return tail + tz1 }
+                return find_control_near_c2(b, tail + tz1, end)
+            }
+        }
+        return end
+    }
+    if rem >= 8u64 {
+        let m0: u64 = swar_ctrl_mask(std.bytes.load_u64_le(b, from))
+        if m0 != 0u64 {
+            let off0: u64 = m0.trailing_zeros() >> 3u64
+            if b[from + off0] == 0x1Bu8 { return from + off0 }
+            return find_control_near_c2(b, from + off0, end)
+        }
+        let tail: u64 = end - 8u64
+        if tail > from {
+            let m1: u64 = swar_ctrl_mask(std.bytes.load_u64_le(b, tail))
+            if m1 != 0u64 {
+                let off1: u64 = m1.trailing_zeros() >> 3u64
+                if b[tail + off1] == 0x1Bu8 { return tail + off1 }
+                return find_control_near_c2(b, tail + off1, end)
+            }
+        }
+        return end
+    }
+    let at: u64 = from
+    while at < end {
+        let c: u8 = b[at]
+        if c == 0x1Bu8 { return at }
+        if c == 0xC2u8 { return find_control_near_c2(b, at, end) }
+        at += 1u64
+    }
+    end
+}
+
+/// Whether `b[at]` starts an ESC (`0x1B`) or UTF-8-encoded C1 (`0xC2 0x80..=0x9F`) control.
+/// C0 controls other than ESC return `false`.
+@inline(always)
+@overflow(wrap)
+pub fn is_control(b: [u8], at: u64) -> bool {
+    let n: u64 = b.len()
+    at < n && is_ctrl_at(b, at, n)
+}
+
+/// Find an ESC or UTF-8 C1 control in `b[from..end]`, where `end = min(to, b.len())`.
+/// Returns `end` when absent or when `from >= end` (empty or reversed range).
+@inline(always)
+@overflow(wrap)
+pub fn find_control(b: [u8], from: u64, to: u64) -> u64 {
+    let end: u64 = if to > b.len() { b.len() } else { to }
+    if from >= end { return end }
+    let rem: u64 = end - from
+    if rem >= 32u64 {
+        let v: simd<u8, 32> = std.simd.u8x32.load(b, from)
+        let raw: u32 = raw_ctrl_mask32(v)
+        if raw != 0u32 {
+            let tz: u64 = raw.trailing_zeros().to_u64()
+            if b[from + tz] == 0x1Bu8 { return from + tz }
+            return find_control_far(b, from, end)
+        }
+        if rem <= 64u64 {
+            if rem == 32u64 { return end }
+            let tail: u64 = end - 32u64
+            let raw1: u32 = raw_ctrl_mask32(std.simd.u8x32.load(b, tail))
+            if raw1 == 0u32 { return end }
+            let tz1: u64 = raw1.trailing_zeros().to_u64()
+            if b[tail + tz1] == 0x1Bu8 { return tail + tz1 }
+            return find_control_far(b, tail, end)
+        }
+        return find_control_far(b, from + 32u64, end)
+    }
+    find_control_near(b, from, end)
+}
+
+/// Only multi-line control strings (`Osc`, `UntilSt`) carry state across separate `strip_into`
+/// calls; ESC and CSI sequences are not resumed across line-split calls, and splitting a two-byte
+/// ST (`ESC \\` or `0xC2 0x9C`) across calls is outside this line-oriented contract (a trailing
+/// `ESC` clears `Pending` so the next call's `\\` is kept, whereas a trailing `0xC2` stays inside
+/// the pending string until a complete terminator or abort). OSC also accepts BEL.
+@derive(Copy)
+pub enum Pending {
+    None
+    Osc
+    UntilSt
+}
+
+/// Resolve a control-string candidate byte at `p < n`; returns `1 + next_i` when the string ends
+/// (clearing `pending`), or `0` for false-positive `0x19` or non-C1 `0xC2`.
+@inline(always)
+@overflow(wrap)
+priv fn string_hit(b: [u8], p: u64, n: u64, mut pending: Pending) -> u64 {
+    let c: u8 = b[p]
+    if c == 0x1Bu8 {
+        pending = .None
+        if n - p >= 2u64 && b[p + 1u64] == '\\' { return p + 3u64 }
+        return p + 1u64
+    }
+    if c != 0xC2u8 {
+        if c == 0x19u8 { return 0u64 }
+        // BEL (only masked when pending is .Osc), CAN (0x18), or SUB (0x1A).
+        pending = .None
+        return p + 2u64
+    }
+    if n - p >= 2u64 && is_c1_trail(b[p + 1u64]) {
+        pending = .None
+        if b[p + 1u64] == 0x9Cu8 { return p + 3u64 }
+        return p + 1u64
+    }
+    0u64
+}
+
+/// 32-lane candidate mask for control-string termination/abort (`0x18..=0x1B`, `0xC2`, and `BEL` for OSC).
+@inline(always)
+priv fn str_mask32(v: simd<u8, 32>, is_osc: bool) -> simd<bool, 32> {
+    let base: simd<bool, 32> = ((v & std.simd.u8x32.splat(0xFCu8)) == std.simd.u8x32.splat(0x18u8))
+        | (v == std.simd.u8x32.splat(0xC2u8))
+    if is_osc { base | (v == std.simd.u8x32.splat(0x07u8)) } else { base }
+}
+
+/// Inline control-string scanner used on `strip_into_staged` exit edges (avoids hoisting 4 YMM
+/// constants into the CSI loop and avoids `vzeroupper`/`string_end` call overhead on OSC/DCS).
+@inline(always)
+@overflow(wrap)
+priv fn scan_str_inline(b: [u8], start: u64, n: u64, state: Pending, mut pending: Pending) -> u64 {
+    let is_osc: bool = state is .Osc
+    let j: u64 = start
+    if n >= 32u64 {
+        let lim32: u64 = n - 32u64
+        while j <= lim32 {
+            let om: u32 = str_mask32(std.simd.u8x32.load(b, j), is_osc).bitmask()
+            if om != 0u32 {
+                let op: u64 = j + om.trailing_zeros().to_u64()
+                let oc: u8 = b[op]
+                if is_osc && oc == 0x07u8 { return op + 1u64 }
+                if oc == 0x1Bu8 && op + 1u64 < n && b[op + 1u64] == '\\' { return op + 2u64 }
+                pending = state
+                return string_end(b, op, mut pending)
+            }
+            j += 32u64
+        }
+    }
+    pending = state
+    string_end(b, j, mut pending)
+}
+
+/// Advance past a control-string body starting at `start`, updating `pending` to `.None` when a
+/// terminator (`BEL` for `Osc`, `ESC \\`, or C1 `ST` `0xC2 0x9C`) or abort (`CAN`, `SUB`, bare
+/// `ESC`, or another C1 control) is reached. Returns `b.len()` if the string stays open past EOF.
+@overflow(wrap)
+priv fn string_end(b: [u8], start: u64, mut pending: Pending) -> u64 {
+    let n: u64 = b.len()
+    let i: u64 = start
+    let bel: u8 = if pending is .Osc { 0x07u8 } else { 0x1Bu8 }
+    if i < n && n >= 32u64 {
+        let lim32: u64 = n - 32u64
+        let mask_fc: simd<u8, 32> = std.simd.u8x32.splat(0xFCu8)
+        let tag_18: simd<u8, 32> = std.simd.u8x32.splat(0x18u8)
+        let v_c2: simd<u8, 32> = std.simd.u8x32.splat(0xC2u8)
+        let v_bel: simd<u8, 32> = std.simd.u8x32.splat(bel)
+        while i <= lim32 {
+            let v: simd<u8, 32> = std.simd.u8x32.load(b, i)
+            let m: u32 = (((v & mask_fc) == tag_18) | (v == v_c2) | (v == v_bel)).bitmask()
+            if m != 0u32 {
+                loop {
+                    let p: u64 = i + m.trailing_zeros().to_u64()
+                    let done: u64 = string_hit(b, p, n, mut pending)
+                    if done != 0u64 { return done - 1u64 }
+                    m &= m - 1u32
+                    if m == 0u32 { break }
+                }
+            }
+            i += 32u64
+        }
+    }
+    if i < n && n - i >= 16u64 {
+        let v: simd<u8, 16> = std.simd.u8x16.load(b, i)
+        let mask_fc: simd<u8, 16> = std.simd.u8x16.splat(0xFCu8)
+        let tag_18: simd<u8, 16> = std.simd.u8x16.splat(0x18u8)
+        let m: u32 = (((v & mask_fc) == tag_18) | (v == 0xC2u8) | (v == bel)).bitmask()
+        while m != 0u32 {
+            let p: u64 = i + m.trailing_zeros().to_u64()
+            let done: u64 = string_hit(b, p, n, mut pending)
+            if done != 0u64 { return done - 1u64 }
+            m &= m - 1u32
+        }
+        i += 16u64
+    }
+    while i < n {
+        let c: u8 = b[i]
+        if (c & 0xFCu8) == 0x18u8 || c == 0xC2u8 || c == bel {
+            let done: u64 = string_hit(b, i, n, mut pending)
+            if done != 0u64 { return done - 1u64 }
+        }
+        i += 1u64
+    }
+    i
+}
+
+/// Classification returned by `scan_ctrl` so `strip_seq_slow_dst` can enforce `Strip.KeepPairs`.
+@derive(Copy)
+priv enum ScanKind {
+    Drop
+    Pair
+    OpenIntermediate
+    CancelledIntermediate
+}
+
+/// First closing link delimiter in `0x20..=0x2F` (`)`, `"`, `'`) inside `b[from..min(to, b.len())]`,
+/// or the clamped endpoint when absent.
+@overflow(wrap)
+priv fn find_link_closer(b: [u8], from: u64, to: u64) -> u64 {
+    let end: u64 = if to > b.len() { b.len() } else { to }
+    if from < end && end - from >= 24u64 {
+        return std.bytes.find_byte3(b, from, end, ')', '"', '\'')
+    }
+    let i: u64 = from
+    while i < end {
+        let c: u8 = b[i]
+        if c == ')' || c == '"' || c == '\'' { return i }
+        i += 1u64
+    }
+    end
+}
+
+/// Non-NUL C0 bytes (other than CAN, SUB, and ESC) executed inline by VT500/xterm during
+/// ESC, ESC-intermediate, and CSI states.
+@inline(always)
+@overflow(wrap)
+priv fn is_c0_executed(c: u8) -> bool {
+    (c - 0x01u8) <= 0x1Eu8 && !is_cancel(c) && c != 0x1Bu8
+}
+
+/// C0 bytes (other than CAN, SUB, and ESC) and DEL do not exit VT500/xterm ESC, ESC-intermediate,
+/// or CSI states: NUL and DEL are ignored, while other non-abort C0 bytes execute inline.
+@inline(always)
+@overflow(wrap)
+priv fn is_seq_embedded(c: u8) -> bool {
+    c == 0x00u8 || c == 0x7Fu8 || is_c0_executed(c)
+}
+
+/// Append VT500-executed non-NUL C0 bytes from `b[from..to]` to `dst`.
+@overflow(wrap)
+priv fn push_executed_c0(b: [u8], from: u64, to: u64, mut dst: std.bytes.Bytes) {
+    let i: u64 = from
+    while i < to {
+        if is_c0_executed(b[i]) { dst.push_byte(b[i]) }
+        i += 1u64
+    }
+}
+
+/// Append retained bytes from an incomplete or cancelled intermediate run, dropping ignored NUL/DEL.
+@overflow(wrap)
+priv fn push_kept_intermediate(b: [u8], from: u64, to: u64, mut dst: std.bytes.Bytes) {
+    let i: u64 = from
+    while i < to {
+        let c: u8 = b[i]
+        if c != 0x00u8 && c != 0x7Fu8 { dst.push_byte(c) }
+        i += 1u64
+    }
+}
+
+/// Emit `U+FFFD` (`EF BF BD`) to `dst` without constructing a `str`.
+@inline(always)
+priv fn push_fffd(mut dst: std.bytes.Bytes) {
+    dst.push_u16_le(0xBFEFu16)
+    dst.push_byte(0xBDu8)
+}
+
+/// Emit `b[from..at]` (`from < at`), replacing a trailing stray `0xC2` immediately preceding a
+/// control (`has_ctrl`) with `U+FFFD` so stripping the control cannot fuse `0xC2` with a later byte.
+@inline(always)
+priv fn push_run_guard_c2(b: [u8], from: u64, at: u64, has_ctrl: bool, mut dst: std.bytes.Bytes) {
+    if has_ctrl && b[at - 1u64] == 0xC2u8 {
+        if at - 1u64 > from { dst.push_bytes(b[from..at - 1u64]) }
+        push_fffd(mut dst)
+    } else {
+        dst.push_bytes(b[from..at])
+    }
+}
+
+/// Append `src[0..count]` (`count <= 32`) inline via `Bytes.push_u64_le`/`push_u32_le`/
+/// `push_u16_le`/`push_byte`, bypassing `Bytes.push_bytes` + `memcpy@plt` for tiny slices.
+@inline(always)
+@overflow(wrap)
+priv fn push_tiny(mut dst: std.bytes.Bytes, src: [u8], count: u64) {
+    if count == 0u64 { return }
+    let k: u64 = 0u64
+    let r: u64 = count
+    if r >= 16u64 {
+        dst.push_u64_le(std.bytes.load_u64_le(src, k))
+        dst.push_u64_le(std.bytes.load_u64_le(src, k + 8u64))
+        k += 16u64
+        r -= 16u64
+        if r == 0u64 { return }
+        if r >= 16u64 {
+            dst.push_u64_le(std.bytes.load_u64_le(src, k))
+            dst.push_u64_le(std.bytes.load_u64_le(src, k + 8u64))
+            k += 16u64
+            r -= 16u64
+        }
+        if r == 0u64 { return }
+    }
+    if r >= 8u64 {
+        dst.push_u64_le(std.bytes.load_u64_le(src, k))
+        k += 8u64
+        r -= 8u64
+    }
+    if r >= 4u64 {
+        dst.push_u32_le(std.bytes.load_u32_le(src, k))
+        k += 4u64
+        r -= 4u64
+    }
+    if r >= 2u64 {
+        dst.push_u16_le(std.bytes.load_u16_le(src, k))
+        k += 2u64
+        r -= 2u64
+    }
+    if r != 0u64 {
+        dst.push_byte(src[k])
+    }
+}
+
+
+/// Return `(end, kind, c0_end)` for the control starting at `at` (caller guarantees `is_control(b, at)`).
+@inline(always)
+@overflow(wrap)
+priv fn scan_ctrl(b: [u8], at: u64, mut pending: Pending) -> (u64, ScanKind, u64) {
+    let n: u64 = b.len()
+    if n - at < 2u64 { return (n, .Drop, 0u64) }
+    // In VT500 escape state, C0 (except CAN/SUB/ESC) and DEL precede introducer dispatch.
+    let first_b: u64 = at + 1u64
+    let is_c1: bool = b[at] == 0xC2u8
+    let saw_c0: bool = false
+    if !is_c1 {
+        while first_b < n && is_seq_embedded(b[first_b]) {
+            if is_c0_executed(b[first_b]) { saw_c0 = true }
+            first_b += 1u64
+        }
+        if first_b >= n { return (n, .Drop, if saw_c0 { n } else { 0u64 }) }
+        let fb: u8 = b[first_b]
+        if is_cancel(fb) { return (first_b + 1u64, .Drop, if saw_c0 { first_b } else { 0u64 }) }
+    }
+    // C1 U+0080..U+009F corresponds to ESC followed by 0x40..0x5F.
+    let code: u8 = if is_c1 { b[at + 1u64] - 0x40u8 } else { b[first_b] }
+    let body: u64 = if is_c1 { at + 2u64 } else { first_b + 1u64 }
+    if code == '[' {
+        let i: u64 = body
+        // Per VT500/xterm, C0 (except CAN/SUB/ESC) and DEL stay in CSI; CAN/SUB abort it.
+        while i < n {
+            let c: u8 = b[i]
+            if is_csi_param(c) {
+                i += 1u64
+            } else if is_seq_embedded(c) {
+                if is_c0_executed(c) { saw_c0 = true }
+                i += 1u64
+            } else {
+                break
+            }
+        }
+        let c0_lim: u64 = if saw_c0 { i } else { 0u64 }
+        if i < n {
+            let c: u8 = b[i]
+            if is_csi_final(c) || is_cancel(c) { i += 1u64 }
+        }
+        return (i, .Drop, c0_lim)
+    }
+    let sp: Pending = string_pending_for(code)
+    if !(sp is .None) {
+        pending = sp
+        return (string_end(b, body, mut pending), .Drop, if saw_c0 { first_b } else { 0u64 })
+    }
+    if is_c1 { return (at + 2u64, .Drop, 0u64) }
+    // ESC, zero or more intermediate/embedded bytes, then a final (per VT500/xterm). Leave
+    // another ESC or a UTF-8 lead byte for the caller; CAN/SUB cancel and are consumed.
+    let i: u64 = first_b
+    let saw_inter: bool = false
+    while i < n {
+        let c: u8 = b[i]
+        if (c - 0x20u8) <= 0x0Fu8 {
+            saw_inter = true
+            i += 1u64
+        } else if is_seq_embedded(c) {
+            if is_c0_executed(c) { saw_c0 = true }
+            i += 1u64
+        } else {
+            break
+        }
+    }
+    let c0_lim: u64 = if saw_c0 { i } else { 0u64 }
+    if i < n && (b[i] - 0x30u8) <= 0x4Eu8 {
+        if i == at + 1u64 && !saw_inter { return (i + 1u64, .Pair, 0u64) }
+        return (i + 1u64, .Drop, c0_lim)
+    }
+    if i < n && is_cancel(b[i]) {
+        if saw_inter { return (i + 1u64, .CancelledIntermediate, c0_lim) }
+        return (i + 1u64, .Drop, c0_lim)
+    }
+    if saw_inter { return (i, .OpenIntermediate, c0_lim) }
+    (i, .Drop, c0_lim)
+}
+
+/// Out-of-line slow path for `sequence_end` returning only the end offset (avoids sret tuple).
+@cold
+@overflow(wrap)
+priv fn sequence_end_slow(b: [u8], at: u64) -> u64 {
+    let pending: Pending = .None
+    let (end, _, _) = scan_ctrl(b, at, mut pending)
+    end
+}
+
+/// End of the ESC or C1 sequence at this offset (spanning any embedded C0/DEL bytes through the
+/// terminating or abort byte so callers do not re-enter literal text mid-sequence), or `at` itself
+/// for ordinary text. Use `strip_into` to retain VT500-executed non-NUL C0 bytes inside ESC/CSI.
+@inline(always)
+@overflow(wrap)
+pub fn sequence_end(b: [u8], at: u64) -> u64 {
+    let n: u64 = b.len()
+    if at >= n { return at }
+    let c: u8 = b[at]
+    if c == 0x1Bu8 {
+        if n - at >= 2u64 {
+            let code: u8 = b[at + 1u64]
+            if code == '[' {
+                let end_p1: u64 = try_csi_end_fast(b, at + 2u64, n)
+                if end_p1 != 0u64 { return end_p1 - 1u64 }
+            } else {
+                let p: Pending = string_pending_for(code)
+                if !(p is .None) { return string_end(b, at + 2u64, mut p) }
+                if (code - 0x30u8) <= 0x4Eu8 { return at + 2u64 }
+            }
+        }
+        return sequence_end_slow(b, at)
+    }
+    if c == 0xC2u8 && n - at >= 2u64 && is_c1_trail(b[at + 1u64]) {
+        return sequence_end_slow(b, at)
+    }
+    at
+}
+
+/// Controls how `strip_into` handles two-byte `ESC` + final pairs.
+/// In `KeepPairs`, two-byte `ESC` + final pairs are retained for a downstream
+/// markup parser, while complete multi-byte `ESC` + intermediate + final
+/// sequences (per ECMA-35, e.g. `ESC ) SP m`) are still stripped. An incomplete
+/// intermediate run (at EOF, before a non-final byte, or cancelled by CAN/SUB) drops `ESC`, any
+/// trailing CAN/SUB, and any
+/// leading non-delimiter intermediates, retaining any suffix starting at a
+/// closing link delimiter (`)`, `"`, `'`) so an unterminated run cannot lose
+/// that delimiter or leave a bare `ESC` to fuse with later text.
+@derive(Copy)
+pub enum Strip {
+    All
+    KeepPairs
+}
+
+/// Emit a scanned control sequence's retained bytes directly into `dst` and return `end`.
+@cold
+@overflow(wrap)
+priv fn strip_seq_slow_dst(b: [u8], at: u64, mut pending: Pending, keep_pairs: bool, mut dst: std.bytes.Bytes) -> u64 {
+    let (end, kind, c0_end) = scan_ctrl(b, at, mut pending)
+    if keep_pairs {
+        match kind {
+            .Pair => dst.push_bytes(b[at..end]),
+            .OpenIntermediate | .CancelledIntermediate => {
+                let body_end: u64 = if kind is .CancelledIntermediate { end - 1u64 } else { end }
+                let keep: u64 = find_link_closer(b, at + 1u64, body_end)
+                if c0_end > at + 1u64 {
+                    let lim: u64 = if c0_end < keep { c0_end } else { keep }
+                    push_executed_c0(b, at + 1u64, lim, mut dst)
+                }
+                if keep < body_end { push_kept_intermediate(b, keep, body_end, mut dst) }
+            }
+            .Drop => if c0_end > at + 1u64 { push_executed_c0(b, at + 1u64, c0_end, mut dst) },
+        }
+    } else if c0_end > at + 1u64 {
+        push_executed_c0(b, at + 1u64, c0_end, mut dst)
+    }
+    end
+}
+
+/// Fast zero-output dispatch for standard 7-bit or C1 CSI, control strings (`OSC`/`DCS`/`SOS`/
+/// `PM`/`APC`), 2-byte C1 controls, and 2-byte ESC pairs when `!keep_pairs`. Returns `1 + next_i` when handled with no
+/// output, or `0` when the caller must flush and invoke `strip_seq_slow_dst`.
+@inline(always)
+@overflow(wrap)
+priv fn try_skip_ctrl_no_emit(b: [u8], at: u64, n: u64, keep_pairs: bool, mut pending: Pending) -> u64 {
+    if n - at < 2u64 { return n + 1u64 }
+    let lead: u8 = b[at]
+    let code: u8 = if lead == 0xC2u8 { b[at + 1u64] - 0x40u8 } else { b[at + 1u64] }
+    if code == '[' { return try_csi_end_fast(b, at + 2u64, n) }
+    let sp: Pending = string_pending_for(code)
+    if !(sp is .None) {
+        pending = sp
+        return string_end(b, at + 2u64, mut pending) + 1u64
+    }
+    if lead == 0xC2u8 || (!keep_pairs && (code - 0x30u8) <= 0x4Eu8) { return at + 3u64 }
+    0u64
+}
+
+/// General fallback handling cross-call trailing `0xC2` guard (when `dst` ends with `0xC2` on entry).
+@cold
+@overflow(wrap)
+priv fn strip_into_general(b: [u8], start: u64, mut pending: Pending, keep_pairs: bool, mut dst: std.bytes.Bytes) {
+    let n: u64 = b.len()
+    let i: u64 = start
+    while i < n {
+        let at: u64 = find_control(b, i, n)
+        if i < at && is_c1_trail(b[i]) {
+            let dn: u64 = dst.len()
+            if dn > 0u64 && dst.view_of()[dn - 1u64] == 0xC2u8 {
+                dst.truncate(dn - 1u64)
+                push_fffd(mut dst)
+            }
+        }
+        if i < at { push_run_guard_c2(b, i, at, at < n, mut dst) }
+        if at == n { return }
+        i = strip_seq_slow_dst(b, at, mut pending, keep_pairs, mut dst)
+    }
+}
+
+/// Shared stack-buffered strip loop for callers providing `tmp` with `tmp.len() >= b.len()`.
+/// Safe for overlapping 32-byte tail stores because `wpos <= s` throughout, so `n - s >= 32`
+/// implies `tmp.len() - wpos >= 32`. Returns the uncommitted tail length in `tmp[0..wpos]`.
+@inline(always)
+@overflow(wrap)
+priv fn strip_into_scratch(b: [u8], first: u64, mut pending: Pending, keep_pairs: bool, mut tmp: [u8], mut dst: std.bytes.Bytes) -> u64 {
+    let n: u64 = b.len()
+    let wpos: u64 = 0u64
+    let at: u64 = first
+    let i: u64 = 0u64
+    loop {
+        if at > i {
+            let has_stray: bool = at < n && b[at - 1u64] == 0xC2u8
+            let copy_end: u64 = if has_stray { at - 1u64 } else { at }
+            let s: u64 = i
+            while copy_end - s >= 32u64 {
+                std.simd.u8x32.store(std.simd.u8x32.load(b, s), mut tmp, wpos)
+                wpos += 32u64
+                s += 32u64
+            }
+            let rem: u64 = copy_end - s
+            if rem > 0u64 {
+                if n - s >= 32u64 { std.simd.u8x32.store(std.simd.u8x32.load(b, s), mut tmp, wpos) }
+                else { let _ = std.slice.copy_bytes(mut tmp[wpos..wpos + rem], b[s..s + rem]) }
+                wpos += rem
+            }
+            if has_stray {
+                if wpos > 0u64 { dst.push_bytes(tmp[0u64..wpos]); wpos = 0u64 }
+                push_fffd(mut dst)
+            }
+        }
+        if at >= n { break }
+        if b[at] == 0x1Bu8 && n - at >= 2u64 && b[at + 1u64] == '[' {
+            let end_p1: u64 = try_csi_end_fast(b, at + 2u64, n)
+            if end_p1 != 0u64 {
+                i = end_p1 - 1u64
+                if i >= n { break }
+                at = find_control(b, i, n)
+                continue
+            }
+        }
+        let next_p1: u64 = try_skip_ctrl_no_emit(b, at, n, keep_pairs, mut pending)
+        if next_p1 != 0u64 {
+            i = next_p1 - 1u64
+        } else {
+            if wpos > 0u64 { dst.push_bytes(tmp[0u64..wpos]); wpos = 0u64 }
+            i = strip_seq_slow_dst(b, at, mut pending, keep_pairs, mut dst)
+        }
+        if i >= n { break }
+        at = find_control(b, i, n)
+    }
+    wpos
+}
+
+/// Fast path for `n <= 64` with at least one control at `first < n`: stages into a 64-byte stack
+/// buffer (2 vector zero stores) and commits once via `push_tiny` (`<= 32` B) or `dst.push_bytes`.
+@overflow(wrap)
+priv fn strip_into_tiny(b: [u8], first: u64, mut pending: Pending, keep_pairs: bool, mut dst: std.bytes.Bytes) {
+    let tmp: [u8; 64] = [0u8; 64]
+    let wpos: u64 = strip_into_scratch(b, first, mut pending, keep_pairs, mut tmp[0u64..64u64], mut dst)
+    if wpos > 0u64 {
+        if wpos <= 32u64 { push_tiny(mut dst, tmp, wpos) } else { dst.push_bytes(tmp[0u64..wpos]) }
+    }
+}
+
+/// Fast path for `65 <= n <= 256` (e.g. single log lines) with a control at `first < n`.
+@inline(never)
+@overflow(wrap)
+priv fn strip_into_line(b: [u8], first: u64, mut pending: Pending, keep_pairs: bool, mut dst: std.bytes.Bytes) {
+    let tmp: [u8; 288] = [0u8; 288]
+    let wpos: u64 = strip_into_scratch(b, first, mut pending, keep_pairs, mut tmp[0u64..288u64], mut dst)
+    if wpos > 0u64 { dst.push_bytes(tmp[0u64..wpos]) }
+}
+
+/// Strip `b[emit_from..n]` where `first < n` is the first control at or after `emit_from`.
+/// Stages output in a 2 KiB stack buffer with branchless 32-byte wild stores (no per-run `Bytes`
+/// length/null/COW checks) and flushes directly to `dst` every ~2 KiB.
+@inline(never)
+@overflow(wrap)
+priv fn strip_into_staged(b: [u8], emit_from: u64, first: u64, mut pending: Pending, keep_pairs: bool, mut dst: std.bytes.Bytes) {
+    let n: u64 = b.len()
+    if first > emit_from { push_run_guard_c2(b, emit_from, first, true, mut dst) }
+    let tmp: [u8; 2048] = [0u8; 2048]
+    let wpos: u64 = 0u64
+    let i: u64 = first
+    let init_p1: u64 = try_skip_ctrl_no_emit(b, i, n, keep_pairs, mut pending)
+    if init_p1 != 0u64 { i = init_p1 - 1u64 } else { i = strip_seq_slow_dst(b, i, mut pending, keep_pairs, mut dst) }
+    if n >= 72u64 {
+        let lim72: u64 = n - 72u64
+        while i <= lim72 {
+            if wpos > STAGE_FLUSH {
+                dst.push_bytes(tmp[0u64..wpos])
+                wpos = 0u64
+            }
+            let base: u64 = i
+            let chunk_end: u64 = base + 32u64
+            let v: simd<u8, 32> = std.simd.u8x32.load(b, base)
+            let raw: u32 = raw_ctrl_mask32(v)
+            let tz0: u64 = raw.trailing_zeros().to_u64()
+            std.simd.u8x32.store(v, mut tmp, wpos)
+            wpos += tz0
+            if raw == 0u32 {
+                i = chunk_end
+                if n >= 128u64 {
+                    let lim128: u64 = n - 128u64
+                    while i <= lim128 && wpos <= 1920u64 {
+                        let v0: simd<u8, 32> = std.simd.u8x32.load(b, i)
+                        let v1: simd<u8, 32> = std.simd.u8x32.load(b, i + 32u64)
+                        let v2: simd<u8, 32> = std.simd.u8x32.load(b, i + 64u64)
+                        let v3: simd<u8, 32> = std.simd.u8x32.load(b, i + 96u64)
+                        let m0: simd<bool, 32> = (v0 == 0x1Bu8) | (v0 == 0xC2u8) | (v1 == 0x1Bu8) | (v1 == 0xC2u8)
+                        let m1: simd<bool, 32> = (v2 == 0x1Bu8) | (v2 == 0xC2u8) | (v3 == 0x1Bu8) | (v3 == 0xC2u8)
+                        if (m0 | m1).bitmask() != 0u32 { break }
+                        std.simd.u8x32.store(v0, mut tmp, wpos)
+                        std.simd.u8x32.store(v1, mut tmp, wpos + 32u64)
+                        std.simd.u8x32.store(v2, mut tmp, wpos + 64u64)
+                        std.simd.u8x32.store(v3, mut tmp, wpos + 96u64)
+                        wpos += 128u64
+                        i += 128u64
+                    }
+                }
+                continue
+            }
+            let at0: u64 = base + tz0
+            if b[at0] == 0x1Bu8 {
+                let at: u64 = at0
+                loop {
+                    let code: u8 = b[at + 1u64]
+                    let next_i: u64 = 0u64
+                    if code == '[' {
+                        let end_p1: u64 = try_csi_end_fast32(b, at + 2u64, n)
+                        if end_p1 != 0u64 { next_i = end_p1 - 1u64 }
+                    } else if code == ']' {
+                        i = scan_str_inline(b, at + 2u64, n, .Osc, mut pending)
+                        break
+                    } else if (code - 0x30u8) <= 0x4Eu8 && string_pending_for(code) is .None {
+                        if keep_pairs { tmp[wpos] = 0x1Bu8; tmp[wpos + 1u64] = code; wpos += 2u64 }
+                        next_i = at + 2u64
+                    } else if (code - 0x20u8) <= 0x0Fu8 {
+                        let c2: u8 = b[at + 2u64]
+                        if (c2 - 0x30u8) <= 0x4Eu8 {
+                            next_i = at + 3u64
+                        } else if !is_seq_embedded(c2) && (c2 - 0x20u8) > 0x0Fu8 {
+                            if keep_pairs && (code == ')' || code == '"' || code == '\'') { tmp[wpos] = code; wpos += 1u64 }
+                            next_i = if is_cancel(c2) { at + 3u64 } else { at + 2u64 }
+                        }
+                    } else if code == 0x1Bu8 {
+                        next_i = at + 1u64
+                    } else if !(string_pending_for(code) is .None) {
+                        i = scan_str_inline(b, at + 2u64, n, .UntilSt, mut pending)
+                        break
+                    }
+                    if next_i == 0u64 {
+                        if wpos > 0u64 { dst.push_bytes(tmp[0u64..wpos]); wpos = 0u64 }
+                        i = strip_seq_slow_dst(b, at, mut pending, keep_pairs, mut dst)
+                        break
+                    }
+                    i = next_i
+                    if i >= chunk_end { break }
+                    let rem_mask: u32 = raw >> (i - base).to_u32()
+                    let tz: u64 = rem_mask.trailing_zeros().to_u64()
+                    let copy_len: u64 = if rem_mask == 0u32 { chunk_end - i } else { tz }
+                    std.simd.u8x32.store(std.simd.u8x32.load(b, i), mut tmp, wpos)
+                    wpos += copy_len
+                    if rem_mask == 0u32 { i = chunk_end; break }
+                    at = i + tz
+                    if b[at] != 0x1Bu8 { i = at; break }
+                }
+                continue
+            }
+            // First candidate is `0xC2`: rewind `tz0` and resolve via precomputed `m_c2`.
+            let m_c2: u32 = (v == 0xC2u8).bitmask()
+            let ctrl: u32 = resolve_ctrl32_c2(b, base, n, v, raw, m_c2)
+            if ctrl == 0u32 {
+                if (m_c2 & 0x8000_0000u32) != 0u32 && is_control(b, chunk_end) {
+                    wpos = wpos - tz0 + 31u64
+                    dst.push_bytes(tmp[0u64..wpos])
+                    wpos = 0u64
+                    push_fffd(mut dst)
+                    let np1: u64 = try_skip_ctrl_no_emit(b, chunk_end, n, keep_pairs, mut pending)
+                    i = if np1 != 0u64 { np1 - 1u64 } else { strip_seq_slow_dst(b, chunk_end, mut pending, keep_pairs, mut dst) }
+                } else {
+                    wpos = wpos - tz0 + 32u64
+                    i = chunk_end
+                }
+                continue
+            }
+            let tz: u64 = ctrl.trailing_zeros().to_u64()
+            let at: u64 = base + tz
+            if tz > 0u64 && ((m_c2 >> (tz - 1u64).to_u32()) & 1u32) != 0u32 {
+                wpos = wpos - tz0 + tz - 1u64
+                if wpos > 0u64 { dst.push_bytes(tmp[0u64..wpos]); wpos = 0u64 }
+                push_fffd(mut dst)
+            } else {
+                wpos = wpos - tz0 + tz
+            }
+            if b[at] == 0x1Bu8 && b[at + 1u64] == '[' {
+                let ep1: u64 = try_csi_end_fast32(b, at + 2u64, n)
+                if ep1 != 0u64 { i = ep1 - 1u64; continue }
+            }
+            let np1: u64 = try_skip_ctrl_no_emit(b, at, n, keep_pairs, mut pending)
+            if np1 != 0u64 { i = np1 - 1u64 } else { if wpos > 0u64 { dst.push_bytes(tmp[0u64..wpos]); wpos = 0u64 }; i = strip_seq_slow_dst(b, at, mut pending, keep_pairs, mut dst) }
+        }
+    }
+    if wpos > 0u64 { dst.push_bytes(tmp[0u64..wpos]) }
+    // Remaining tail (< 72 bytes).
+    while i < n {
+        let at: u64 = find_control(b, i, n)
+        if at > i { push_run_guard_c2(b, i, at, at < n, mut dst) }
+        if at >= n { return }
+        let np1: u64 = try_skip_ctrl_no_emit(b, at, n, keep_pairs, mut pending)
+        if np1 != 0u64 {
+            i = np1 - 1u64
+        } else {
+            i = strip_seq_slow_dst(b, at, mut pending, keep_pairs, mut dst)
+        }
+    }
+}
+
+/// Large-buffer path (`n > 32 KiB`): reserves once and scans/copies plain prefixes in 16 KiB
+/// L1-resident tiles so the copy hits L1d instead of re-streaming the whole buffer from L2/L3.
+@inline(never)
+@overflow(wrap)
+priv fn strip_into_large(b: [u8], mut pending: Pending, keep_pairs: bool, mut dst: std.bytes.Bytes) {
+    let n: u64 = b.len()
+    dst.reserve(n)
+    let tile: u64 = 0u64
+    while tile < n {
+        let rem: u64 = n - tile
+        let tile_end: u64 = if rem > PLAIN_TILE { tile + PLAIN_TILE } else { n }
+        if tile_end < n {
+            while tile_end > tile && b[tile_end - 1u64] == 0xC2u8 {
+                tile_end -= 1u64
+            }
+            if tile_end == tile {
+                // Entire tile is 0xC2 bytes; hold back the last two so a trailing 0xC2 before
+                // a C1 sequence (0xC2 0x9B) at tile + PLAIN_TILE is still replaced with U+FFFD.
+                let safe: u64 = tile + PLAIN_TILE - 2u64
+                dst.push_bytes(b[tile..safe])
+                tile = safe
+                continue
+            }
+        }
+        let first: u64 = find_control(b, tile, tile_end)
+        if first < tile_end {
+            strip_into_staged(b, tile, first, mut pending, keep_pairs, mut dst)
+            return
+        }
+        dst.push_bytes(b[tile..tile_end])
+        tile = tile_end
+    }
+}
+
+/// Cold entry wrapper when `pending` is active on entry.
+@cold
+@overflow(wrap)
+priv fn strip_into_pending(b: [u8], mut pending: Pending, mode: Strip, mut dst: std.bytes.Bytes) {
+    let start: u64 = string_end(b, 0u64, mut pending)
+    if start >= b.len() { return }
+    let keep_pairs: bool = mode is .KeepPairs
+    let dn: u64 = dst.len()
+    if dn > 0u64 && dst.view_of()[dn - 1u64] == 0xC2u8 {
+        strip_into_general(b, start, mut pending, keep_pairs, mut dst)
+        return
+    }
+    let rest: [u8] = b[start..b.len()]
+    strip_into(rest, mut pending, mode, mut dst)
+}
+
+/// Cold single-byte path for `ESC` or non-ASCII bytes when `pending` is `.None`.
+@cold
+@overflow(wrap)
+priv fn strip_into_one_slow(c0: u8, mut dst: std.bytes.Bytes) {
+    if c0 == 0x1Bu8 { return }
+    if is_c1_trail(c0) {
+        let dn: u64 = dst.len()
+        if dn > 0u64 && dst.view_of()[dn - 1u64] == 0xC2u8 {
+            dst.truncate(dn - 1u64)
+            push_fffd(mut dst)
+        }
+    }
+    dst.push_byte(c0)
+}
+
+/// Out-of-line multi-byte dispatcher (`n >= 2`, `pending` is `.None`) keeping `strip_into` tiny.
+@inline(never)
+@overflow(wrap)
+priv fn strip_into_multi(b: [u8], mut pending: Pending, mode: Strip, mut dst: std.bytes.Bytes) {
+    let n: u64 = b.len()
+    let dn: u64 = dst.len()
+    if dn > 0u64 && dst.view_of()[dn - 1u64] == 0xC2u8 {
+        strip_into_general(b, 0u64, mut pending, mode is .KeepPairs, mut dst)
+        return
+    }
+    if n > 32768u64 {
+        strip_into_large(b, mut pending, mode is .KeepPairs, mut dst)
+        return
+    }
+    let first: u64 = find_control(b, 0u64, n)
+    if first == n {
+        if n <= 32u64 { push_tiny(mut dst, b, n) } else { dst.push_bytes(b) }
+        return
+    }
+    if n <= 64u64 { strip_into_tiny(b, first, mut pending, mode is .KeepPairs, mut dst); return }
+    if n <= 256u64 { strip_into_line(b, first, mut pending, mode is .KeepPairs, mut dst); return }
+    dst.reserve(n)
+    strip_into_staged(b, 0u64, first, mut pending, mode is .KeepPairs, mut dst)
+}
+
+/// Append text outside controls (retaining VT500-executed non-NUL C0 bytes embedded inside
+/// ESC, ESC-intermediate, and CSI sequences, while ignoring NUL and DEL and control-string bodies).
+/// Carry pending across lines, never across files.
+/// When appending to a nonempty `dst`, a trailing stray `0xC2` is replaced with U+FFFD if the
+/// next retained byte is in `0x80..=0x9F`, preventing cross-call C1 control synthesis.
+@inline
+@overflow(wrap)
+pub fn strip_into(b: [u8], mut pending: Pending, mode: Strip, mut dst: std.bytes.Bytes) {
+    let n: u64 = b.len()
+    if n == 0u64 { return }
+    if pending is .None {
+        if n == 1u64 {
+            let c0: u8 = b[0u64]
+            if c0 != 0x1Bu8 && c0 < 0x80u8 { dst.push_byte(c0) } else { strip_into_one_slow(c0, mut dst) }
+            return
+        }
+        strip_into_multi(b, mut pending, mode, mut dst)
+        return
+    }
+    strip_into_pending(b, mut pending, mode, mut dst)
+}
