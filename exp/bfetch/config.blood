@@ -121,7 +121,7 @@ pub fn supported_modules() -> Vec<str> {
 }
 
 /// The bytes as text, lossily when not valid UTF-8.
-priv fn lossy_string(out_b: std.bytes.Bytes) -> str {
+priv fn lossy_string(move out_b: std.bytes.Bytes) -> str {
     let r: Option<str> = try { .Some(out_b.to_str()?) } catch {
         std.Malformed { .. } => .None,
     }
@@ -191,7 +191,7 @@ priv fn strip_comments(text: str) -> str {
         out_b.push_byte(b)
         i += 1
     }
-    lossy_string(out_b)
+    lossy_string(move out_b)
 }
 
 /// Reads a JSON string starting at byte `i` (the opening
@@ -203,7 +203,7 @@ priv fn read_json_string(text: str, start: u64) -> (str, u64) {
     while i < bs.len() {
         let b: u8 = bs[i]
         if b == '\"' {
-            return (lossy_string(out_b), i + 1)
+            return (lossy_string(move out_b), i + 1)
         }
         if b == '\\' && i + 1 < bs.len() {
             let e: u8 = bs[i + 1]
@@ -217,7 +217,7 @@ priv fn read_json_string(text: str, start: u64) -> (str, u64) {
         out_b.push_byte(b)
         i += 1
     }
-    (lossy_string(out_b), i)
+    (lossy_string(move out_b), i)
 }
 
 /// Whether `pb` occurs in `bs` at byte index `at`.
