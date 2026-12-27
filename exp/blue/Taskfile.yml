@@ -40,6 +40,23 @@ tasks:
       - mkdir -p {{.BIN_DIR}}
       - "{{.BLOOD}} build -o {{.BIN}} ."
 
+  conformance:
+    desc: Run the differential corpus against cue (report only)
+    deps: [build]
+    cmds:
+      - python3 scripts/conformance.py
+
+  conformance:strict:
+    desc: Conformance corpus, failing on unexpected divergences
+    deps: [build]
+    cmds:
+      - python3 scripts/conformance.py --strict
+
+  harvest:
+    desc: Regenerate testdata/conformance from upstream cue testdata
+    cmds:
+      - python3 scripts/harvest.py
+
   run:
     desc: Run blue (args after -- pass through)
     deps: [build]

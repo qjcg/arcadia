@@ -1,0 +1,4399 @@
+-- vet_altdata-1/case.json --
+{"args": ["vet", "schema.cue", "jsonl:", "foo.data"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_altdata.txtar#1"}
+-- vet_altdata-1/input/export-stdout --
+
+{
+    "a": "b",
+    "c": "d"
+}
+-- vet_altdata-1/input/foo.data --
+
+{ "a": "b" }
+{ "c": "d" }
+
+-- vet_altdata-1/input/schema.cue --
+
+[string]: string
+
+-- vet_concrete-1/case.json --
+{"args": ["vet", "-c"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_concrete.txtar#1"}
+-- vet_concrete-1/expect-stderr --
+
+b.str: incomplete value string:
+    ./partial.cue:8:7
+dfl: incomplete value "b" | "a" | string:
+    ./partial.cue:19:6
+    ./partial.cue:20:6
+sum: incomplete value 1 | 2:
+    ./partial.cue:4:6
+two: incomplete value string:
+    ./partial.cue:21:6
+    ./partial.cue:22:6
+b.idx: invalid non-ground value string (must be concrete string):
+    ./partial.cue:8:7
+-- vet_concrete-1/input/expect-stderr --
+
+b.str: incomplete value string:
+    ./partial.cue:8:7
+dfl: incomplete value "b" | "a" | string:
+    ./partial.cue:19:6
+    ./partial.cue:20:6
+sum: incomplete value 1 | 2:
+    ./partial.cue:4:6
+two: incomplete value string:
+    ./partial.cue:21:6
+    ./partial.cue:22:6
+b.idx: invalid non-ground value string (must be concrete string):
+    ./partial.cue:8:7
+-- vet_concrete-1/input/partial.cue --
+
+package partial
+
+def: *1 | int
+sum: 1 | 2
+
+b: {
+	idx: a[str] // should resolve to top-level `a`
+	str: string
+}
+b: a: b: 4
+a: {
+	b: 3
+	c: 4
+}
+c: b & {str: "b"}
+
+// Issue #2507: errors for non-concrete values should report the positions
+// of all contributing conjuncts, including for conflicting defaults.
+dfl: *"b" | string
+dfl: *"a" | string
+two: string
+two: string
+-- vet_data-1/case.json --
+{"args": ["vet", "schema.cue", "data.yaml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_data.txtar#1"}
+-- vet_data-1/expect-stderr --
+
+languages.1.name: invalid value "dutch" (out of bound =~"^\\p{Lu}"):
+    ./schema.cue:3:8
+    ./data.yaml:5:11
+-- vet_data-1/input/data.toml --
+
+[[languages]]
+name = 'English'
+tag = 'en'
+[[languages]]
+name = 'dutch'
+tag = 'nl'
+[[languages]]
+name = 'Norwegian'
+tag = 'no'
+-- vet_data-1/input/data.yaml --
+
+languages:
+  - tag: en
+    name: English
+  - tag: nl
+    name: dutch
+  - tag: no
+    name: Norwegian
+-- vet_data-1/input/schema.cue --
+
+#Language: {
+	tag:  string
+	name: =~"^\\p{Lu}" // Must start with an uppercase letter.
+}
+languages: [...#Language]
+
+-- vet_data-1/input/toml-stderr --
+
+languages.1.name: invalid value "dutch" (out of bound =~"^\\p{Lu}"):
+    ./schema.cue:3:8
+    ./data.toml:5:8
+-- vet_data-1/input/yaml-stderr --
+
+languages.1.name: invalid value "dutch" (out of bound =~"^\\p{Lu}"):
+    ./schema.cue:3:8
+    ./data.yaml:5:11
+-- vet_data-2/case.json --
+{"args": ["export", "schema.cue", "data.yaml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_data.txtar#2"}
+-- vet_data-2/expect-stderr --
+
+languages.1.name: invalid value "dutch" (out of bound =~"^\\p{Lu}"):
+    ./schema.cue:3:8
+    ./data.yaml:5:11
+-- vet_data-2/input/data.toml --
+
+[[languages]]
+name = 'English'
+tag = 'en'
+[[languages]]
+name = 'dutch'
+tag = 'nl'
+[[languages]]
+name = 'Norwegian'
+tag = 'no'
+-- vet_data-2/input/data.yaml --
+
+languages:
+  - tag: en
+    name: English
+  - tag: nl
+    name: dutch
+  - tag: no
+    name: Norwegian
+-- vet_data-2/input/schema.cue --
+
+#Language: {
+	tag:  string
+	name: =~"^\\p{Lu}" // Must start with an uppercase letter.
+}
+languages: [...#Language]
+
+-- vet_data-2/input/toml-stderr --
+
+languages.1.name: invalid value "dutch" (out of bound =~"^\\p{Lu}"):
+    ./schema.cue:3:8
+    ./data.toml:5:8
+-- vet_data-2/input/yaml-stderr --
+
+languages.1.name: invalid value "dutch" (out of bound =~"^\\p{Lu}"):
+    ./schema.cue:3:8
+    ./data.yaml:5:11
+-- vet_data-3/case.json --
+{"args": ["vet", "schema.cue", "data.toml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_data.txtar#3"}
+-- vet_data-3/expect-stderr --
+
+languages.1.name: invalid value "dutch" (out of bound =~"^\\p{Lu}"):
+    ./schema.cue:3:8
+    ./data.toml:5:8
+-- vet_data-3/input/data.toml --
+
+[[languages]]
+name = 'English'
+tag = 'en'
+[[languages]]
+name = 'dutch'
+tag = 'nl'
+[[languages]]
+name = 'Norwegian'
+tag = 'no'
+-- vet_data-3/input/data.yaml --
+
+languages:
+  - tag: en
+    name: English
+  - tag: nl
+    name: dutch
+  - tag: no
+    name: Norwegian
+-- vet_data-3/input/schema.cue --
+
+#Language: {
+	tag:  string
+	name: =~"^\\p{Lu}" // Must start with an uppercase letter.
+}
+languages: [...#Language]
+
+-- vet_data-3/input/toml-stderr --
+
+languages.1.name: invalid value "dutch" (out of bound =~"^\\p{Lu}"):
+    ./schema.cue:3:8
+    ./data.toml:5:8
+-- vet_data-3/input/yaml-stderr --
+
+languages.1.name: invalid value "dutch" (out of bound =~"^\\p{Lu}"):
+    ./schema.cue:3:8
+    ./data.yaml:5:11
+-- vet_disjunction-1/case.json --
+{"args": ["vet", "x.cue", "justa.cue", "a.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_disjunction.txtar#1"}
+-- vet_disjunction-1/input/a.json --
+
+{
+	"a": "test"
+}
+-- vet_disjunction-1/input/b.json --
+
+{
+	"b": 42
+}
+-- vet_disjunction-1/input/both.cue --
+
+package x
+
+#A | #B
+-- vet_disjunction-1/input/justa.cue --
+
+package x
+
+#A
+-- vet_disjunction-1/input/justb.cue --
+
+package x
+
+#B
+-- vet_disjunction-1/input/x.cue --
+
+package x
+
+#A: {a: string}
+#B: {b: int}
+-- vet_disjunction-2/case.json --
+{"args": ["vet", "x.cue", "justb.cue", "b.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_disjunction.txtar#2"}
+-- vet_disjunction-2/input/a.json --
+
+{
+	"a": "test"
+}
+-- vet_disjunction-2/input/b.json --
+
+{
+	"b": 42
+}
+-- vet_disjunction-2/input/both.cue --
+
+package x
+
+#A | #B
+-- vet_disjunction-2/input/justa.cue --
+
+package x
+
+#A
+-- vet_disjunction-2/input/justb.cue --
+
+package x
+
+#B
+-- vet_disjunction-2/input/x.cue --
+
+package x
+
+#A: {a: string}
+#B: {b: int}
+-- vet_disjunction-3/case.json --
+{"args": ["vet", "x.cue", "justb.cue", "a.json"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_disjunction.txtar#3"}
+-- vet_disjunction-3/input/a.json --
+
+{
+	"a": "test"
+}
+-- vet_disjunction-3/input/b.json --
+
+{
+	"b": 42
+}
+-- vet_disjunction-3/input/both.cue --
+
+package x
+
+#A | #B
+-- vet_disjunction-3/input/justa.cue --
+
+package x
+
+#A
+-- vet_disjunction-3/input/justb.cue --
+
+package x
+
+#B
+-- vet_disjunction-3/input/x.cue --
+
+package x
+
+#A: {a: string}
+#B: {b: int}
+-- vet_disjunction-4/case.json --
+{"args": ["vet", "x.cue", "justa.cue", "b.json"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_disjunction.txtar#4"}
+-- vet_disjunction-4/input/a.json --
+
+{
+	"a": "test"
+}
+-- vet_disjunction-4/input/b.json --
+
+{
+	"b": 42
+}
+-- vet_disjunction-4/input/both.cue --
+
+package x
+
+#A | #B
+-- vet_disjunction-4/input/justa.cue --
+
+package x
+
+#A
+-- vet_disjunction-4/input/justb.cue --
+
+package x
+
+#B
+-- vet_disjunction-4/input/x.cue --
+
+package x
+
+#A: {a: string}
+#B: {b: int}
+-- vet_disjunction-5/case.json --
+{"args": ["vet", "x.cue", "both.cue", "a.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_disjunction.txtar#5"}
+-- vet_disjunction-5/input/a.json --
+
+{
+	"a": "test"
+}
+-- vet_disjunction-5/input/b.json --
+
+{
+	"b": 42
+}
+-- vet_disjunction-5/input/both.cue --
+
+package x
+
+#A | #B
+-- vet_disjunction-5/input/justa.cue --
+
+package x
+
+#A
+-- vet_disjunction-5/input/justb.cue --
+
+package x
+
+#B
+-- vet_disjunction-5/input/x.cue --
+
+package x
+
+#A: {a: string}
+#B: {b: int}
+-- vet_disjunction-6/case.json --
+{"args": ["vet", "x.cue", "both.cue", "b.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_disjunction.txtar#6"}
+-- vet_disjunction-6/input/a.json --
+
+{
+	"a": "test"
+}
+-- vet_disjunction-6/input/b.json --
+
+{
+	"b": 42
+}
+-- vet_disjunction-6/input/both.cue --
+
+package x
+
+#A | #B
+-- vet_disjunction-6/input/justa.cue --
+
+package x
+
+#A
+-- vet_disjunction-6/input/justb.cue --
+
+package x
+
+#B
+-- vet_disjunction-6/input/x.cue --
+
+package x
+
+#A: {a: string}
+#B: {b: int}
+-- vet_embed-1/case.json --
+{"args": ["vet", "schema.cue", "foo.yaml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_embed.txtar#1"}
+-- vet_embed-1/expect-stderr --
+
+c: field not allowed:
+    ./foo.yaml:2:1
+-- vet_embed-1/input/expect-foo --
+
+c: field not allowed:
+    ./foo.yaml:2:1
+-- vet_embed-1/input/expect-stream --
+
+d: field not allowed:
+    ./stream.yaml:2:1
+e: field not allowed:
+    ./stream.yaml:5:1
+-- vet_embed-1/input/foo.yaml --
+
+a: 1
+c: 2
+
+-- vet_embed-1/input/schema.cue --
+
+package schema
+
+#Foo: {
+    a: int
+    b?: int
+}
+#Foo
+
+-- vet_embed-1/input/stream.yaml --
+
+a: 1
+d: 2
+---
+a: 1
+e: 2
+
+-- vet_embed-2/case.json --
+{"args": ["vet", "schema.cue", "stream.yaml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_embed.txtar#2"}
+-- vet_embed-2/expect-stderr --
+
+d: field not allowed:
+    ./stream.yaml:2:1
+e: field not allowed:
+    ./stream.yaml:5:1
+-- vet_embed-2/input/expect-foo --
+
+c: field not allowed:
+    ./foo.yaml:2:1
+-- vet_embed-2/input/expect-stream --
+
+d: field not allowed:
+    ./stream.yaml:2:1
+e: field not allowed:
+    ./stream.yaml:5:1
+-- vet_embed-2/input/foo.yaml --
+
+a: 1
+c: 2
+
+-- vet_embed-2/input/schema.cue --
+
+package schema
+
+#Foo: {
+    a: int
+    b?: int
+}
+#Foo
+
+-- vet_embed-2/input/stream.yaml --
+
+a: 1
+d: 2
+---
+a: 1
+e: 2
+
+-- vet_expr-1/case.json --
+{"args": ["vet", "-d", "#File", "vet.cue", "data.yaml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_expr.txtar#1"}
+-- vet_expr-1/expect-stderr --
+
+translations.hello.lang: incomplete value string:
+    ./vet.cue:3:11
+skip: field not allowed:
+    ./data.yaml:20:1
+-- vet_expr-1/input/data.yaml --
+
+# translated messages
+translations:
+  hello:
+    lang: gsw
+    text: Grüetzi
+---
+translations:
+  hello:
+    text: Hoi
+---
+translations:
+  hello:
+    lang: no
+    text: Hallo
+---
+translations:
+  hello:
+    lang: nl
+    text: Hallo
+skip: true
+-- vet_expr-1/input/expect-stderr --
+
+translations.hello.lang: incomplete value string:
+    ./vet.cue:3:11
+skip: field not allowed:
+    ./data.yaml:20:1
+-- vet_expr-1/input/vet.cue --
+
+#File: {
+	translations: [string]: {
+    lang: string
+    text: string
+  }
+}
+-- vet_file-1/case.json --
+{"args": ["vet", "./vet.cue", "./data.yaml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_file.txtar#1"}
+-- vet_file-1/expect-stderr --
+
+translations.hello.lang: incomplete value string:
+    ./vet.cue:3:31
+translations.hello.lang: conflicting values false and string (mismatched types bool and string):
+    ./data.yaml:13:11
+    ./vet.cue:3:31
+-- vet_file-1/input/data.yaml --
+
+# translated messages
+translations:
+  hello:
+    lang: gsw
+    text: Grüetzi
+---
+translations:
+  hello:
+    text: Hoi
+---
+translations:
+  hello:
+    lang: false
+    text: Hallo
+---
+translations:
+  hello:
+    lang: nl
+    text: Hallo
+skip: true
+-- vet_file-1/input/expect-stderr --
+
+translations.hello.lang: incomplete value string:
+    ./vet.cue:3:31
+translations.hello.lang: conflicting values false and string (mismatched types bool and string):
+    ./data.yaml:13:11
+    ./vet.cue:3:31
+-- vet_file-1/input/expect-stderr2 --
+
+translations.hello.lang: incomplete value string:
+    ./vet.cue:3:31
+translations.hello.lang: conflicting values false and string (mismatched types bool and string):
+    ./data.yaml:13:11
+    ./vet.cue:3:31
+-- vet_file-1/input/vet.cue --
+
+package foo
+
+translations: [string]: lang: string
+
+#File: {
+	translations: {...}
+}
+-- vet_file-2/case.json --
+{"args": ["vet", ".", "./data.yaml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_file.txtar#2"}
+-- vet_file-2/expect-stderr --
+
+translations.hello.lang: incomplete value string:
+    ./vet.cue:3:31
+translations.hello.lang: conflicting values false and string (mismatched types bool and string):
+    ./data.yaml:13:11
+    ./vet.cue:3:31
+-- vet_file-2/input/data.yaml --
+
+# translated messages
+translations:
+  hello:
+    lang: gsw
+    text: Grüetzi
+---
+translations:
+  hello:
+    text: Hoi
+---
+translations:
+  hello:
+    lang: false
+    text: Hallo
+---
+translations:
+  hello:
+    lang: nl
+    text: Hallo
+skip: true
+-- vet_file-2/input/expect-stderr --
+
+translations.hello.lang: incomplete value string:
+    ./vet.cue:3:31
+translations.hello.lang: conflicting values false and string (mismatched types bool and string):
+    ./data.yaml:13:11
+    ./vet.cue:3:31
+-- vet_file-2/input/expect-stderr2 --
+
+translations.hello.lang: incomplete value string:
+    ./vet.cue:3:31
+translations.hello.lang: conflicting values false and string (mismatched types bool and string):
+    ./data.yaml:13:11
+    ./vet.cue:3:31
+-- vet_file-2/input/vet.cue --
+
+package foo
+
+translations: [string]: lang: string
+
+#File: {
+	translations: {...}
+}
+-- vet_func_contracts-1/case.json --
+{"args": ["vet"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "vet", "source": "upstream:vet_func_contracts.txtar#1"}
+-- vet_func_contracts-1/expect-stderr --
+
+f: parameter x of function accepts int, but its signature requires number:
+    ./in.cue:6:4
+    ./in.cue:5:4
+y: parameter 1 of function accepts int, but its signature requires number:
+    ./in.cue:9:10
+    ./in.cue:8:18
+z: parameter x of the function supplied for parameter g permits only int, but parameter g permits number:
+    ./in.cue:12:10
+    ./in.cue:8:18
+-- vet_func_contracts-1/input/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- vet_func_contracts-1/input/expect-stderr --
+
+f: parameter x of function accepts int, but its signature requires number:
+    ./in.cue:6:4
+    ./in.cue:5:4
+y: parameter 1 of function accepts int, but its signature requires number:
+    ./in.cue:9:10
+    ./in.cue:8:18
+z: parameter x of the function supplied for parameter g permits only int, but parameter g permits number:
+    ./in.cue:12:10
+    ./in.cue:8:18
+-- vet_func_contracts-1/input/in.cue --
+
+@experiment(functions)
+
+package p
+
+f: func(x: number) -> string
+f: func(x: int) -> string: "int"
+
+consume: func(g: func(number) -> int) -> int: 7
+cb:      func(x: int) -> int: 1
+y:       consume(cb)
+
+#Fenced: func(x: int) -> int
+fenced:  #Fenced & (func(x: number) -> int: 1)
+z:       consume(fenced)
+-- vet_func_contracts-2/case.json --
+{"args": ["eval"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "vet", "source": "upstream:vet_func_contracts.txtar#2"}
+-- vet_func_contracts-2/expect-stderr --
+
+f: parameter x of function accepts int, but its signature requires number:
+    ./in.cue:6:4
+    ./in.cue:5:4
+y: parameter 1 of function accepts int, but its signature requires number:
+    ./in.cue:9:10
+    ./in.cue:8:18
+z: parameter x of the function supplied for parameter g permits only int, but parameter g permits number:
+    ./in.cue:12:10
+    ./in.cue:8:18
+-- vet_func_contracts-2/input/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- vet_func_contracts-2/input/expect-stderr --
+
+f: parameter x of function accepts int, but its signature requires number:
+    ./in.cue:6:4
+    ./in.cue:5:4
+y: parameter 1 of function accepts int, but its signature requires number:
+    ./in.cue:9:10
+    ./in.cue:8:18
+z: parameter x of the function supplied for parameter g permits only int, but parameter g permits number:
+    ./in.cue:12:10
+    ./in.cue:8:18
+-- vet_func_contracts-2/input/in.cue --
+
+@experiment(functions)
+
+package p
+
+f: func(x: number) -> string
+f: func(x: int) -> string: "int"
+
+consume: func(g: func(number) -> int) -> int: 7
+cb:      func(x: int) -> int: 1
+y:       consume(cb)
+
+#Fenced: func(x: int) -> int
+fenced:  #Fenced & (func(x: number) -> int: 1)
+z:       consume(fenced)
+-- vet_hidden_import-1/case.json --
+{"args": ["vet", "."], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "vet", "source": "upstream:vet_hidden_import.txtar#1"}
+-- vet_hidden_import-1/expect-stderr --
+
+a: conflicting values 2 and 1:
+    ./sub/sub.cue:3:4
+    ./sub/sub.cue:3:8
+b: conflicting values 4 and 3:
+    ./sub/sub.cue:4:4
+    ./sub/sub.cue:4:8
+-- vet_hidden_import-1/input/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.17.0"
+-- vet_hidden_import-1/input/p.cue --
+
+package p
+
+import "test.example/sub"
+
+_v: sub
+-- vet_hidden_import-1/input/sub/sub.cue --
+
+package sub
+
+a: 1 & 2
+b: 3 & 4
+-- vet_hidden_import-1/input/vet-stderr --
+
+a: conflicting values 2 and 1:
+    ./sub/sub.cue:3:4
+    ./sub/sub.cue:3:8
+b: conflicting values 4 and 3:
+    ./sub/sub.cue:4:4
+    ./sub/sub.cue:4:8
+-- vet_issue1319-1/case.json --
+{"args": ["vet", "-c", "errors.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#1"}
+-- vet_issue1319-1/expect-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-1/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-1/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-1/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-1/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-1/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-1/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-1/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-1/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-1/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-1/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-1/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-1/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-1/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-1/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-10/case.json --
+{"args": ["export", "./pkg"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#10"}
+-- vet_issue1319-10/expect-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-10/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-10/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-10/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-10/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-10/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-10/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-10/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-10/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-10/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-10/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-10/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-10/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-10/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-10/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-11/case.json --
+{"args": ["eval", "-c", "./pkg"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#11"}
+-- vet_issue1319-11/expect-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-11/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-11/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-11/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-11/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-11/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-11/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-11/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-11/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-11/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-11/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-11/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-11/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-11/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-11/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-12/case.json --
+{"args": ["vet", "./pkg"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#12"}
+-- vet_issue1319-12/expect-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-12/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-12/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-12/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-12/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-12/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-12/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-12/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-12/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-12/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-12/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-12/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-12/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-12/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-12/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-13/case.json --
+{"args": ["export", "./ok", "./pkg"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#13"}
+-- vet_issue1319-13/expect-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-13/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-13/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-13/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-13/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-13/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-13/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-13/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-13/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-13/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-13/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-13/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-13/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-13/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-13/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-2/case.json --
+{"args": ["export", "errors.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#2"}
+-- vet_issue1319-2/expect-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-2/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-2/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-2/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-2/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-2/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-2/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-2/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-2/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-2/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-2/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-2/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-2/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-2/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-2/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-3/case.json --
+{"args": ["vet", "errors.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#3"}
+-- vet_issue1319-3/expect-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-3/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-3/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-3/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-3/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-3/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-3/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-3/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-3/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-3/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-3/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-3/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-3/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-3/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-3/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-4/case.json --
+{"args": ["vet", "-c", "unique.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#4"}
+-- vet_issue1319-4/expect-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-4/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-4/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-4/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-4/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-4/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-4/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-4/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-4/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-4/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-4/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-4/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-4/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-4/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-4/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-5/case.json --
+{"args": ["vet", "-c", "data.json", "schema.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#5"}
+-- vet_issue1319-5/expect-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-5/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-5/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-5/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-5/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-5/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-5/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-5/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-5/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-5/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-5/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-5/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-5/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-5/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-5/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-6/case.json --
+{"args": ["export", "--merge=false", "data.json", "schema.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#6"}
+-- vet_issue1319-6/expect-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-6/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-6/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-6/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-6/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-6/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-6/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-6/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-6/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-6/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-6/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-6/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-6/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-6/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-6/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-7/case.json --
+{"args": ["eval", "-c", "--merge=false", "data.json", "schema.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#7"}
+-- vet_issue1319-7/expect-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-7/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-7/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-7/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-7/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-7/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-7/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-7/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-7/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-7/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-7/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-7/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-7/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-7/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-7/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-8/case.json --
+{"args": ["eval", "--merge=false", "data.json", "schema.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#8"}
+-- vet_issue1319-8/expect-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-8/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-8/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-8/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-8/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-8/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-8/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-8/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-8/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-8/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-8/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-8/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-8/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-8/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-8/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-9/case.json --
+{"args": ["vet", "-c", "./pkg"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1319.txtar#9"}
+-- vet_issue1319-9/expect-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-9/input/data-nonconcrete-stderr --
+
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-9/input/data-stderr --
+
+"@id": incomplete value string:
+    ./schema.cue:1:8
+min: 2 errors in empty disjunction:
+min: conflicting values "test" and 0 (mismatched types string and int):
+    ./data.json:1:9
+    ./schema.cue:2:7
+min: conflicting values "test" and number (mismatched types string and number):
+    ./data.json:1:9
+    ./schema.cue:2:11
+-- vet_issue1319-9/input/data.json --
+
+{"min": "test"}
+-- vet_issue1319-9/input/errors.cue --
+
+s: "hello"
+s: "world" // conflicting values
+
+A: foo: "bar"
+a: A.goo // undefined field
+
+b: int // incomplete field
+
+m: [1, 2]
+v: m[2] // index out of range
+-- vet_issue1319-9/input/ok-stdout --
+
+{
+    "x": 1
+}
+-- vet_issue1319-9/input/ok/ok.cue --
+
+package ok
+
+x: 1
+-- vet_issue1319-9/input/pkg-nonconcrete-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+-- vet_issue1319-9/input/pkg-stderr --
+
+rule.extra: field not allowed:
+    ./pkg/pkg.cue:9:2
+rule.required2: field is required but not present:
+    ./pkg/pkg.cue:5:2
+    ./pkg/pkg.cue:7:15
+A: invalid value {a:1,b:2} (does not satisfy matchN): 2 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:17:4
+B: invalid value {a?:int,b?:int} (does not satisfy matchN): 0 matched, expected 1:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:9
+    ./pkg/pkg.cue:18:4
+B.a: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:14
+    ./pkg/pkg.cue:18:9
+B.b: field is required but not present:
+    ./pkg/pkg.cue:15:2
+    ./pkg/pkg.cue:15:23
+    ./pkg/pkg.cue:18:9
+-- vet_issue1319-9/input/pkg/pkg.cue --
+
+package pkg
+
+#Rule: {
+	required1!: string
+	required2!: string
+}
+rule: #Rule & {
+	required1: "value"
+	extra:     "value"
+}
+
+#S: {
+	a?: int
+	b?: int
+	matchN(1, [{a!: _}, {b!: _}])
+}
+A: #S & {a: 1, b: 2}
+B: #S & {}
+-- vet_issue1319-9/input/schema.cue --
+
+"@id": string
+min: *0 | number
+max: number & >min
+-- vet_issue1319-9/input/unique-stderr --
+
+scalars: invalid value [1,2,1] (does not satisfy list.UniqueItems): equal value (1) at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:5:10
+structs: invalid value [{X:1,O:2},{X:2,O:1},{X:1,O:2}] (does not satisfy list.UniqueItems): equal values at position 0 and 2:
+    ./unique.cue:3:6
+    ./unique.cue:6:10
+-- vet_issue1319-9/input/unique.cue --
+
+import "list"
+
+[_]: list.UniqueItems
+
+scalars: [1, 2, 1]
+structs: [
+	{X: 1, O: 2},
+	{X: 2, O: 1},
+	{X: 1, O: 2},
+]
+-- vet_issue1319-9/input/vet-nonconcrete-stderr --
+
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1319-9/input/vet-stderr --
+
+b: incomplete value int:
+    ./errors.cue:7:4
+s: conflicting values "world" and "hello":
+    ./errors.cue:1:4
+    ./errors.cue:2:4
+a: undefined field: goo:
+    ./errors.cue:5:6
+    ./errors.cue:4:1
+v: index out of range [2] with length 2:
+    ./errors.cue:10:6
+    ./errors.cue:9:1
+-- vet_issue1395-1/case.json --
+{"args": ["vet", "-c", "openapi.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1395.txtar#1"}
+-- vet_issue1395-1/expect-stderr --
+
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket: 3 errors in empty disjunction:
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties: field not allowed:
+    ./openapi.cue:7:74
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties.retentionRules.items.$ref: field not allowed:
+    ./openapi.cue:18:9
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties.retentionRules.items.type: field not allowed:
+    ./openapi.cue:8:9
+-- vet_issue1395-1/input/openapi.cue --
+
+package contracts
+
+new: cloud: components: schemas: OnboardingResponse: cloudschemas.OnboardingResponse
+
+cloudschemas: OnboardingResponse: properties: bucket: *commonschemas.Bucket.#Ref | commonschemas.Bucket
+
+old: cloud: components: schemas: OnboardingResponse: properties: bucket: properties: retentionRules: {
+	items: type: "object"
+}
+
+commonschemas: Bucket: {
+	#Ref: $ref:                 "x"
+	properties: retentionRules: commonschemas.RetentionRules
+}
+
+commonschemas: RetentionRules: {
+	#Ref: $ref:  "y"
+	items: $ref: "foo"
+}
+
+#New: new
+#Old: old
+
+#Both: #Old & #New
+-- vet_issue1395-1/input/vet-stderr.golden --
+
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket: 3 errors in empty disjunction:
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties: field not allowed:
+    ./openapi.cue:7:74
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties.retentionRules.items.$ref: field not allowed:
+    ./openapi.cue:18:9
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties.retentionRules.items.type: field not allowed:
+    ./openapi.cue:8:9
+-- vet_issue1926-1/case.json --
+{"args": ["export", "foo.cue", "dev.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1926.txtar#1"}
+-- vet_issue1926-1/input/dev.json --
+
+{
+	"env": "dev"
+}
+-- vet_issue1926-1/input/foo.cue --
+
+package foo
+
+_env: =~"(prd)-"
+
+#Foo
+
+#Foo: {
+	env: "dev" | _env
+	baz: bool | *false
+
+	if env == "dev" {
+		_defaults.dev
+	}
+}
+
+_defaults: {
+	"dev": {
+		baz: true
+	}
+}
+
+-- vet_issue1926-1/input/prd.json --
+
+{
+	"env": "prd-foo"
+}
+-- vet_issue1926-2/case.json --
+{"args": ["vet", "foo.cue", "dev.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1926.txtar#2"}
+-- vet_issue1926-2/input/dev.json --
+
+{
+	"env": "dev"
+}
+-- vet_issue1926-2/input/foo.cue --
+
+package foo
+
+_env: =~"(prd)-"
+
+#Foo
+
+#Foo: {
+	env: "dev" | _env
+	baz: bool | *false
+
+	if env == "dev" {
+		_defaults.dev
+	}
+}
+
+_defaults: {
+	"dev": {
+		baz: true
+	}
+}
+
+-- vet_issue1926-2/input/prd.json --
+
+{
+	"env": "prd-foo"
+}
+-- vet_issue1926-3/case.json --
+{"args": ["export", "foo.cue", "prd.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1926.txtar#3"}
+-- vet_issue1926-3/input/dev.json --
+
+{
+	"env": "dev"
+}
+-- vet_issue1926-3/input/foo.cue --
+
+package foo
+
+_env: =~"(prd)-"
+
+#Foo
+
+#Foo: {
+	env: "dev" | _env
+	baz: bool | *false
+
+	if env == "dev" {
+		_defaults.dev
+	}
+}
+
+_defaults: {
+	"dev": {
+		baz: true
+	}
+}
+
+-- vet_issue1926-3/input/prd.json --
+
+{
+	"env": "prd-foo"
+}
+-- vet_issue1926-4/case.json --
+{"args": ["vet", "foo.cue", "prd.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue1926.txtar#4"}
+-- vet_issue1926-4/input/dev.json --
+
+{
+	"env": "dev"
+}
+-- vet_issue1926-4/input/foo.cue --
+
+package foo
+
+_env: =~"(prd)-"
+
+#Foo
+
+#Foo: {
+	env: "dev" | _env
+	baz: bool | *false
+
+	if env == "dev" {
+		_defaults.dev
+	}
+}
+
+_defaults: {
+	"dev": {
+		baz: true
+	}
+}
+
+-- vet_issue1926-4/input/prd.json --
+
+{
+	"env": "prd-foo"
+}
+-- vet_issue2273-1/case.json --
+{"args": ["vet", "schema.cue", "pass.yml"], "mode": "equal", "known": true, "phase": "2.1", "tag": "vet", "source": "upstream:vet_issue2273.txtar#1"}
+-- vet_issue2273-1/input/cue.mod/module.cue --
+
+module: "cue.test"
+language: version: "v0.9.0"
+-- vet_issue2273-1/input/noext --
+
+a: 123
+b: "a string"
+-- vet_issue2273-1/input/pass.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-1/input/pass2.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-1/input/schema.cue --
+
+package schema
+
+a: int
+b: string
+-- vet_issue2273-2/case.json --
+{"args": ["vet", "pass.yml", "schema.cue"], "mode": "equal", "known": true, "phase": "2.1", "tag": "vet", "source": "upstream:vet_issue2273.txtar#2"}
+-- vet_issue2273-2/input/cue.mod/module.cue --
+
+module: "cue.test"
+language: version: "v0.9.0"
+-- vet_issue2273-2/input/noext --
+
+a: 123
+b: "a string"
+-- vet_issue2273-2/input/pass.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-2/input/pass2.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-2/input/schema.cue --
+
+package schema
+
+a: int
+b: string
+-- vet_issue2273-3/case.json --
+{"args": ["vet", "cue.test:schema", "pass.yml"], "mode": "equal", "known": true, "phase": "2.1", "tag": "vet", "source": "upstream:vet_issue2273.txtar#3"}
+-- vet_issue2273-3/input/cue.mod/module.cue --
+
+module: "cue.test"
+language: version: "v0.9.0"
+-- vet_issue2273-3/input/noext --
+
+a: 123
+b: "a string"
+-- vet_issue2273-3/input/pass.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-3/input/pass2.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-3/input/schema.cue --
+
+package schema
+
+a: int
+b: string
+-- vet_issue2273-4/case.json --
+{"args": ["vet", "pass.yml", "cue.test:schema"], "mode": "equal", "known": true, "phase": "2.1", "tag": "vet", "source": "upstream:vet_issue2273.txtar#4"}
+-- vet_issue2273-4/input/cue.mod/module.cue --
+
+module: "cue.test"
+language: version: "v0.9.0"
+-- vet_issue2273-4/input/noext --
+
+a: 123
+b: "a string"
+-- vet_issue2273-4/input/pass.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-4/input/pass2.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-4/input/schema.cue --
+
+package schema
+
+a: int
+b: string
+-- vet_issue2273-5/case.json --
+{"args": ["vet", "pass.yml", "cue.test:schema", "pass2.yml"], "mode": "equal", "known": true, "phase": "2.1", "tag": "vet", "source": "upstream:vet_issue2273.txtar#5"}
+-- vet_issue2273-5/input/cue.mod/module.cue --
+
+module: "cue.test"
+language: version: "v0.9.0"
+-- vet_issue2273-5/input/noext --
+
+a: 123
+b: "a string"
+-- vet_issue2273-5/input/pass.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-5/input/pass2.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-5/input/schema.cue --
+
+package schema
+
+a: int
+b: string
+-- vet_issue2273-6/case.json --
+{"args": ["vet", "cue.test:schema", "yaml:", "pass.yml"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue2273.txtar#6"}
+-- vet_issue2273-6/input/cue.mod/module.cue --
+
+module: "cue.test"
+language: version: "v0.9.0"
+-- vet_issue2273-6/input/noext --
+
+a: 123
+b: "a string"
+-- vet_issue2273-6/input/pass.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-6/input/pass2.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-6/input/schema.cue --
+
+package schema
+
+a: int
+b: string
+-- vet_issue2273-7/case.json --
+{"args": ["vet", "schema.cue", "yaml:", "noext"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue2273.txtar#7"}
+-- vet_issue2273-7/input/cue.mod/module.cue --
+
+module: "cue.test"
+language: version: "v0.9.0"
+-- vet_issue2273-7/input/noext --
+
+a: 123
+b: "a string"
+-- vet_issue2273-7/input/pass.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-7/input/pass2.yml --
+
+a: 123
+b: "a string"
+-- vet_issue2273-7/input/schema.cue --
+
+package schema
+
+a: int
+b: string
+-- vet_issue2511-1/case.json --
+{"args": ["vet", "policy.cue", "dog1.yml", "dog2.yml", "dog3.yml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue2511.txtar#1"}
+-- vet_issue2511-1/expect-stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+species: conflicting values "dog" and "cat":
+    ./dog3.yml:2:10
+    ./policy.cue:1:12
+-- vet_issue2511-1/input/dog1.yml --
+
+name: dog1
+species: "dog"
+adorable: false
+-- vet_issue2511-1/input/dog2.yml --
+
+name: dog2
+species: "dog"
+adorable: true
+-- vet_issue2511-1/input/dog3.yml --
+
+name: dog3
+species: "cat"
+adorable: true
+-- vet_issue2511-1/input/eval-cue.stdout --
+
+name:     "dog2"
+species:  "dog"
+adorable: true
+-- vet_issue2511-1/input/eval-ignore.stdout --
+
+name:     "dog1"
+species:  "dog"
+adorable: _|_ // adorable: conflicting values true and false
+// ---
+name:     "dog3"
+species:  _|_ // species: conflicting values "dog" and "cat"
+adorable: true
+-- vet_issue2511-1/input/first.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+-- vet_issue2511-1/input/policy.cue --
+
+species:   "dog"
+adorable?: true
+-- vet_issue2511-1/input/result.out --
+
+untouched
+-- vet_issue2511-1/input/vet.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+species: conflicting values "dog" and "cat":
+    ./dog3.yml:2:10
+    ./policy.cue:1:12
+-- vet_issue2511-2/case.json --
+{"args": ["eval", "--merge=false", "--out", "json", "policy.cue", "dog1.yml", "dog3.yml"], "mode": "both-fail", "known": true, "phase": "3.5", "tag": "vet", "source": "upstream:vet_issue2511.txtar#2"}
+-- vet_issue2511-2/expect-stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+species: conflicting values "dog" and "cat":
+    ./dog3.yml:2:10
+    ./policy.cue:1:12
+-- vet_issue2511-2/input/dog1.yml --
+
+name: dog1
+species: "dog"
+adorable: false
+-- vet_issue2511-2/input/dog2.yml --
+
+name: dog2
+species: "dog"
+adorable: true
+-- vet_issue2511-2/input/dog3.yml --
+
+name: dog3
+species: "cat"
+adorable: true
+-- vet_issue2511-2/input/eval-cue.stdout --
+
+name:     "dog2"
+species:  "dog"
+adorable: true
+-- vet_issue2511-2/input/eval-ignore.stdout --
+
+name:     "dog1"
+species:  "dog"
+adorable: _|_ // adorable: conflicting values true and false
+// ---
+name:     "dog3"
+species:  _|_ // species: conflicting values "dog" and "cat"
+adorable: true
+-- vet_issue2511-2/input/first.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+-- vet_issue2511-2/input/policy.cue --
+
+species:   "dog"
+adorable?: true
+-- vet_issue2511-2/input/result.out --
+
+untouched
+-- vet_issue2511-2/input/vet.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+species: conflicting values "dog" and "cat":
+    ./dog3.yml:2:10
+    ./policy.cue:1:12
+-- vet_issue2511-3/case.json --
+{"args": ["eval", "--merge=false", "-i", "policy.cue", "dog1.yml", "dog3.yml"], "mode": "equal", "known": true, "phase": "3.1", "tag": "vet", "source": "upstream:vet_issue2511.txtar#3"}
+-- vet_issue2511-3/input/dog1.yml --
+
+name: dog1
+species: "dog"
+adorable: false
+-- vet_issue2511-3/input/dog2.yml --
+
+name: dog2
+species: "dog"
+adorable: true
+-- vet_issue2511-3/input/dog3.yml --
+
+name: dog3
+species: "cat"
+adorable: true
+-- vet_issue2511-3/input/eval-cue.stdout --
+
+name:     "dog2"
+species:  "dog"
+adorable: true
+-- vet_issue2511-3/input/eval-ignore.stdout --
+
+name:     "dog1"
+species:  "dog"
+adorable: _|_ // adorable: conflicting values true and false
+// ---
+name:     "dog3"
+species:  _|_ // species: conflicting values "dog" and "cat"
+adorable: true
+-- vet_issue2511-3/input/first.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+-- vet_issue2511-3/input/policy.cue --
+
+species:   "dog"
+adorable?: true
+-- vet_issue2511-3/input/result.out --
+
+untouched
+-- vet_issue2511-3/input/vet.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+species: conflicting values "dog" and "cat":
+    ./dog3.yml:2:10
+    ./policy.cue:1:12
+-- vet_issue2511-4/case.json --
+{"args": ["eval", "--merge=false", "policy.cue", "dog1.yml", "dog2.yml", "dog3.yml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue2511.txtar#4"}
+-- vet_issue2511-4/expect-stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+species: conflicting values "dog" and "cat":
+    ./dog3.yml:2:10
+    ./policy.cue:1:12
+-- vet_issue2511-4/input/dog1.yml --
+
+name: dog1
+species: "dog"
+adorable: false
+-- vet_issue2511-4/input/dog2.yml --
+
+name: dog2
+species: "dog"
+adorable: true
+-- vet_issue2511-4/input/dog3.yml --
+
+name: dog3
+species: "cat"
+adorable: true
+-- vet_issue2511-4/input/eval-cue.stdout --
+
+name:     "dog2"
+species:  "dog"
+adorable: true
+-- vet_issue2511-4/input/eval-ignore.stdout --
+
+name:     "dog1"
+species:  "dog"
+adorable: _|_ // adorable: conflicting values true and false
+// ---
+name:     "dog3"
+species:  _|_ // species: conflicting values "dog" and "cat"
+adorable: true
+-- vet_issue2511-4/input/first.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+-- vet_issue2511-4/input/policy.cue --
+
+species:   "dog"
+adorable?: true
+-- vet_issue2511-4/input/result.out --
+
+untouched
+-- vet_issue2511-4/input/vet.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+species: conflicting values "dog" and "cat":
+    ./dog3.yml:2:10
+    ./policy.cue:1:12
+-- vet_issue2511-5/case.json --
+{"args": ["eval", "--merge=false", "--force", "-o", "cue:result.out", "policy.cue", "dog1.yml", "dog2.yml", "dog3.yml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue2511.txtar#5", "check_files": true}
+-- vet_issue2511-5/input/dog1.yml --
+
+name: dog1
+species: "dog"
+adorable: false
+-- vet_issue2511-5/input/dog2.yml --
+
+name: dog2
+species: "dog"
+adorable: true
+-- vet_issue2511-5/input/dog3.yml --
+
+name: dog3
+species: "cat"
+adorable: true
+-- vet_issue2511-5/input/eval-cue.stdout --
+
+name:     "dog2"
+species:  "dog"
+adorable: true
+-- vet_issue2511-5/input/eval-ignore.stdout --
+
+name:     "dog1"
+species:  "dog"
+adorable: _|_ // adorable: conflicting values true and false
+// ---
+name:     "dog3"
+species:  _|_ // species: conflicting values "dog" and "cat"
+adorable: true
+-- vet_issue2511-5/input/first.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+-- vet_issue2511-5/input/policy.cue --
+
+species:   "dog"
+adorable?: true
+-- vet_issue2511-5/input/result.out --
+
+untouched
+-- vet_issue2511-5/input/vet.stderr --
+
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+species: conflicting values "dog" and "cat":
+    ./dog3.yml:2:10
+    ./policy.cue:1:12
+-- vet_issue2704-1/case.json --
+{"args": ["export", "schema.cue", "data.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue2704.txtar#1"}
+-- vet_issue2704-1/input/data.json --
+
+["5", "value"]
+-- vet_issue2704-1/input/schema.cue --
+
+#schema: [...=~"^[0-9]+$" | string]
+#schema
+-- vet_issue2704-1/input/stdout.golden --
+
+[
+    "5",
+    "value"
+]
+-- vet_issue2704-2/case.json --
+{"args": ["vet", "schema.cue", "data.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue2704.txtar#2"}
+-- vet_issue2704-2/input/data.json --
+
+["5", "value"]
+-- vet_issue2704-2/input/schema.cue --
+
+#schema: [...=~"^[0-9]+$" | string]
+#schema
+-- vet_issue2704-2/input/stdout.golden --
+
+[
+    "5",
+    "value"
+]
+-- vet_issue3706-1/case.json --
+{"args": ["vet", "-c", "-d", "#site", "schema.cue", "site.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue3706.txtar#1"}
+-- vet_issue3706-1/input/schema.cue --
+
+package preprocessor
+
+#site: {
+	_kind: {
+		kind!: string
+	}
+
+	#sanitiser:  _kind & (#patternSanitiser | #ellipsisSanitiser)
+	#comparator: _kind & (#patternComparator | #unstableLineOrderComparator)
+
+	#patternSanitiser: {
+		kind:     "patternSanitiser"
+		pattern?: string
+	}
+
+	#patternComparator: {
+		kind:     "patternComparator"
+		pattern?: string
+	}
+
+	#ellipsisSanitiser: {
+		kind: "ellipsisSanitiser"
+	}
+
+	#unstableLineOrderComparator: {
+		kind: "unstableLineOrderComparator"
+	}
+
+	sanitiser?:  #sanitiser
+	comparator?: #comparator
+}
+-- vet_issue3706-1/input/site.json --
+
+{
+  "comparator": {
+    "kind": "patternComparator",
+    "pattern": "expr"
+  },
+  "sanitiser": {
+    "kind": "patternSanitiser",
+    "pattern": "expr"
+  }
+}
+-- vet_issue3726-1/case.json --
+{"args": ["vet", ".:A", "b_only.yaml", "-d", "#B", "-d", "#C"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue3726.txtar#1"}
+-- vet_issue3726-1/expect-stderr --
+
+X: invalid value 4200 (out of bound <1000):
+    ./a.cue:3:17
+    ./b_only.yaml:1:4
+-- vet_issue3726-1/input/a.cue --
+
+package A
+
+#C: X: number & <1000
+#B: X: number & >100
+-- vet_issue3726-1/input/b_only.yaml --
+
+X: 4200
+-- vet_issue3726-1/input/both.yaml --
+
+X: 500
+-- vet_issue3726-1/input/err --
+
+X: invalid value 4200 (out of bound <1000):
+    ./a.cue:3:17
+    ./b_only.yaml:1:4
+-- vet_issue3726-2/case.json --
+{"args": ["vet", ".:A", "b_only.yaml", "-d", "#C", "-d", "#B"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue3726.txtar#2"}
+-- vet_issue3726-2/expect-stderr --
+
+X: invalid value 4200 (out of bound <1000):
+    ./a.cue:3:17
+    ./b_only.yaml:1:4
+-- vet_issue3726-2/input/a.cue --
+
+package A
+
+#C: X: number & <1000
+#B: X: number & >100
+-- vet_issue3726-2/input/b_only.yaml --
+
+X: 4200
+-- vet_issue3726-2/input/both.yaml --
+
+X: 500
+-- vet_issue3726-2/input/err --
+
+X: invalid value 4200 (out of bound <1000):
+    ./a.cue:3:17
+    ./b_only.yaml:1:4
+-- vet_issue3726-3/case.json --
+{"args": ["vet", ".:A", "both.yaml", "-d", "#B", "-d", "#C"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue3726.txtar#3"}
+-- vet_issue3726-3/input/a.cue --
+
+package A
+
+#C: X: number & <1000
+#B: X: number & >100
+-- vet_issue3726-3/input/b_only.yaml --
+
+X: 4200
+-- vet_issue3726-3/input/both.yaml --
+
+X: 500
+-- vet_issue3726-3/input/err --
+
+X: invalid value 4200 (out of bound <1000):
+    ./a.cue:3:17
+    ./b_only.yaml:1:4
+-- vet_issue3726-4/case.json --
+{"args": ["vet", ".:A", "both.yaml", "-d", "#C", "-d", "#B"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue3726.txtar#4"}
+-- vet_issue3726-4/input/a.cue --
+
+package A
+
+#C: X: number & <1000
+#B: X: number & >100
+-- vet_issue3726-4/input/b_only.yaml --
+
+X: 4200
+-- vet_issue3726-4/input/both.yaml --
+
+X: 500
+-- vet_issue3726-4/input/err --
+
+X: invalid value 4200 (out of bound <1000):
+    ./a.cue:3:17
+    ./b_only.yaml:1:4
+-- vet_issue4200-1/case.json --
+{"args": ["vet", ".", "data.json", "-d", "A"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue4200.txtar#1"}
+-- vet_issue4200-1/input/cue.mod/module.cue --
+
+module: "mod.com"
+language: version: "v0.15.0"
+-- vet_issue4200-1/input/data.json --
+
+{ "x": 42 }
+-- vet_issue4200-1/input/file.cue --
+
+package p
+
+_A: x!: int
+#A: _A
+A: _A
+-- vet_issue4200-2/case.json --
+{"args": ["vet", ".", "data.json", "-d", "#A"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue4200.txtar#2"}
+-- vet_issue4200-2/input/cue.mod/module.cue --
+
+module: "mod.com"
+language: version: "v0.15.0"
+-- vet_issue4200-2/input/data.json --
+
+{ "x": 42 }
+-- vet_issue4200-2/input/file.cue --
+
+package p
+
+_A: x!: int
+#A: _A
+A: _A
+-- vet_issue4200-3/case.json --
+{"args": ["vet", ".", "data.json", "-d", "_A"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_issue4200.txtar#3"}
+-- vet_issue4200-3/input/cue.mod/module.cue --
+
+module: "mod.com"
+language: version: "v0.15.0"
+-- vet_issue4200-3/input/data.json --
+
+{ "x": 42 }
+-- vet_issue4200-3/input/file.cue --
+
+package p
+
+_A: x!: int
+#A: _A
+A: _A
+-- vet_matchn-1/case.json --
+{"args": ["vet", "-c", "schema.cue", "data.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_matchn.txtar#1"}
+-- vet_matchn-1/input/data.json --
+
+{
+    "step": {
+        "run": "echo foo"
+    }
+}
+-- vet_matchn-1/input/schema.cue --
+
+package githubactions
+
+#Workflow
+
+#Workflow: {
+    step!: matchN(1, [{
+        "uses"!: _
+        ...
+    }, {
+        "run"!: _
+        ...
+    }]) & close({
+        "uses"?: string
+        "run"?:  string
+    })
+}
+-- vet_opt-1/case.json --
+{"args": ["vet", "-c", "vet.cue"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_opt.txtar#1"}
+-- vet_opt-1/input/expect-stdout --
+
+-- vet_opt-1/input/vet.cue --
+
+#Schema1: {
+  a?: int
+}
+instance1: #Schema1
+-- vet_req-1/case.json --
+{"args": ["vet", "in.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_req.txtar#1"}
+-- vet_req-1/expect-stderr --
+
+some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances
+-- vet_req-1/input/data.json --
+
+{}
+-- vet_req-1/input/data.yaml --
+
+y: 1
+-- vet_req-1/input/data1.yaml --
+
+nested: {}
+-- vet_req-1/input/data2.yaml --
+
+name: foo
+nested:
+  other: true
+-- vet_req-1/input/data3.json --
+
+{
+	"nested": {"req": 3}
+}
+-- vet_req-1/input/def.cue --
+
+#Schema: {
+	name!: string
+	nested: {
+		req!: int
+	}
+}
+-- vet_req-1/input/embed/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.14.0"
+-- vet_req-1/input/embed/x.cue --
+
+@extern(embed)
+package p
+
+x: {name!: string} & _ @embed(file=x.json)
+-- vet_req-1/input/embed/x.json --
+
+{
+	"other": 1
+}
+-- vet_req-1/input/expect-stderr1 --
+
+some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances
+-- vet_req-1/input/expect-stderr2 --
+
+-- vet_req-1/input/expect-stderr3 --
+
+x: field is required but not present:
+    ./data.json:1:1
+    ./in.cue:1:1
+-- vet_req-1/input/expect-stderr4 --
+
+x: field is required but not present:
+    ./data.yaml:1:1
+    ./in.cue:1:1
+-- vet_req-1/input/expect-stderr5 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./schema.cue:1:1
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./schema.cue:3:2
+nested.req: field is required but not present:
+    ./data2.yaml:3:3
+    ./schema.cue:3:2
+name: field is required but not present:
+    ./data3.json:1:1
+    ./schema.cue:1:1
+-- vet_req-1/input/expect-stderr6 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./def.cue:2:2
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./def.cue:4:3
+-- vet_req-1/input/expect-stderr7 --
+
+x.name: field is required but not present:
+    ./x.cue:4:5
+    x.json:1:1
+-- vet_req-1/input/expect-stdout1 --
+
+-- vet_req-1/input/expect-stdout2 --
+
+-- vet_req-1/input/expect-stdout3 --
+
+-- vet_req-1/input/expect-stdout4 --
+
+-- vet_req-1/input/in.cue --
+
+x!: string
+-- vet_req-1/input/schema.cue --
+
+name!: string
+nested: {
+	req!: int
+}
+-- vet_req-2/case.json --
+{"args": ["vet", "-c=false", "in.cue"], "mode": "equal", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_req.txtar#2"}
+-- vet_req-2/expect-stderr --
+
+-- vet_req-2/input/data.json --
+
+{}
+-- vet_req-2/input/data.yaml --
+
+y: 1
+-- vet_req-2/input/data1.yaml --
+
+nested: {}
+-- vet_req-2/input/data2.yaml --
+
+name: foo
+nested:
+  other: true
+-- vet_req-2/input/data3.json --
+
+{
+	"nested": {"req": 3}
+}
+-- vet_req-2/input/def.cue --
+
+#Schema: {
+	name!: string
+	nested: {
+		req!: int
+	}
+}
+-- vet_req-2/input/embed/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.14.0"
+-- vet_req-2/input/embed/x.cue --
+
+@extern(embed)
+package p
+
+x: {name!: string} & _ @embed(file=x.json)
+-- vet_req-2/input/embed/x.json --
+
+{
+	"other": 1
+}
+-- vet_req-2/input/expect-stderr1 --
+
+some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances
+-- vet_req-2/input/expect-stderr2 --
+
+-- vet_req-2/input/expect-stderr3 --
+
+x: field is required but not present:
+    ./data.json:1:1
+    ./in.cue:1:1
+-- vet_req-2/input/expect-stderr4 --
+
+x: field is required but not present:
+    ./data.yaml:1:1
+    ./in.cue:1:1
+-- vet_req-2/input/expect-stderr5 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./schema.cue:1:1
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./schema.cue:3:2
+nested.req: field is required but not present:
+    ./data2.yaml:3:3
+    ./schema.cue:3:2
+name: field is required but not present:
+    ./data3.json:1:1
+    ./schema.cue:1:1
+-- vet_req-2/input/expect-stderr6 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./def.cue:2:2
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./def.cue:4:3
+-- vet_req-2/input/expect-stderr7 --
+
+x.name: field is required but not present:
+    ./x.cue:4:5
+    x.json:1:1
+-- vet_req-2/input/expect-stdout1 --
+
+-- vet_req-2/input/expect-stdout2 --
+
+-- vet_req-2/input/expect-stdout3 --
+
+-- vet_req-2/input/expect-stdout4 --
+
+-- vet_req-2/input/in.cue --
+
+x!: string
+-- vet_req-2/input/schema.cue --
+
+name!: string
+nested: {
+	req!: int
+}
+-- vet_req-3/case.json --
+{"args": ["vet", "data.json", "in.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_req.txtar#3"}
+-- vet_req-3/expect-stderr --
+
+x: field is required but not present:
+    ./data.json:1:1
+    ./in.cue:1:1
+-- vet_req-3/input/data.json --
+
+{}
+-- vet_req-3/input/data.yaml --
+
+y: 1
+-- vet_req-3/input/data1.yaml --
+
+nested: {}
+-- vet_req-3/input/data2.yaml --
+
+name: foo
+nested:
+  other: true
+-- vet_req-3/input/data3.json --
+
+{
+	"nested": {"req": 3}
+}
+-- vet_req-3/input/def.cue --
+
+#Schema: {
+	name!: string
+	nested: {
+		req!: int
+	}
+}
+-- vet_req-3/input/embed/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.14.0"
+-- vet_req-3/input/embed/x.cue --
+
+@extern(embed)
+package p
+
+x: {name!: string} & _ @embed(file=x.json)
+-- vet_req-3/input/embed/x.json --
+
+{
+	"other": 1
+}
+-- vet_req-3/input/expect-stderr1 --
+
+some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances
+-- vet_req-3/input/expect-stderr2 --
+
+-- vet_req-3/input/expect-stderr3 --
+
+x: field is required but not present:
+    ./data.json:1:1
+    ./in.cue:1:1
+-- vet_req-3/input/expect-stderr4 --
+
+x: field is required but not present:
+    ./data.yaml:1:1
+    ./in.cue:1:1
+-- vet_req-3/input/expect-stderr5 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./schema.cue:1:1
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./schema.cue:3:2
+nested.req: field is required but not present:
+    ./data2.yaml:3:3
+    ./schema.cue:3:2
+name: field is required but not present:
+    ./data3.json:1:1
+    ./schema.cue:1:1
+-- vet_req-3/input/expect-stderr6 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./def.cue:2:2
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./def.cue:4:3
+-- vet_req-3/input/expect-stderr7 --
+
+x.name: field is required but not present:
+    ./x.cue:4:5
+    x.json:1:1
+-- vet_req-3/input/expect-stdout1 --
+
+-- vet_req-3/input/expect-stdout2 --
+
+-- vet_req-3/input/expect-stdout3 --
+
+-- vet_req-3/input/expect-stdout4 --
+
+-- vet_req-3/input/in.cue --
+
+x!: string
+-- vet_req-3/input/schema.cue --
+
+name!: string
+nested: {
+	req!: int
+}
+-- vet_req-4/case.json --
+{"args": ["vet", "data.yaml", "in.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_req.txtar#4"}
+-- vet_req-4/expect-stderr --
+
+x: field is required but not present:
+    ./data.yaml:1:1
+    ./in.cue:1:1
+-- vet_req-4/input/data.json --
+
+{}
+-- vet_req-4/input/data.yaml --
+
+y: 1
+-- vet_req-4/input/data1.yaml --
+
+nested: {}
+-- vet_req-4/input/data2.yaml --
+
+name: foo
+nested:
+  other: true
+-- vet_req-4/input/data3.json --
+
+{
+	"nested": {"req": 3}
+}
+-- vet_req-4/input/def.cue --
+
+#Schema: {
+	name!: string
+	nested: {
+		req!: int
+	}
+}
+-- vet_req-4/input/embed/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.14.0"
+-- vet_req-4/input/embed/x.cue --
+
+@extern(embed)
+package p
+
+x: {name!: string} & _ @embed(file=x.json)
+-- vet_req-4/input/embed/x.json --
+
+{
+	"other": 1
+}
+-- vet_req-4/input/expect-stderr1 --
+
+some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances
+-- vet_req-4/input/expect-stderr2 --
+
+-- vet_req-4/input/expect-stderr3 --
+
+x: field is required but not present:
+    ./data.json:1:1
+    ./in.cue:1:1
+-- vet_req-4/input/expect-stderr4 --
+
+x: field is required but not present:
+    ./data.yaml:1:1
+    ./in.cue:1:1
+-- vet_req-4/input/expect-stderr5 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./schema.cue:1:1
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./schema.cue:3:2
+nested.req: field is required but not present:
+    ./data2.yaml:3:3
+    ./schema.cue:3:2
+name: field is required but not present:
+    ./data3.json:1:1
+    ./schema.cue:1:1
+-- vet_req-4/input/expect-stderr6 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./def.cue:2:2
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./def.cue:4:3
+-- vet_req-4/input/expect-stderr7 --
+
+x.name: field is required but not present:
+    ./x.cue:4:5
+    x.json:1:1
+-- vet_req-4/input/expect-stdout1 --
+
+-- vet_req-4/input/expect-stdout2 --
+
+-- vet_req-4/input/expect-stdout3 --
+
+-- vet_req-4/input/expect-stdout4 --
+
+-- vet_req-4/input/in.cue --
+
+x!: string
+-- vet_req-4/input/schema.cue --
+
+name!: string
+nested: {
+	req!: int
+}
+-- vet_req-5/case.json --
+{"args": ["vet", "-c", "schema.cue", "data1.yaml", "data2.yaml", "data3.json"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_req.txtar#5"}
+-- vet_req-5/expect-stderr --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./schema.cue:1:1
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./schema.cue:3:2
+nested.req: field is required but not present:
+    ./data2.yaml:3:3
+    ./schema.cue:3:2
+name: field is required but not present:
+    ./data3.json:1:1
+    ./schema.cue:1:1
+-- vet_req-5/input/data.json --
+
+{}
+-- vet_req-5/input/data.yaml --
+
+y: 1
+-- vet_req-5/input/data1.yaml --
+
+nested: {}
+-- vet_req-5/input/data2.yaml --
+
+name: foo
+nested:
+  other: true
+-- vet_req-5/input/data3.json --
+
+{
+	"nested": {"req": 3}
+}
+-- vet_req-5/input/def.cue --
+
+#Schema: {
+	name!: string
+	nested: {
+		req!: int
+	}
+}
+-- vet_req-5/input/embed/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.14.0"
+-- vet_req-5/input/embed/x.cue --
+
+@extern(embed)
+package p
+
+x: {name!: string} & _ @embed(file=x.json)
+-- vet_req-5/input/embed/x.json --
+
+{
+	"other": 1
+}
+-- vet_req-5/input/expect-stderr1 --
+
+some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances
+-- vet_req-5/input/expect-stderr2 --
+
+-- vet_req-5/input/expect-stderr3 --
+
+x: field is required but not present:
+    ./data.json:1:1
+    ./in.cue:1:1
+-- vet_req-5/input/expect-stderr4 --
+
+x: field is required but not present:
+    ./data.yaml:1:1
+    ./in.cue:1:1
+-- vet_req-5/input/expect-stderr5 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./schema.cue:1:1
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./schema.cue:3:2
+nested.req: field is required but not present:
+    ./data2.yaml:3:3
+    ./schema.cue:3:2
+name: field is required but not present:
+    ./data3.json:1:1
+    ./schema.cue:1:1
+-- vet_req-5/input/expect-stderr6 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./def.cue:2:2
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./def.cue:4:3
+-- vet_req-5/input/expect-stderr7 --
+
+x.name: field is required but not present:
+    ./x.cue:4:5
+    x.json:1:1
+-- vet_req-5/input/expect-stdout1 --
+
+-- vet_req-5/input/expect-stdout2 --
+
+-- vet_req-5/input/expect-stdout3 --
+
+-- vet_req-5/input/expect-stdout4 --
+
+-- vet_req-5/input/in.cue --
+
+x!: string
+-- vet_req-5/input/schema.cue --
+
+name!: string
+nested: {
+	req!: int
+}
+-- vet_req-6/case.json --
+{"args": ["vet", "-c", "-d", "#Schema", "def.cue", "data1.yaml"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "vet", "source": "upstream:vet_req.txtar#6"}
+-- vet_req-6/expect-stderr --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./def.cue:2:2
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./def.cue:4:3
+-- vet_req-6/input/data.json --
+
+{}
+-- vet_req-6/input/data.yaml --
+
+y: 1
+-- vet_req-6/input/data1.yaml --
+
+nested: {}
+-- vet_req-6/input/data2.yaml --
+
+name: foo
+nested:
+  other: true
+-- vet_req-6/input/data3.json --
+
+{
+	"nested": {"req": 3}
+}
+-- vet_req-6/input/def.cue --
+
+#Schema: {
+	name!: string
+	nested: {
+		req!: int
+	}
+}
+-- vet_req-6/input/embed/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.14.0"
+-- vet_req-6/input/embed/x.cue --
+
+@extern(embed)
+package p
+
+x: {name!: string} & _ @embed(file=x.json)
+-- vet_req-6/input/embed/x.json --
+
+{
+	"other": 1
+}
+-- vet_req-6/input/expect-stderr1 --
+
+some instances are incomplete; use the -c flag to show errors or -c=false to allow incomplete instances
+-- vet_req-6/input/expect-stderr2 --
+
+-- vet_req-6/input/expect-stderr3 --
+
+x: field is required but not present:
+    ./data.json:1:1
+    ./in.cue:1:1
+-- vet_req-6/input/expect-stderr4 --
+
+x: field is required but not present:
+    ./data.yaml:1:1
+    ./in.cue:1:1
+-- vet_req-6/input/expect-stderr5 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./schema.cue:1:1
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./schema.cue:3:2
+nested.req: field is required but not present:
+    ./data2.yaml:3:3
+    ./schema.cue:3:2
+name: field is required but not present:
+    ./data3.json:1:1
+    ./schema.cue:1:1
+-- vet_req-6/input/expect-stderr6 --
+
+name: field is required but not present:
+    ./data1.yaml:1:1
+    ./def.cue:2:2
+nested.req: field is required but not present:
+    ./data1.yaml:1:9
+    ./def.cue:4:3
+-- vet_req-6/input/expect-stderr7 --
+
+x.name: field is required but not present:
+    ./x.cue:4:5
+    x.json:1:1
+-- vet_req-6/input/expect-stdout1 --
+
+-- vet_req-6/input/expect-stdout2 --
+
+-- vet_req-6/input/expect-stdout3 --
+
+-- vet_req-6/input/expect-stdout4 --
+
+-- vet_req-6/input/in.cue --
+
+x!: string
+-- vet_req-6/input/schema.cue --
+
+name!: string
+nested: {
+	req!: int
+}
+-- vet_yaml-1/case.json --
+{"args": ["vet", "./yaml.cue"], "mode": "both-fail", "known": true, "phase": "2.3", "tag": "vet", "source": "upstream:vet_yaml.txtar#1"}
+-- vet_yaml-1/expect-stderr --
+
+phrases: invalid value "phrases:\n  # A quote from Mark Twain.\n  quote1:\n    lang: en\n    attribution: Mark Twain\n\n  # A Norwegian proverb.\n  proverb:\n    lang: no\n    text: Stemmen som sier at du ikke klarer det, lyver." (does not satisfy encoding/yaml.Validate): incomplete value !="":
+    ./yaml.cue:19:10
+    ./yaml.cue:11:17
+    ./yaml.cue:21:10
+-- vet_yaml-1/input/expect-stderr --
+
+phrases: invalid value "phrases:\n  # A quote from Mark Twain.\n  quote1:\n    lang: en\n    attribution: Mark Twain\n\n  # A Norwegian proverb.\n  proverb:\n    lang: no\n    text: Stemmen som sier at du ikke klarer det, lyver." (does not satisfy encoding/yaml.Validate): incomplete value !="":
+    ./yaml.cue:19:10
+    ./yaml.cue:11:17
+    ./yaml.cue:21:10
+-- vet_yaml-1/input/yaml.cue --
+
+import "encoding/yaml"
+
+// Phrases defines a schema for a valid phrase.
+#Phrases: {
+	phrases: {
+		[string]: #Phrase
+	}
+
+	#Phrase: {
+		lang:         #LanguageTag
+		text:         !=""
+		attribution?: !="" // must be non-empty when specified
+	}
+	#LanguageTag: =~"^[a-zA-Z0-9-_]{2,}$" | false
+}
+
+// phrases is a YAML string with a field phrases that is a map of Phrase
+// objects.
+phrases: yaml.Validate(#Phrases)
+
+phrases: """
+    phrases:
+      # A quote from Mark Twain.
+      quote1:
+        lang: en
+        attribution: Mark Twain
+
+      # A Norwegian proverb.
+      proverb:
+        lang: no
+        text: Stemmen som sier at du ikke klarer det, lyver.
+    """

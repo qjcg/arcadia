@@ -99,6 +99,18 @@ fixpoint evaluator must be replaced against evidence.
   cycles) recording upstream's `path:line:col` format.
   Acceptance: feeds 1.1 and 1.3 acceptance tests.
 
+Phase 0 status — done: runner at `scripts/conformance.py`,
+corpus at `testdata/conformance/` (296 cases: 41 seeds,
+15 error-shape goldens captured from live cue, 4 repo
+example cases, and the rest harvested from 94 upstream
+testscript files by `scripts/harvest.py`). First run
+found and fixed small divergences (JSON indent, eval
+display layout, triple-string trailing newline, `-e`
+comments, `fmt --check` stdout); every remaining mismatch
+is flagged known-gap with its owning phase. The `lang`
+seed tag (the claimed subset) is 22 pass / 1 unexpected
+pass / 3 known-gap. `task conformance:strict` is green.
+
 ## Phase 1 — Language and evaluator foundations
 
 - **1.1 Source positions (M).** Spans on tokens and AST

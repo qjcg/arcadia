@@ -1,0 +1,128 @@
+-- examples-manifest-eval/case.json --
+{"args": ["eval", "main.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "examples", "source": "repo:examples/cue/03-import-yaml/manifest.cue"}
+-- examples-manifest-eval/input/main.cue --
+package podinfo
+
+KubernetesResources: service: podinfo: deploymentEnv: common: {
+	apiVersion: "v1"
+	kind:       "Service"
+	metadata: name: "podinfo"
+	spec: {
+		ports: [{
+			name:       "http"
+			port:       9898
+			protocol:   "TCP"
+			targetPort: "http"
+		}, {
+			name:       "grpc"
+			port:       9999
+			protocol:   "TCP"
+			targetPort: "grpc"
+		}]
+		selector: app: "podinfo"
+		type: "ClusterIP"
+	}
+}
+-- examples-manifest1-export/case.json --
+{"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "examples", "source": "repo:examples/cue/03-import-yaml/manifest-1.cue"}
+-- examples-manifest1-export/input/main.cue --
+package podinfo
+
+KubernetesResources: deployment: podinfo: deploymentEnv: common: {
+	apiVersion: "apps/v1"
+	kind:       "Deployment"
+	metadata: name: "podinfo"
+	spec: {
+		minReadySeconds:         3
+		progressDeadlineSeconds: 60
+		revisionHistoryLimit:    5
+		selector: matchLabels: app: "podinfo"
+		strategy: {
+			rollingUpdate: maxUnavailable: 0
+			type: "RollingUpdate"
+		}
+		template: {
+			metadata: {
+				annotations: {
+					"prometheus.io/port":   "9797"
+					"prometheus.io/scrape": "true"
+				}
+				labels: app: "podinfo"
+			}
+			spec: containers: [{
+				command: [
+					"./podinfo",
+					"--port=9898",
+					"--port-metrics=9797",
+					"--grpc-port=9999",
+					"--grpc-service-name=podinfo",
+					"--level=info",
+					"--random-delay=false",
+					"--random-error=false",
+				]
+				env: [{
+					name:  "PODINFO_UI_COLOR"
+					value: "#34577c"
+				}]
+				image:           "ghcr.io/stefanprodan/podinfo:6.1.8"
+				imagePullPolicy: "IfNotPresent"
+				livenessProbe: {
+					exec: command: [
+						"podcli",
+						"check",
+						"http",
+						"localhost:9898/healthz",
+					]
+					initialDelaySeconds: 5
+					timeoutSeconds:      5
+				}
+				name: "podinfod"
+				ports: [{
+					containerPort: 9898
+					name:          "http"
+					protocol:      "TCP"
+				}, {
+					containerPort: 9797
+					name:          "http-metrics"
+					protocol:      "TCP"
+				}, {
+					containerPort: 9999
+					name:          "grpc"
+					protocol:      "TCP"
+				}]
+				readinessProbe: {
+					exec: command: [
+						"podcli",
+						"check",
+						"http",
+						"localhost:9898/readyz",
+					]
+					initialDelaySeconds: 5
+					timeoutSeconds:      5
+				}
+				resources: {
+					limits: {
+						cpu:    "2000m"
+						memory: "512Mi"
+					}
+					requests: {
+						cpu:    "100m"
+						memory: "64Mi"
+					}
+				}
+			}]
+		}
+	}
+}
+-- examples-vet-json/case.json --
+{"args": ["vet", "data.json", "data-schema.cue"], "mode": "equal", "known": true, "phase": "2.5", "tag": "examples", "source": "repo:examples/cue/01-validate-json/data.json"}
+-- examples-vet-json/input/data-schema.cue --
+answer: >0 & <50
+-- examples-vet-json/input/data.json --
+{"answer": 42}
+-- examples-vet-yaml-fail/case.json --
+{"args": ["vet", "data.yml", "data-schema.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "examples", "source": "repo:examples/cue/02-validate-yaml/data.yml"}
+-- examples-vet-yaml-fail/input/data-schema.cue --
+answer: >0 & <40
+-- examples-vet-yaml-fail/input/data.yml --
+answer: 42  # constraint not met, expecting an error from `cue vet`

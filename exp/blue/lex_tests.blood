@@ -73,7 +73,7 @@ test "lex.Main.Triple strings dedent" {
         .Ok(t) => t,
         .Err(_) => [],
     }
-    assert v_str_token(toks[0].clone()) == "hello\n  world\n"
+    assert v_str_token(toks[0].clone()) == "hello\n  world"
 }
 
 test "lex.Main.Comments are skipped" {

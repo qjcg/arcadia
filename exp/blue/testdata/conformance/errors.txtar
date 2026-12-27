@@ -1,0 +1,134 @@
+-- err-bottom-literal/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-bottom-literal"}
+-- err-bottom-literal/expect-stderr --
+explicit error (_|_ literal) in source:
+    ./main.cue:2:4
+-- err-bottom-literal/input/main.cue --
+
+a: _|_
+-- err-bound-fail/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-bound-fail"}
+-- err-bound-fail/expect-stderr --
+a: invalid value 5 (out of bound >10):
+    ./main.cue:2:8
+    ./main.cue:2:4
+-- err-bound-fail/input/main.cue --
+
+a: 5 & >10
+-- err-closed-field/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-closed-field"}
+-- err-closed-field/expect-stderr --
+a.y: field not allowed:
+    ./main.cue:3:10
+-- err-closed-field/input/main.cue --
+
+#D: {x: 1}
+a: #D & {y: 2}
+-- err-conflict-dup/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-conflict-dup"}
+-- err-conflict-dup/expect-stderr --
+a: conflicting values 2 and 1:
+    ./main.cue:2:4
+    ./main.cue:3:4
+-- err-conflict-dup/input/main.cue --
+
+a: 1
+a: 2
+-- err-disj-export/case.json --
+{"args": ["export", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-disj-export"}
+-- err-disj-export/expect-stderr --
+a: incomplete value "x" | "y":
+    ./main.cue:2:4
+-- err-disj-export/input/main.cue --
+
+a: "x" | "y"
+-- err-div-zero/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-div-zero"}
+-- err-div-zero/expect-stderr --
+a: failed arithmetic: division by zero:
+    ./main.cue:2:4
+-- err-div-zero/input/main.cue --
+
+a: 1 / 0
+-- err-embed-closed/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-embed-closed"}
+-- err-embed-closed/expect-stderr --
+a.y: field not allowed:
+    ./main.cue:5:2
+-- err-embed-closed/input/main.cue --
+
+#D: {x: 1}
+a: {
+	#D
+	y: 2
+}
+-- err-incomplete-export/case.json --
+{"args": ["export", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-incomplete-export"}
+-- err-incomplete-export/expect-stderr --
+a: incomplete value int:
+    ./main.cue:2:4
+-- err-incomplete-export/input/main.cue --
+
+a: int
+-- err-index-oob/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-index-oob"}
+-- err-index-oob/expect-stderr --
+a: index out of range [5] with length 1:
+    ./main.cue:3:6
+    ./main.cue:2:1
+-- err-index-oob/input/main.cue --
+
+l: [1]
+a: l[5]
+-- err-int-float/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-int-float"}
+-- err-int-float/expect-stderr --
+a: conflicting values 1 and 1.0 (mismatched types int and float):
+    ./main.cue:2:4
+    ./main.cue:2:8
+-- err-int-float/input/main.cue --
+
+a: 1 & 1.0
+-- err-list-length/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-list-length"}
+-- err-list-length/expect-stderr --
+a: incompatible list lengths (1 and 2):
+    ./main.cue:2:10
+-- err-list-length/input/main.cue --
+
+a: [1] & [1, 2]
+-- err-pattern-conflict/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-pattern-conflict"}
+-- err-pattern-conflict/expect-stderr --
+a: conflicting values "s" and int (mismatched types string and int):
+    ./main.cue:2:11
+    ./main.cue:3:4
+-- err-pattern-conflict/input/main.cue --
+
+[string]: int
+a: "s"
+-- err-syntax/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-syntax"}
+-- err-syntax/expect-stderr --
+expected ']', found 'EOF':
+    ./main.cue:2:8
+-- err-syntax/input/main.cue --
+
+a: [1,
+-- err-type-conflict/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-type-conflict"}
+-- err-type-conflict/expect-stderr --
+a: conflicting values "s" and int (mismatched types string and int):
+    ./main.cue:2:4
+    ./main.cue:2:10
+-- err-type-conflict/input/main.cue --
+
+a: "s" & int
+-- err-undefined/case.json --
+{"args": ["eval", "main.cue"], "mode": "error-shape", "known": true, "phase": "1.1", "tag": "errors", "source": "seed:err-undefined"}
+-- err-undefined/expect-stderr --
+a: reference "nosuchfield" not found:
+    ./main.cue:2:4
+-- err-undefined/input/main.cue --
+
+a: nosuchfield

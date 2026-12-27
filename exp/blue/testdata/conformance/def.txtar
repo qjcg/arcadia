@@ -1,0 +1,8296 @@
+-- def_basic-1/case.json --
+{"args": ["def"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_basic.txtar#1"}
+-- def_basic-1/input/data.cue --
+
+3
+-- def_basic-1/input/expect-stdout1 --
+
+// foo
+package foo
+
+#A: {
+	// a is an integer
+	a: int
+	b: c: int
+}
+-- def_basic-1/input/expect-stdout2 --
+
+3
+-- def_basic-1/input/schema.cue --
+
+// foo
+package foo
+
+#A: {
+    // a is an integer
+    a: int
+    b: { c: int } // TODO: should we _not_ simplify?
+}
+
+-- def_basic-2/case.json --
+{"args": ["def", "data.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_basic.txtar#2"}
+-- def_basic-2/input/data.cue --
+
+3
+-- def_basic-2/input/expect-stdout1 --
+
+// foo
+package foo
+
+#A: {
+	// a is an integer
+	a: int
+	b: c: int
+}
+-- def_basic-2/input/expect-stdout2 --
+
+3
+-- def_basic-2/input/schema.cue --
+
+// foo
+package foo
+
+#A: {
+    // a is an integer
+    a: int
+    b: { c: int } // TODO: should we _not_ simplify?
+}
+
+-- def_comments-1/case.json --
+{"args": ["def", "1.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#1"}
+-- def_comments-1/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-1/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-1/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-1/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-1/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-1/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-1/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-1/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/stdout-3.cue --
+
+-- def_comments-1/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-1/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-1/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-1/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-1/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-1/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-10/case.json --
+{"args": ["def", "fieldchain.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#10"}
+-- def_comments-10/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-10/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-10/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-10/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-10/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-10/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-10/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-10/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/stdout-3.cue --
+
+-- def_comments-10/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-10/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-10/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-10/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-10/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-10/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-11/case.json --
+{"args": ["def", "-l", "#top:", "jsonschema:", "schema1.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#11"}
+-- def_comments-11/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-11/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-11/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-11/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-11/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-11/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-11/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-11/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/stdout-3.cue --
+
+-- def_comments-11/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-11/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-11/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-11/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-11/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-11/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-12/case.json --
+{"args": ["def", "jsonschema:", "schema1.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#12"}
+-- def_comments-12/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-12/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-12/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-12/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-12/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-12/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-12/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-12/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/stdout-3.cue --
+
+-- def_comments-12/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-12/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-12/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-12/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-12/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-12/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-13/case.json --
+{"args": ["def", "-l", "#top:", "jsonschema:", "schema2.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#13"}
+-- def_comments-13/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-13/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-13/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-13/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-13/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-13/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-13/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-13/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/stdout-3.cue --
+
+-- def_comments-13/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-13/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-13/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-13/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-13/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-13/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-14/case.json --
+{"args": ["def", "jsonschema:", "schema2.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#14"}
+-- def_comments-14/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-14/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-14/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-14/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-14/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-14/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-14/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-14/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/stdout-3.cue --
+
+-- def_comments-14/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-14/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-14/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-14/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-14/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-14/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-2/case.json --
+{"args": ["def", "2.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#2"}
+-- def_comments-2/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-2/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-2/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-2/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-2/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-2/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-2/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-2/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/stdout-3.cue --
+
+-- def_comments-2/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-2/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-2/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-2/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-2/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-2/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-3/case.json --
+{"args": ["def", "2.cue", "-p", "t"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#3"}
+-- def_comments-3/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-3/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-3/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-3/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-3/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-3/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-3/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-3/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/stdout-3.cue --
+
+-- def_comments-3/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-3/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-3/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-3/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-3/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-3/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-4/case.json --
+{"args": ["def", "1.cue", "2.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#4"}
+-- def_comments-4/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-4/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-4/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-4/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-4/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-4/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-4/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-4/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/stdout-3.cue --
+
+-- def_comments-4/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-4/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-4/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-4/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-4/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-4/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-5/case.json --
+{"args": ["def", "2.cue", "1.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#5"}
+-- def_comments-5/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-5/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-5/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-5/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-5/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-5/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-5/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-5/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/stdout-3.cue --
+
+-- def_comments-5/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-5/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-5/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-5/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-5/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-5/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-6/case.json --
+{"args": ["def", "1.cue", "3.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#6"}
+-- def_comments-6/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-6/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-6/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-6/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-6/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-6/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-6/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-6/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/stdout-3.cue --
+
+-- def_comments-6/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-6/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-6/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-6/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-6/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-6/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-7/case.json --
+{"args": ["def", "3.cue", "1.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#7"}
+-- def_comments-7/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-7/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-7/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-7/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-7/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-7/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-7/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-7/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/stdout-3.cue --
+
+-- def_comments-7/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-7/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-7/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-7/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-7/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-7/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-8/case.json --
+{"args": ["def", "2.cue", "4.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#8"}
+-- def_comments-8/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-8/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-8/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-8/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-8/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-8/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-8/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-8/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/stdout-3.cue --
+
+-- def_comments-8/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-8/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-8/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-8/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-8/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-8/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-9/case.json --
+{"args": ["def", "2.cue", "4.cue", "-p", "t"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_comments.txtar#9"}
+-- def_comments-9/input/1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t  // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+
+// 1.cue: d comment 1
+
+di:  1
+dii: 1
+
+-- def_comments-9/input/2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-9/input/3.cue --
+
+// 3.cue: pkg doc comment
+package t
+
+// 3.cue: pkg comment 1
+
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/4.cue --
+
+// 4.cue: doc comment
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+
+-- def_comments-9/input/fieldchain.cue --
+
+// doc on command
+command: help: {
+	x: 1
+	y: 2
+}
+-- def_comments-9/input/issue3522.json --
+
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$defs": {
+        "foo": {
+            "description": "description of foo",
+            "properties": {
+                "a": {
+                    "description": "description of a field",
+                    "type": "number"
+                }
+            }
+        }
+    },
+    "description": "overall description",
+    "$ref": "#/$defs/foo"
+}
+-- def_comments-9/input/schema1.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-9/input/schema2.json --
+
+{
+  "title": "This is a title",
+  "description": "top description",
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "object",
+      "description": "a description",
+      "properties": {
+          "b": {
+              "description": "b description",
+              "type": "number"
+          }
+      }
+    }
+  }
+}
+-- def_comments-9/input/stdout-1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/stdout-1_2.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/stdout-1_3.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/stdout-2-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: doc comment
+package t
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/stdout-2.cue --
+
+// 2.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/stdout-2_1.cue --
+
+// 1.cue: file comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 1.cue: pkg doc comment
+//
+// 2.cue: doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 1.cue: d comment
+//
+// 2.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/stdout-2_4-pkg.cue --
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+package t
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/stdout-2_4.cue --
+
+// 2.cue: doc comment
+//
+// 4.cue: doc comment
+
+// 2.cue: file comment 1
+
+// 2.cue: file comment 2
+
+// 4.cue: file comment 1
+
+// 4.cue: file comment 2
+
+// 2.cue: d
+//
+// 4.cue: d
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/stdout-3.cue --
+
+-- def_comments-9/input/stdout-3_1.cue --
+
+// 1.cue: file comment
+
+// 1.cue: pkg doc comment
+//
+// 3.cue: pkg doc comment
+package t // 1.cue: pkg comment 1
+
+// 1.cue: pkg comment 2
+
+// 3.cue: pkg comment 1
+
+// 1.cue: d comment
+//
+// 3.cue: d comment
+d:   1
+di:  1
+dii: 1
+-- def_comments-9/input/stdout-fieldchain.cue --
+
+command: {
+	// doc on command
+	help: {
+		x: 1
+		y: 2
+	}
+}
+-- def_comments-9/input/stdout1 --
+
+// This is a title
+//
+// top description
+null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-9/input/stdout1-def --
+
+// This is a title
+//
+// top description
+#top: null | bool | number | string | [...] | {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_comments-9/input/stdout2 --
+
+// This is a title
+//
+// top description
+// a description
+a?: {
+	// b description
+	b?: number
+	...
+}
+...
+-- def_comments-9/input/stdout2-def --
+
+// This is a title
+//
+// top description
+#top: {
+	// a description
+	a?: {
+		// b description
+		b?: number
+		...
+	}
+	...
+}
+-- def_functions-1/case.json --
+{"args": ["def"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_functions.txtar#1"}
+-- def_functions-1/input/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_functions-1/input/expect-out --
+
+11
+-- def_functions-1/input/expect-stdout --
+
+package p
+
+add: func(a: int, b: int = 10) -> int: a + b
+opt: func(_~(n): int = 0, int = 2, c: {x: int} = {x: 1}, a!: int = 1) -> int: a
+T:   func(a: int = 2, ...) -> int
+out: add(1)
+-- def_functions-1/input/in.cue --
+
+@experiment(functions)
+
+package p
+
+add: func(a: int, b: int = 10) -> int: a + b
+opt: func(_~n: int = 0, int = 2, c: {x: int} = {x: 1}, a!: int = 1) -> int: a
+T:   func(a: int = 2, ...) -> int
+out: add(1)
+-- def_functions-2/case.json --
+{"args": ["eval", "-e", "out"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_functions.txtar#2"}
+-- def_functions-2/input/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_functions-2/input/expect-out --
+
+11
+-- def_functions-2/input/expect-stdout --
+
+package p
+
+add: func(a: int, b: int = 10) -> int: a + b
+opt: func(_~(n): int = 0, int = 2, c: {x: int} = {x: 1}, a!: int = 1) -> int: a
+T:   func(a: int = 2, ...) -> int
+out: add(1)
+-- def_functions-2/input/in.cue --
+
+@experiment(functions)
+
+package p
+
+add: func(a: int, b: int = 10) -> int: a + b
+opt: func(_~n: int = 0, int = 2, c: {x: int} = {x: 1}, a!: int = 1) -> int: a
+T:   func(a: int = 2, ...) -> int
+out: add(1)
+-- def_inline-1/case.json --
+{"args": ["def"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_inline.txtar#1"}
+-- def_inline-1/input/cue.mod/module.cue --
+
+module: "mod.test/a"
+language: version: "v0.9.0"
+
+-- def_inline-1/input/in.cue --
+
+package a
+
+import "mod.test/a/pkg"
+import "list"
+
+v: pkg.v
+
+// Never inline core packages.
+run: list.Comparer
+
+-- def_inline-1/input/out-stdout --
+
+package a
+
+import (
+	"mod.test/a/pkg"
+	"list"
+)
+
+v: pkg.v
+
+// Never inline core packages.
+run: list.Comparer
+-- def_inline-1/input/out-stdout-expand --
+
+package a
+
+import "list"
+
+v: {
+	x: 3
+	y: x
+}
+
+// Never inline core packages.
+run: list.Comparer
+-- def_inline-1/input/pkg/pkg.cue --
+
+package pkg
+
+v: { x: 3, y: x }
+
+-- def_inline-2/case.json --
+{"args": ["def", "--inline-imports"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_inline.txtar#2"}
+-- def_inline-2/input/cue.mod/module.cue --
+
+module: "mod.test/a"
+language: version: "v0.9.0"
+
+-- def_inline-2/input/in.cue --
+
+package a
+
+import "mod.test/a/pkg"
+import "list"
+
+v: pkg.v
+
+// Never inline core packages.
+run: list.Comparer
+
+-- def_inline-2/input/out-stdout --
+
+package a
+
+import (
+	"mod.test/a/pkg"
+	"list"
+)
+
+v: pkg.v
+
+// Never inline core packages.
+run: list.Comparer
+-- def_inline-2/input/out-stdout-expand --
+
+package a
+
+import "list"
+
+v: {
+	x: 3
+	y: x
+}
+
+// Never inline core packages.
+run: list.Comparer
+-- def_inline-2/input/pkg/pkg.cue --
+
+package pkg
+
+v: { x: 3, y: x }
+
+-- def_issue2251-1/case.json --
+{"args": ["def", "1.cue", "--outfile", "2.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_issue2251.txtar#1", "check_files": true}
+-- def_issue2251-1/input/1.cue --
+
+import "example.com/repro/foo"
+
+foo.#Foo
+
+a: "A"
+
+-- def_issue2251-1/input/cue.mod/module.cue --
+
+module: "example.com/repro"
+language: version: "v0.9.0"
+
+-- def_issue2251-1/input/foo/foo.cue --
+
+package foo
+
+#Foo: {
+	a: string
+}
+
+-- def_issue2251-1/input/golden1.output --
+
+import "example.com/repro/foo"
+
+foo.#Foo
+a: "A"
+-- def_issue2252-1/case.json --
+{"args": ["def", "merge.cue", "age.json", "--path", "merged:", "--inline-imports"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_issue2252.txtar#1"}
+-- def_issue2252-1/input/age.json --
+
+18
+
+-- def_issue2252-1/input/color/color.cue --
+
+package color
+
+blue: rgb8: 0x0000FF
+
+-- def_issue2252-1/input/cue.mod/module.cue --
+
+module: "example.com"
+language: version: "v0.10.0"
+
+-- def_issue2252-1/input/merge.cue --
+
+package merged
+
+import "example.com/color"
+
+merged: uint
+
+favorite: color.blue.rgb8
+
+-- def_issue2252-1/input/out --
+
+merged:   18
+favorite: 0x0000FF
+-- def_issue3476-1/case.json --
+{"args": ["def", "-e", "#a", "in.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_issue3476.txtar#1"}
+-- def_issue3476-1/input/in.cue --
+
+#a:  (#b & {x: _}).x
+#b: {
+    x?: #c
+    #c: [string]: #c
+}
+-- def_issue3476-1/input/stdout.golden --
+
+_#def
+_#def: [string]: [string]: C.#x
+
+//cue:path: #c
+let C = {#x: [string]: #x}
+-- def_issue3484-1/case.json --
+{"args": ["def", "--inline-imports", "./p0"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_issue3484.txtar#1"}
+-- def_issue3484-1/input/caller/one.cue --
+
+package caller
+
+import "example.test/p1"
+
+let foo = p1.#S
+myFoo: foo
+
+-- def_issue3484-1/input/cue.mod/module.cue --
+
+module: "example.test"
+language: version: "v0.10.0"
+
+-- def_issue3484-1/input/out-caller --
+
+package caller
+
+let foo = S.#x
+myFoo: foo
+
+//cue:path: "example.test/p1".#S
+let S = {#x: {...}}
+-- def_issue3484-1/input/out-p0 --
+
+package p0
+
+import "encoding/json"
+
+#T: {
+	a: _
+	policy: json.Marshal({
+		let arns = {
+			for _, container in a
+			for _, v in container.env
+			if (v & {...}) != _|_ // explicit error (_|_ literal) in source
+			{}
+		}
+		arns
+	})
+}
+-- def_issue3484-1/input/p0/ecs.cue --
+
+package p0
+
+import (
+	"encoding/json"
+	"example.test/p1"
+)
+
+#T: {
+	a: _
+	policy: json.Marshal({
+			let arns = {
+				for _, container in a
+				for _, v in container.env
+				if (v & p1.#S) != _|_ {}
+			}
+			arns
+	})
+}
+
+-- def_issue3484-1/input/p1/x.cue --
+
+package p1
+
+#S: {...}
+
+-- def_issue3484-2/case.json --
+{"args": ["def", "--inline-imports", "./caller"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_issue3484.txtar#2"}
+-- def_issue3484-2/input/caller/one.cue --
+
+package caller
+
+import "example.test/p1"
+
+let foo = p1.#S
+myFoo: foo
+
+-- def_issue3484-2/input/cue.mod/module.cue --
+
+module: "example.test"
+language: version: "v0.10.0"
+
+-- def_issue3484-2/input/out-caller --
+
+package caller
+
+let foo = S.#x
+myFoo: foo
+
+//cue:path: "example.test/p1".#S
+let S = {#x: {...}}
+-- def_issue3484-2/input/out-p0 --
+
+package p0
+
+import "encoding/json"
+
+#T: {
+	a: _
+	policy: json.Marshal({
+		let arns = {
+			for _, container in a
+			for _, v in container.env
+			if (v & {...}) != _|_ // explicit error (_|_ literal) in source
+			{}
+		}
+		arns
+	})
+}
+-- def_issue3484-2/input/p0/ecs.cue --
+
+package p0
+
+import (
+	"encoding/json"
+	"example.test/p1"
+)
+
+#T: {
+	a: _
+	policy: json.Marshal({
+			let arns = {
+				for _, container in a
+				for _, v in container.env
+				if (v & p1.#S) != _|_ {}
+			}
+			arns
+	})
+}
+
+-- def_issue3484-2/input/p1/x.cue --
+
+package p1
+
+#S: {...}
+
+-- def_issue3646-1/case.json --
+{"args": ["def", "--inline-imports", "./p1"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_issue3646.txtar#1"}
+-- def_issue3646-1/input/cue.mod/module.cue --
+
+module: "example.com/def"
+language: {
+	version: "v0.9.2"
+}
+-- def_issue3646-1/input/deps.go --
+
+package deps
+
+import _ "cuelang.org/go/cmd/cue"
+-- def_issue3646-1/input/go.mod --
+
+module mod.example
+
+require cuelang.org/go v0.11.1
+-- def_issue3646-1/input/p1/caller.cue --
+
+package p1
+
+import (
+	"example.com/def/p2"
+)
+
+r: "us-east-1"
+shortRegionName: p2.regionMap[r]
+
+-- def_issue3646-1/input/p2/callee.cue --
+
+package p2
+
+#RegionMap: {
+	"us-east-1": "ue1"
+	"us-west_1": "uw1"
+}
+
+regionMap: #RegionMap
+-- def_issue3646-1/input/stdout.golden --
+
+{
+    "r": "us-east-1",
+    "shortRegionName": "ue1"
+}
+-- def_issue4350-1/case.json --
+{"args": ["def", "in.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_issue4350.txtar#1"}
+-- def_issue4350-1/input/def-d.stderr --
+
+-d/--schema flag requires non-CUE input files
+-- def_issue4350-1/input/def-e.stdout --
+
+_#def
+_#def: {
+	a?: string
+	b?: b2?: string
+}
+-- def_issue4350-1/input/def.stdout --
+
+#Schema: {
+	a?: string
+	b?: b2?: string
+}
+-- def_issue4350-1/input/in.cue --
+
+#Schema: {
+	a?: string
+	b?: b2?: string
+}
+-- def_issue4350-2/case.json --
+{"args": ["def", "-e", "#Schema", "in.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_issue4350.txtar#2"}
+-- def_issue4350-2/input/def-d.stderr --
+
+-d/--schema flag requires non-CUE input files
+-- def_issue4350-2/input/def-e.stdout --
+
+_#def
+_#def: {
+	a?: string
+	b?: b2?: string
+}
+-- def_issue4350-2/input/def.stdout --
+
+#Schema: {
+	a?: string
+	b?: b2?: string
+}
+-- def_issue4350-2/input/in.cue --
+
+#Schema: {
+	a?: string
+	b?: b2?: string
+}
+-- def_issue4350-3/case.json --
+{"args": ["def", "-d", "#Schema", "in.cue"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_issue4350.txtar#3"}
+-- def_issue4350-3/expect-stderr --
+
+-d/--schema flag requires non-CUE input files
+-- def_issue4350-3/input/def-d.stderr --
+
+-d/--schema flag requires non-CUE input files
+-- def_issue4350-3/input/def-e.stdout --
+
+_#def
+_#def: {
+	a?: string
+	b?: b2?: string
+}
+-- def_issue4350-3/input/def.stdout --
+
+#Schema: {
+	a?: string
+	b?: b2?: string
+}
+-- def_issue4350-3/input/in.cue --
+
+#Schema: {
+	a?: string
+	b?: b2?: string
+}
+-- def_jsonschema-1/case.json --
+{"args": ["def", "jsonschema:", "schema.json", "-p", "schema", "-l", "#Person:"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#1"}
+-- def_jsonschema-1/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-1/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-1/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-1/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-1/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-1/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-1/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-1/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-1/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-1/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema-10/case.json --
+{"args": ["vet", "data.yaml", "schema.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#10"}
+-- def_jsonschema-10/expect-stderr --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-10/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-10/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-10/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-10/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-10/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-10/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-10/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-10/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-10/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-10/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema-2/case.json --
+{"args": ["def", "jsonschema+openOnlyWhenExplicit:", "schema.json", "-p", "schema", "-l", "#Person:"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#2"}
+-- def_jsonschema-2/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-2/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-2/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-2/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-2/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-2/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-2/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-2/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-2/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-2/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema-3/case.json --
+{"args": ["def", "schema.json", "-p", "schema", "-l", "#Person:"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#3"}
+-- def_jsonschema-3/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-3/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-3/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-3/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-3/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-3/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-3/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-3/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-3/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-3/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema-4/case.json --
+{"args": ["def", "jsonschema:", "bad.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#4"}
+-- def_jsonschema-4/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-4/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-4/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-4/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-4/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-4/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-4/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-4/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-4/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-4/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema-5/case.json --
+{"args": ["def", "jsonschema+strictFeatures:", "bad.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#5"}
+-- def_jsonschema-5/expect-stderr --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-5/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-5/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-5/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-5/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-5/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-5/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-5/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-5/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-5/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-5/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema-6/case.json --
+{"args": ["def", "jsonschema:", "bad.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#6"}
+-- def_jsonschema-6/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-6/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-6/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-6/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-6/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-6/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-6/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-6/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-6/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-6/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema-7/case.json --
+{"args": ["def", "jsonschema+strict:", "bad.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#7"}
+-- def_jsonschema-7/expect-stderr --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-7/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-7/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-7/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-7/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-7/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-7/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-7/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-7/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-7/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-7/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema-8/case.json --
+{"args": ["def", "jsonschema+strictFeatures:", "bad.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#8"}
+-- def_jsonschema-8/expect-stderr --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-8/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-8/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-8/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-8/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-8/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-8/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-8/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-8/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-8/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-8/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema-9/case.json --
+{"args": ["export", "data.yaml", "schema.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema.txtar#9"}
+-- def_jsonschema-9/expect-stderr --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-9/input/bad.json --
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "number",
+  "$dynamicAnchor": "bar",
+  "foo": true
+}
+-- def_jsonschema-9/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_jsonschema-9/input/data.yaml --
+
+age: twenty
+
+-- def_jsonschema-9/input/expect-openonlywhenexplicit-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+}
+-- def_jsonschema-9/input/expect-stderr-strict --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+unknown keyword "foo":
+    ./bad.json:5:4
+-- def_jsonschema-9/input/expect-stderr-strict-features --
+
+keyword "$dynamicAnchor" not yet implemented:
+    ./bad.json:4:4
+-- def_jsonschema-9/input/expect-stderr2 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-9/input/expect-stderr3 --
+
+age: conflicting values "twenty" and int (mismatched types string and int):
+    ./data.yaml:1:6
+    ./schema.json:18:8
+-- def_jsonschema-9/input/expect-stdout --
+
+// Person
+
+package schema
+
+import "strings"
+
+#Person: {
+	@jsonschema(schema="http://json-schema.org/draft-07/schema#")
+	@jsonschema(id="https://example.com/person.schema.json")
+
+	// The person's first name.
+	firstName?: string
+
+	// The person's last name.
+	lastName?: strings.MinRunes(1)
+
+	// Age in years which must be equal to or greater than zero.
+	age?: uint
+	...
+}
+-- def_jsonschema-9/input/schema.json --
+
+{
+  "$id": "https://example.com/person.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Person",
+  "type": "object",
+  "properties": {
+    "firstName": {
+      "type": "string",
+      "description": "The person's first name."
+    },
+    "lastName": {
+      "type": "string",
+      "description": "The person's last name.",
+      "minLength": 1
+    },
+    "age": {
+      "description": "Age in years which must be equal to or greater than zero.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
+
+-- def_jsonschema_from_cue-1/case.json --
+{"args": ["def", "--out", "jsonschema", "foo.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema_from_cue.txtar#1"}
+-- def_jsonschema_from_cue-1/input/foo.cue --
+
+t1?: int
+-- def_jsonschema_from_cue-1/input/golden_cue.output --
+
+$schema: "https://json-schema.org/draft/2020-12/schema"
+type:    "object"
+properties: t1: type: "integer"
+-- def_jsonschema_from_cue-1/input/golden_json.output --
+
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+        "t1": {
+            "type": "integer"
+        }
+    }
+}
+-- def_jsonschema_from_cue-2/case.json --
+{"args": ["def", "--out", "jsonschema+cue", "foo.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_jsonschema_from_cue.txtar#2"}
+-- def_jsonschema_from_cue-2/input/foo.cue --
+
+t1?: int
+-- def_jsonschema_from_cue-2/input/golden_cue.output --
+
+$schema: "https://json-schema.org/draft/2020-12/schema"
+type:    "object"
+properties: t1: type: "integer"
+-- def_jsonschema_from_cue-2/input/golden_json.output --
+
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+        "t1": {
+            "type": "integer"
+        }
+    }
+}
+-- def_openapi_nodoc-1/case.json --
+{"args": ["def", "openapi+yaml:", "schema.yaml"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_openapi_nodoc.txtar#1"}
+-- def_openapi_nodoc-1/input/schema.yaml --
+
+openapi: "3.0.0"
+components:
+  schemas:
+    Foo:
+        type: string
+-- def_openapi_nodoc-1/input/want.cue --
+
+#Foo: string
+-- def_openapi_strict-1/case.json --
+{"args": ["def", "openapi:", "openapi.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_openapi_strict.txtar#1"}
+-- def_openapi_strict-1/input/expect-out.cue --
+
+info: {
+	title:   *"My OpenAPI" | string
+	version: *"v1alpha1" | string
+}
+#Bar: {...}
+-- def_openapi_strict-1/input/expect-stderr-1 --
+
+keyword "xml" not yet implemented:
+    ./openapi.json:13:18
+-- def_openapi_strict-1/input/expect-stderr-2 --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-1/input/expect-stderr-3 --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-1/input/openapi-badkeyword.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "never OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-1/input/openapi.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "x-foo": "always allowed",
+                "xml": "maybe we will never implement this"
+            }
+        }
+    }
+}
+-- def_openapi_strict-1/input/openapi3.1-badkeyword.json --
+
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "usually OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-2/case.json --
+{"args": ["def", "openapi.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_openapi_strict.txtar#2"}
+-- def_openapi_strict-2/input/expect-out.cue --
+
+info: {
+	title:   *"My OpenAPI" | string
+	version: *"v1alpha1" | string
+}
+#Bar: {...}
+-- def_openapi_strict-2/input/expect-stderr-1 --
+
+keyword "xml" not yet implemented:
+    ./openapi.json:13:18
+-- def_openapi_strict-2/input/expect-stderr-2 --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-2/input/expect-stderr-3 --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-2/input/openapi-badkeyword.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "never OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-2/input/openapi.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "x-foo": "always allowed",
+                "xml": "maybe we will never implement this"
+            }
+        }
+    }
+}
+-- def_openapi_strict-2/input/openapi3.1-badkeyword.json --
+
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "usually OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-3/case.json --
+{"args": ["def", "openapi+strictFeatures:", "openapi.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_openapi_strict.txtar#3"}
+-- def_openapi_strict-3/expect-stderr --
+
+keyword "xml" not yet implemented:
+    ./openapi.json:13:18
+-- def_openapi_strict-3/input/expect-out.cue --
+
+info: {
+	title:   *"My OpenAPI" | string
+	version: *"v1alpha1" | string
+}
+#Bar: {...}
+-- def_openapi_strict-3/input/expect-stderr-1 --
+
+keyword "xml" not yet implemented:
+    ./openapi.json:13:18
+-- def_openapi_strict-3/input/expect-stderr-2 --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-3/input/expect-stderr-3 --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-3/input/openapi-badkeyword.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "never OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-3/input/openapi.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "x-foo": "always allowed",
+                "xml": "maybe we will never implement this"
+            }
+        }
+    }
+}
+-- def_openapi_strict-3/input/openapi3.1-badkeyword.json --
+
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "usually OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-4/case.json --
+{"args": ["def", "openapi-badkeyword.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_openapi_strict.txtar#4"}
+-- def_openapi_strict-4/expect-stderr --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-4/input/expect-out.cue --
+
+info: {
+	title:   *"My OpenAPI" | string
+	version: *"v1alpha1" | string
+}
+#Bar: {...}
+-- def_openapi_strict-4/input/expect-stderr-1 --
+
+keyword "xml" not yet implemented:
+    ./openapi.json:13:18
+-- def_openapi_strict-4/input/expect-stderr-2 --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-4/input/expect-stderr-3 --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-4/input/openapi-badkeyword.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "never OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-4/input/openapi.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "x-foo": "always allowed",
+                "xml": "maybe we will never implement this"
+            }
+        }
+    }
+}
+-- def_openapi_strict-4/input/openapi3.1-badkeyword.json --
+
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "usually OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-5/case.json --
+{"args": ["def", "openapi+strictKeywords=0:", "openapi-badkeyword.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_openapi_strict.txtar#5"}
+-- def_openapi_strict-5/expect-stderr --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-5/input/expect-out.cue --
+
+info: {
+	title:   *"My OpenAPI" | string
+	version: *"v1alpha1" | string
+}
+#Bar: {...}
+-- def_openapi_strict-5/input/expect-stderr-1 --
+
+keyword "xml" not yet implemented:
+    ./openapi.json:13:18
+-- def_openapi_strict-5/input/expect-stderr-2 --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-5/input/expect-stderr-3 --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-5/input/openapi-badkeyword.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "never OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-5/input/openapi.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "x-foo": "always allowed",
+                "xml": "maybe we will never implement this"
+            }
+        }
+    }
+}
+-- def_openapi_strict-5/input/openapi3.1-badkeyword.json --
+
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "usually OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-6/case.json --
+{"args": ["def", "openapi3.1-badkeyword.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_openapi_strict.txtar#6"}
+-- def_openapi_strict-6/input/expect-out.cue --
+
+info: {
+	title:   *"My OpenAPI" | string
+	version: *"v1alpha1" | string
+}
+#Bar: {...}
+-- def_openapi_strict-6/input/expect-stderr-1 --
+
+keyword "xml" not yet implemented:
+    ./openapi.json:13:18
+-- def_openapi_strict-6/input/expect-stderr-2 --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-6/input/expect-stderr-3 --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-6/input/openapi-badkeyword.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "never OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-6/input/openapi.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "x-foo": "always allowed",
+                "xml": "maybe we will never implement this"
+            }
+        }
+    }
+}
+-- def_openapi_strict-6/input/openapi3.1-badkeyword.json --
+
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "usually OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-7/case.json --
+{"args": ["def", "openapi+strictKeywords:", "openapi3.1-badkeyword.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_openapi_strict.txtar#7"}
+-- def_openapi_strict-7/expect-stderr --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-7/input/expect-out.cue --
+
+info: {
+	title:   *"My OpenAPI" | string
+	version: *"v1alpha1" | string
+}
+#Bar: {...}
+-- def_openapi_strict-7/input/expect-stderr-1 --
+
+keyword "xml" not yet implemented:
+    ./openapi.json:13:18
+-- def_openapi_strict-7/input/expect-stderr-2 --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-7/input/expect-stderr-3 --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-7/input/openapi-badkeyword.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "never OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-7/input/openapi.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "x-foo": "always allowed",
+                "xml": "maybe we will never implement this"
+            }
+        }
+    }
+}
+-- def_openapi_strict-7/input/openapi3.1-badkeyword.json --
+
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "usually OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-8/case.json --
+{"args": ["def", "openapi+strict:", "openapi3.1-badkeyword.json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_openapi_strict.txtar#8"}
+-- def_openapi_strict-8/expect-stderr --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-8/input/expect-out.cue --
+
+info: {
+	title:   *"My OpenAPI" | string
+	version: *"v1alpha1" | string
+}
+#Bar: {...}
+-- def_openapi_strict-8/input/expect-stderr-1 --
+
+keyword "xml" not yet implemented:
+    ./openapi.json:13:18
+-- def_openapi_strict-8/input/expect-stderr-2 --
+
+unknown keyword "unknown":
+    ./openapi-badkeyword.json:12:18
+-- def_openapi_strict-8/input/expect-stderr-3 --
+
+unknown keyword "unknown":
+    ./openapi3.1-badkeyword.json:12:18
+-- def_openapi_strict-8/input/openapi-badkeyword.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "never OK"
+            }
+        }
+    }
+}
+-- def_openapi_strict-8/input/openapi.json --
+
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "x-foo": "always allowed",
+                "xml": "maybe we will never implement this"
+            }
+        }
+    }
+}
+-- def_openapi_strict-8/input/openapi3.1-badkeyword.json --
+
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title":   "My OpenAPI",
+        "version": "v1alpha1"
+    },
+    "paths": {},
+    "components": {
+        "schemas": {
+            "Bar": {
+                "type": "object",
+                "unknown": "usually OK"
+            }
+        }
+    }
+}
+-- def_package-1/case.json --
+{"args": ["def", "-p", "blah", "x.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_package.txtar#1"}
+-- def_package-1/input/orig.golden --
+
+package blah
+
+#Def: int
+x:    #Def & {5}
+-- def_package-1/input/self_contained.golden --
+
+package blah
+
+int & {5}
+-- def_package-1/input/x.cue --
+
+#Def: int
+x:    #Def & 5
+
+-- def_package-2/case.json --
+{"args": ["def", "-p", "blah", "-e", "x", "x.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_package.txtar#2"}
+-- def_package-2/input/orig.golden --
+
+package blah
+
+#Def: int
+x:    #Def & {5}
+-- def_package-2/input/self_contained.golden --
+
+package blah
+
+int & {5}
+-- def_package-2/input/x.cue --
+
+#Def: int
+x:    #Def & 5
+
+-- def_proto-1/case.json --
+{"args": ["def", "policy.proto", "-p", "api", "-I", "include"], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_proto.txtar#1"}
+-- def_proto-1/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+-- def_proto-1/input/expect-stdout --
+
+package api
+
+import "time"
+
+// Attributes defines attributes.
+#Attributes: {
+	// A map of attribute name to its value.
+	attributes?: {[string]: #AttributeValue} @protobuf(1,map[string]AttributeValue)
+
+	// Specifies one attribute value with different type.
+	#AttributeValue: {} | {stringValue: string @protobuf(2,string,name=string_value)} | {
+		int64Value: int64 @protobuf(3,int64,name=int64_value)
+	} | {doubleValue: float64 @protobuf(4,double,name=double_value)} | {
+		boolValue: bool @protobuf(5,bool,name=bool_value)
+	} | {bytesValue: bytes @protobuf(6,bytes,name=bytes_value)} | {
+		timestampValue: time.Time @protobuf(7,google.protobuf.Timestamp,name=timestamp_value)
+	} | {
+		// Used for values of type STRING_MAP
+		stringMapValue: #StringMap @protobuf(9,StringMap,name=string_map_value)
+	}
+
+	// Defines a string map.
+	#StringMap: {
+		// Holds a set of name/value pairs.
+		entries?: {[string]: string} @protobuf(1,map[string]string)
+	}
+}
+-- def_proto-1/input/include/google/protobuf/timestamp.proto --
+
+// Protocol Buffers - Google's data interchange format
+// Copyright 2008 Google Inc.  All rights reserved.
+// https://developers.google.com/protocol-buffers/
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//     * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//     * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+syntax = "proto3";
+
+package google.protobuf;
+
+option csharp_namespace = "Google.Protobuf.WellKnownTypes";
+option cc_enable_arenas = true;
+option go_package = "github.com/golang/protobuf/ptypes/timestamp";
+option java_package = "com.google.protobuf";
+option java_outer_classname = "TimestampProto";
+option java_multiple_files = true;
+option objc_class_prefix = "GPB";
+
+// A Timestamp represents a point in time independent of any time zone or local
+// calendar, encoded as a count of seconds and fractions of seconds at
+// nanosecond resolution. The count is relative to an epoch at UTC midnight on
+// January 1, 1970, in the proleptic Gregorian calendar which extends the
+// Gregorian calendar backwards to year one.
+//
+// All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+// second table is needed for interpretation, using a [24-hour linear
+// smear](https://developers.google.com/time/smear).
+//
+// The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+// restricting to that range, we ensure that we can convert to and from [RFC
+// 3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+//
+// # Examples
+//
+// Example 1: Compute Timestamp from POSIX `time()`.
+//
+//     Timestamp timestamp;
+//     timestamp.set_seconds(time(NULL));
+//     timestamp.set_nanos(0);
+//
+// Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+//
+//     struct timeval tv;
+//     gettimeofday(&tv, NULL);
+//
+//     Timestamp timestamp;
+//     timestamp.set_seconds(tv.tv_sec);
+//     timestamp.set_nanos(tv.tv_usec * 1000);
+//
+// Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+//
+//     FILETIME ft;
+//     GetSystemTimeAsFileTime(&ft);
+//     UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+//
+//     // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+//     // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+//     Timestamp timestamp;
+//     timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+//     timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+//
+// Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+//
+//     long millis = System.currentTimeMillis();
+//
+//     Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+//         .setNanos((int) ((millis % 1000) * 1000000)).build();
+//
+//
+// Example 5: Compute Timestamp from current time in Python.
+//
+//     timestamp = Timestamp()
+//     timestamp.GetCurrentTime()
+//
+// # JSON Mapping
+//
+// In JSON format, the Timestamp type is encoded as a string in the
+// [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+// format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+// where {year} is always expressed using four digits while {month}, {day},
+// {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+// seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+// are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+// is required. A proto3 JSON serializer should always use UTC (as indicated by
+// "Z") when printing the Timestamp type and a proto3 JSON parser should be
+// able to accept both UTC and other timezones (as indicated by an offset).
+//
+// For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+// 01:30 UTC on January 15, 2017.
+//
+// In JavaScript, one can convert a Date object to this format using the
+// standard
+// [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+// method. In Python, a standard `datetime.datetime` object can be converted
+// to this format using
+// [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+// the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+// the Joda Time's [`ISODateTimeFormat.dateTime()`](
+// http://www.joda.org/joda-time/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime%2D%2D
+// ) to obtain a formatter capable of generating timestamps in this format.
+//
+//
+message Timestamp {
+  // Represents seconds of UTC time since Unix epoch
+  // 1970-01-01T00:00:00Z. Must be from 0001-01-01T00:00:00Z to
+  // 9999-12-31T23:59:59Z inclusive.
+  int64 seconds = 1;
+
+  // Non-negative fractions of a second at nanosecond resolution. Negative
+  // second values with fractions must still have non-negative nanos values
+  // that count forward in time. Must be from 0 to 999,999,999
+  // inclusive.
+  int32 nanos = 2;
+}
+
+-- def_proto-1/input/policy.proto --
+
+
+syntax = "proto3";
+
+import "google/protobuf/timestamp.proto";
+
+package acme.api.v1;
+
+option go_package = "mod.test/api/v1";
+
+
+// Attributes defines attributes.
+message Attributes {
+  // A map of attribute name to its value.
+  map<string, AttributeValue> attributes = 1;
+
+  // Specifies one attribute value with different type.
+  message AttributeValue {
+    // The attribute value.
+    oneof value {
+      string string_value = 2;
+      int64 int64_value = 3;
+      double double_value = 4;
+      bool bool_value = 5;
+      bytes bytes_value = 6;
+      google.protobuf.Timestamp timestamp_value = 7;
+
+      // Used for values of type STRING_MAP
+      StringMap string_map_value = 9;
+    }
+  }
+
+  // Defines a string map.
+  message StringMap {
+    // Holds a set of name/value pairs.
+    map<string, string> entries = 1;
+  }
+}
+
+-- def_spread_roundtrip-2/case.json --
+{"args": ["eval", "."], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_spread_roundtrip.txtar#2"}
+-- def_spread_roundtrip-2/input/def.golden --
+
+package x
+
+import (
+	"mod.test/pkg"
+	"struct"
+)
+
+#A: a: 1
+#B: b: 2
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	#A...
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: __closeAll({
+	#B...
+	x: 1
+})
+r: close({rr: 3})
+s3: __reclose({
+	r...
+	y: 2
+})
+
+// A spread on a parenthesized disjunction.
+s4: {
+	(#A | *#B)...
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	pkg.#T...
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	struct.MinFields(0)...
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	[#A, #B][0]...
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	if c {
+		f: #A...
+		g: 7
+	}
+}
+-- def_spread_roundtrip-2/input/eval.golden --
+
+#A: a: 1
+#B: b: 2
+s1: {
+    a:     1
+    extra: 1
+}
+s2: {
+    b: 2
+    x: 1
+}
+r: rr: 3
+s3: {
+    rr: 3
+    y:  2
+}
+s4: {
+    b:     2
+    other: 2
+}
+s5: {
+    t:    4
+    more: 3
+}
+s6: {
+    yet:  4
+    also: 6
+}
+s7: {
+    a:   1
+    idx: 5
+}
+c: true
+s8: {
+    f: a: 1
+    g: 7
+}
+-- def_spread_roundtrip-2/input/export.golden --
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	a:     1
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: {
+	b: 2
+	x: 1
+}
+r: rr: 3
+s3: {
+	rr: 3
+	y:  2
+}
+
+// A spread on a parenthesized disjunction.
+s4: {
+	b:     2
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	t:    4
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	a:   1
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	f: a: 1
+	g: 7
+}
+-- def_spread_roundtrip-2/input/m/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-2/input/m/pkg/p.cue --
+
+package pkg
+
+#T: t: 4
+-- def_spread_roundtrip-2/input/m/x.cue --
+
+package x
+
+import (
+	"mod.test/pkg"
+	"struct"
+)
+
+#A: a: 1
+#B: b: 2
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	#A...
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: __closeAll({
+	#B...
+	x: 1
+})
+r: close({rr: 3})
+s3: __reclose({
+	r...
+	y: 2
+})
+
+// A spread on a parenthesized disjunction.
+s4: {
+	(#A | *#B)...
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	pkg.#T...
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	struct.MinFields(0)...
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	[#A, #B][0]...
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	if c {
+		f: #A...
+		g: 7
+	}
+}
+-- def_spread_roundtrip-2/input/rt/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-2/input/rt/pkg/p.cue --
+
+package pkg
+
+#T: t: 4
+-- def_spread_roundtrip-2/input/rt2/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-3/case.json --
+{"args": ["def", "."], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_spread_roundtrip.txtar#3"}
+-- def_spread_roundtrip-3/input/def.golden --
+
+package x
+
+import (
+	"mod.test/pkg"
+	"struct"
+)
+
+#A: a: 1
+#B: b: 2
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	#A...
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: __closeAll({
+	#B...
+	x: 1
+})
+r: close({rr: 3})
+s3: __reclose({
+	r...
+	y: 2
+})
+
+// A spread on a parenthesized disjunction.
+s4: {
+	(#A | *#B)...
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	pkg.#T...
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	struct.MinFields(0)...
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	[#A, #B][0]...
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	if c {
+		f: #A...
+		g: 7
+	}
+}
+-- def_spread_roundtrip-3/input/eval.golden --
+
+#A: a: 1
+#B: b: 2
+s1: {
+    a:     1
+    extra: 1
+}
+s2: {
+    b: 2
+    x: 1
+}
+r: rr: 3
+s3: {
+    rr: 3
+    y:  2
+}
+s4: {
+    b:     2
+    other: 2
+}
+s5: {
+    t:    4
+    more: 3
+}
+s6: {
+    yet:  4
+    also: 6
+}
+s7: {
+    a:   1
+    idx: 5
+}
+c: true
+s8: {
+    f: a: 1
+    g: 7
+}
+-- def_spread_roundtrip-3/input/export.golden --
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	a:     1
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: {
+	b: 2
+	x: 1
+}
+r: rr: 3
+s3: {
+	rr: 3
+	y:  2
+}
+
+// A spread on a parenthesized disjunction.
+s4: {
+	b:     2
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	t:    4
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	a:   1
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	f: a: 1
+	g: 7
+}
+-- def_spread_roundtrip-3/input/m/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-3/input/m/pkg/p.cue --
+
+package pkg
+
+#T: t: 4
+-- def_spread_roundtrip-3/input/m/x.cue --
+
+package x
+
+import (
+	"mod.test/pkg"
+	"struct"
+)
+
+#A: a: 1
+#B: b: 2
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	#A...
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: __closeAll({
+	#B...
+	x: 1
+})
+r: close({rr: 3})
+s3: __reclose({
+	r...
+	y: 2
+})
+
+// A spread on a parenthesized disjunction.
+s4: {
+	(#A | *#B)...
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	pkg.#T...
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	struct.MinFields(0)...
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	[#A, #B][0]...
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	if c {
+		f: #A...
+		g: 7
+	}
+}
+-- def_spread_roundtrip-3/input/rt/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-3/input/rt/pkg/p.cue --
+
+package pkg
+
+#T: t: 4
+-- def_spread_roundtrip-3/input/rt2/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-4/case.json --
+{"args": ["export", "--out", "cue", "."], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_spread_roundtrip.txtar#4"}
+-- def_spread_roundtrip-4/input/def.golden --
+
+package x
+
+import (
+	"mod.test/pkg"
+	"struct"
+)
+
+#A: a: 1
+#B: b: 2
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	#A...
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: __closeAll({
+	#B...
+	x: 1
+})
+r: close({rr: 3})
+s3: __reclose({
+	r...
+	y: 2
+})
+
+// A spread on a parenthesized disjunction.
+s4: {
+	(#A | *#B)...
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	pkg.#T...
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	struct.MinFields(0)...
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	[#A, #B][0]...
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	if c {
+		f: #A...
+		g: 7
+	}
+}
+-- def_spread_roundtrip-4/input/eval.golden --
+
+#A: a: 1
+#B: b: 2
+s1: {
+    a:     1
+    extra: 1
+}
+s2: {
+    b: 2
+    x: 1
+}
+r: rr: 3
+s3: {
+    rr: 3
+    y:  2
+}
+s4: {
+    b:     2
+    other: 2
+}
+s5: {
+    t:    4
+    more: 3
+}
+s6: {
+    yet:  4
+    also: 6
+}
+s7: {
+    a:   1
+    idx: 5
+}
+c: true
+s8: {
+    f: a: 1
+    g: 7
+}
+-- def_spread_roundtrip-4/input/export.golden --
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	a:     1
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: {
+	b: 2
+	x: 1
+}
+r: rr: 3
+s3: {
+	rr: 3
+	y:  2
+}
+
+// A spread on a parenthesized disjunction.
+s4: {
+	b:     2
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	t:    4
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	a:   1
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	f: a: 1
+	g: 7
+}
+-- def_spread_roundtrip-4/input/m/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-4/input/m/pkg/p.cue --
+
+package pkg
+
+#T: t: 4
+-- def_spread_roundtrip-4/input/m/x.cue --
+
+package x
+
+import (
+	"mod.test/pkg"
+	"struct"
+)
+
+#A: a: 1
+#B: b: 2
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	#A...
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: __closeAll({
+	#B...
+	x: 1
+})
+r: close({rr: 3})
+s3: __reclose({
+	r...
+	y: 2
+})
+
+// A spread on a parenthesized disjunction.
+s4: {
+	(#A | *#B)...
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	pkg.#T...
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	struct.MinFields(0)...
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	[#A, #B][0]...
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	if c {
+		f: #A...
+		g: 7
+	}
+}
+-- def_spread_roundtrip-4/input/rt/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-4/input/rt/pkg/p.cue --
+
+package pkg
+
+#T: t: 4
+-- def_spread_roundtrip-4/input/rt2/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-5/case.json --
+{"args": ["fmt", "--check", "./..."], "mode": "equal", "known": true, "phase": "3.1", "tag": "def", "source": "upstream:def_spread_roundtrip.txtar#5"}
+-- def_spread_roundtrip-5/input/def.golden --
+
+package x
+
+import (
+	"mod.test/pkg"
+	"struct"
+)
+
+#A: a: 1
+#B: b: 2
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	#A...
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: __closeAll({
+	#B...
+	x: 1
+})
+r: close({rr: 3})
+s3: __reclose({
+	r...
+	y: 2
+})
+
+// A spread on a parenthesized disjunction.
+s4: {
+	(#A | *#B)...
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	pkg.#T...
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	struct.MinFields(0)...
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	[#A, #B][0]...
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	if c {
+		f: #A...
+		g: 7
+	}
+}
+-- def_spread_roundtrip-5/input/eval.golden --
+
+#A: a: 1
+#B: b: 2
+s1: {
+    a:     1
+    extra: 1
+}
+s2: {
+    b: 2
+    x: 1
+}
+r: rr: 3
+s3: {
+    rr: 3
+    y:  2
+}
+s4: {
+    b:     2
+    other: 2
+}
+s5: {
+    t:    4
+    more: 3
+}
+s6: {
+    yet:  4
+    also: 6
+}
+s7: {
+    a:   1
+    idx: 5
+}
+c: true
+s8: {
+    f: a: 1
+    g: 7
+}
+-- def_spread_roundtrip-5/input/export.golden --
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	a:     1
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: {
+	b: 2
+	x: 1
+}
+r: rr: 3
+s3: {
+	rr: 3
+	y:  2
+}
+
+// A spread on a parenthesized disjunction.
+s4: {
+	b:     2
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	t:    4
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	a:   1
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	f: a: 1
+	g: 7
+}
+-- def_spread_roundtrip-5/input/m/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-5/input/m/pkg/p.cue --
+
+package pkg
+
+#T: t: 4
+-- def_spread_roundtrip-5/input/m/x.cue --
+
+package x
+
+import (
+	"mod.test/pkg"
+	"struct"
+)
+
+#A: a: 1
+#B: b: 2
+
+// A spread on an identifier, with a sibling field.
+s1: {
+	#A...
+	extra: 1
+}
+
+// The hidden builtins, in the shape cue fix emits them.
+s2: __closeAll({
+	#B...
+	x: 1
+})
+r: close({rr: 3})
+s3: __reclose({
+	r...
+	y: 2
+})
+
+// A spread on a parenthesized disjunction.
+s4: {
+	(#A | *#B)...
+	other: 2
+}
+
+// A spread on a selector.
+s5: {
+	pkg.#T...
+	more: 3
+}
+
+// A spread on a call.
+s6: {
+	struct.MinFields(0)...
+	yet:  4
+	also: 6
+}
+
+// A spread on an index expression.
+s7: {
+	[#A, #B][0]...
+	idx: 5
+}
+
+// A spread as a comprehension's field value.
+c: true
+s8: {
+	if c {
+		f: #A...
+		g: 7
+	}
+}
+-- def_spread_roundtrip-5/input/rt/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"
+-- def_spread_roundtrip-5/input/rt/pkg/p.cue --
+
+package pkg
+
+#T: t: 4
+-- def_spread_roundtrip-5/input/rt2/cue.mod/module.cue --
+
+module: "mod.test"
+language: version: "v0.18.0"

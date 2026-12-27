@@ -683,10 +683,15 @@ priv fn parse_cue_file(src: str) -> Result<CueFile, str> {
         let d: str = tok_desc(tok_at(toks, npos))
         return .Err("unexpected token $d after declarations")
     }
+    let root: Expr = if decls.len() == 1u64 && decls[0].embed {
+        decls[0].value.clone()
+    } else {
+        Expr.StructE(decls)
+    }
     .Ok(CueFile {
         package,
         imports,
-        root: Expr.StructE(decls),
+        root,
     })
 }
 

@@ -94,6 +94,65 @@ priv fn pad2(n: u64) -> str {
     out
 }
 
+/// `n` groups of four spaces (eval/JSON indentation).
+priv fn spaces4(n: u64) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < n {
+        out.push("    ")
+        i += 1u64
+    }
+    out
+}
+
+/// The fields the CUE printer shows, in order.
+priv fn shown_fields(
+    fs: Vec<FieldVal>, include_defs: bool,
+) -> Vec<FieldVal> {
+    let shown: Vec<FieldVal> = []
+    let i: u64 = 0
+    while i < fs.len() {
+        if field_shown(fs[i], include_defs) {
+            shown.push(fs[i].clone())
+        }
+        i += 1u64
+    }
+    shown
+}
+
+/// One evaluated field as `cue eval` prints it: a struct
+/// with a single shown field flattens into a label chain
+/// (`a: b: 1`), matching upstream's top-level layout.
+priv fn cue_str_field(
+    f: FieldVal, level: u64, include_defs: bool,
+) -> str {
+    let opt: str = if f.optional { "?" } else { "" }
+    let lab: str = cue_label(f.name)
+    match f.val.clone() {
+        .Struct(fs, _, _) => {
+            let shown: Vec<FieldVal> =
+                shown_fields(fs, include_defs)
+            if shown.len() == 1u64 {
+                let inner: str = cue_str_field(
+                    shown[0].clone(), level, include_defs,
+                )
+                "$lab$opt: $inner"
+            } else {
+                let val: str = cue_str_value(
+                    f.val, level, include_defs,
+                )
+                "$lab$opt: $val"
+            }
+        }
+        _ => {
+            let val: str = cue_str_value(
+                f.val, level, include_defs,
+            )
+            "$lab$opt: $val"
+        }
+    }
+}
+
 /// Whether `name` prints unquoted as a CUE label.
 priv fn is_label_name(name: str) -> bool {
     let bs: [u8] = name
@@ -203,33 +262,25 @@ priv fn cue_str_value(
             }
         }
         .Struct(fs, _, _) => {
-            let shown: Vec<FieldVal> = []
-            let i: u64 = 0
-            while i < fs.len() {
-                if field_shown(fs[i].clone(), include_defs) {
-                    shown.push(fs[i].clone())
-                }
-                i += 1u64
-            }
+            let shown: Vec<FieldVal> =
+                shown_fields(fs, include_defs)
             if shown.is_empty() {
                 "{}"
             } else {
                 let out: str = "{\n"
                 let j: u64 = 0
                 while j < shown.len() {
-                    let f: FieldVal = shown[j].clone()
-                    let opt: str =
-                        if f.optional { "?" } else { "" }
-                    let lab: str = cue_label(f.name)
-                    let val: str = cue_str_value(
-                        f.val, indent + 1u64, include_defs,
+                    let line: str = cue_str_field(
+                        shown[j].clone(),
+                        indent + 1u64,
+                        include_defs,
                     )
                     out.push(
-                        "${indent_str(indent + 1u64)}$lab$opt: $val\n",
+                        "${spaces4(indent + 1u64)}$line\n",
                     )
                     j += 1u64
                 }
-                out.push("${indent_str(indent)}")
+                out.push("${spaces4(indent)}")
                 out.push("}")
                 out
             }
@@ -241,24 +292,17 @@ priv fn cue_str_value(
 priv fn cue_str_root(v: Value, include_defs: bool) -> str {
     match v {
         .Struct(fs, _, _) => {
+            let shown: Vec<FieldVal> =
+                shown_fields(fs, include_defs)
             let out: str = ""
-            let shown: u64 = 0
             let i: u64 = 0
-            while i < fs.len() {
-                let f: FieldVal = fs[i].clone()
-                if field_shown(f, include_defs) {
-                    let opt: str =
-                        if f.optional { "?" } else { "" }
-                    let lab: str = cue_label(f.name)
-                    let val: str = cue_str_value(
-                        f.val, 0u64, include_defs,
-                    )
-                    out.push("$lab$opt: $val\n")
-                    shown += 1u64
-                }
+            while i < shown.len() {
+                let line: str =
+                    cue_str_field(shown[i].clone(), 0u64, include_defs)
+                out.push("$line\n")
                 i += 1u64
             }
-            if shown == 0u64 { "{}\n" } else { out }
+            if shown.is_empty() { "{}\n" } else { out }
         }
         other => "${cue_str_value(other, 0u64, include_defs)}\n",
     }
@@ -319,14 +363,14 @@ priv fn json_str_value(v: Value, indent: u64) -> str {
                     let one: str = json_str_value(
                         xs[i].clone(), indent + 1u64,
                     )
-                    out.push("${pad2(indent + 1u64)}$one")
+                    out.push("${spaces4(indent + 1u64)}$one")
                     if i + 1u64 < xs.len() {
                         out.push(",")
                     }
                     out.push("\n")
                     i += 1u64
                 }
-                out.push("${pad2(indent)}]")
+                out.push("${spaces4(indent)}]")
                 out
             }
         }
@@ -351,14 +395,14 @@ priv fn json_str_value(v: Value, indent: u64) -> str {
                     let val: str = json_str_value(
                         f.val, indent + 1u64,
                     )
-                    out.push("${pad2(indent + 1u64)}$key: $val")
+                    out.push("${spaces4(indent + 1u64)}$key: $val")
                     if j + 1u64 < shown.len() {
                         out.push(",")
                     }
                     out.push("\n")
                     j += 1u64
                 }
-                out.push("${pad2(indent)}}")
+                out.push("${spaces4(indent)}}")
                 out
             }
         }
@@ -368,6 +412,15 @@ priv fn json_str_value(v: Value, indent: u64) -> str {
         .Ranged(_, _) => "null",
         .Disj(_, _) => "null",
     }
+}
+
+/// Whether `s` reads as a YAML boolean word (1.1 style).
+priv fn is_yaml_bool_word(s: str) -> bool {
+    s == "y" || s == "Y" || s == "n" || s == "N"
+        || s == "yes" || s == "Yes" || s == "YES"
+        || s == "no" || s == "No" || s == "NO"
+        || s == "on" || s == "On" || s == "ON"
+        || s == "off" || s == "Off" || s == "OFF"
 }
 
 /// Whether a string needs quoting in YAML output.
@@ -410,6 +463,7 @@ priv fn yaml_needs_quote(s: str) -> bool {
         j += 1u64
     }
     s == "true" || s == "false" || s == "null" || s == "~"
+        || is_yaml_bool_word(s)
         || s == "True" || s == "False" || s == "Null"
         || lex_parse_i64(s).is_some()
         || lex_parse_f64(s).is_some()

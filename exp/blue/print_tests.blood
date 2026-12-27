@@ -36,7 +36,7 @@ test "print.Main.JSON rendering" {
         .Err(_) => Value.Top,
     }
     let j: str = json_str_value(v, 0u64)
-    assert j == "{\n  \"a\": 1,\n  \"b\": [\n    true,\n    \"x\"\n  ],\n  \"c\": {\n    \"d\": 2.5\n  }\n}"
+    assert j == "{\n    \"a\": 1,\n    \"b\": [\n        true,\n        \"x\"\n    ],\n    \"c\": {\n        \"d\": 2.5\n    }\n}"
 }
 
 test "print.Main.YAML rendering" {
@@ -51,7 +51,7 @@ test "print.Main.YAML rendering" {
     assert y.contains("a: 1")
     assert y.contains("b:\n  - 1\n  - 2")
     assert y.contains("c:\n  d: x")
-    assert y.contains("l:\n  - n: a\n  - n: b")
+    assert y.contains("l:\n  - \"n\": a\n  - \"n\": b")
 }
 
 test "print.Main.YAML quoting" {

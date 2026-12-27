@@ -111,7 +111,7 @@ test "cli.Main.Fmt rewrites and checks" {
         assert put_file("/d/t.cue", "a:1\nb:  [1,2]\n")
         let chk: Outcome = run_cli(["fmt", "--check", "/d/t.cue"])
         assert chk.code == 1u8
-        assert chk.err.contains("/d/t.cue")
+        assert chk.out.contains("/d/t.cue")
         let o: Outcome = run_cli(["fmt", "/d/t.cue"])
         assert o.code == 0u8
         assert get_file("/d/t.cue") == .Some("a: 1\nb: [1, 2]\n")
@@ -126,7 +126,7 @@ test "cli.Main.Expressions" {
         assert put_file("/d/t.cue", "a: [10, 20]\nb: 3\n")
         let o: Outcome = run_cli(["eval", "-e", "a[1]", "-e", "b", "/d/t.cue"])
         assert o.code == 0u8
-        assert o.out == "20\n3\n"
+        assert o.out == "// a[1]\n20\n// b\n3\n"
     }
 }
 

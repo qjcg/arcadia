@@ -130,6 +130,10 @@ priv fn dedent(content: Vec<u8>) -> Vec<u8> {
             if b == 10u8 { line_start = true }
         }
     }
+    if indent_len > 0u64 && !out.is_empty()
+        && out[out.len() - 1u64] == 10u8 {
+        out = out.slice(0u64, out.len() - 1u64)
+    }
     out
 }
 

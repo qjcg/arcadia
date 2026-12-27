@@ -1,0 +1,466 @@
+-- fmt_diff-1/case.json --
+{"args": ["fmt", "--diff", "formatted.cue"], "mode": "equal", "known": true, "phase": "3.2", "tag": "fmt", "source": "upstream:fmt_diff.txtar#1"}
+-- fmt_diff-1/input/formatted.cue --
+
+foo: "bar"
+-- fmt_diff-1/input/not-formatted-diff.golden --
+
+diff not-formatted.cue.orig not-formatted.cue
+--- not-formatted.cue.orig
++++ not-formatted.cue
+@@ -1,1 +1,1 @@
+-foo:   "bar"
++foo: "bar"
+
+-- fmt_diff-1/input/not-formatted-stdin.golden --
+
+diff -.orig -
+--- -.orig
++++ -
+@@ -1,1 +1,1 @@
+-foo:   "bar"
++foo: "bar"
+
+-- fmt_diff-1/input/not-formatted.cue --
+
+foo:   "bar"
+-- fmt_err-1/case.json --
+{"args": ["fmt", "./non-existing-file"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "fmt", "source": "upstream:fmt_err.txtar#1", "check_files": true}
+-- fmt_err-1/expect-stderr --
+
+cannot find package "./non-existing-file"
+-- fmt_err-1/input/cue.mod/module.cue --
+
+module: "mod.test/x"
+language: version: "v0.9.0"
+-- fmt_err-1/input/emptypkg/.empty --
+
+-- fmt_err-1/input/issue1938/out/x_cue --
+
+package x
+
+import "mod.test/x/nosuchpkg"
+
+x: 5
+-- fmt_err-1/input/issue1938/out/y_cue --
+
+package y
+
+y: 6
+-- fmt_err-1/input/issue1938/x.cue --
+
+package x
+
+import   "mod.test/x/nosuchpkg"
+
+x: 5
+-- fmt_err-1/input/issue1938/y.cue --
+
+package y
+
+y:      6
+-- fmt_err-1/input/issue644/out/x_cue --
+
+package x
+
+import "mod.test/x/nosuchpkg"
+
+x: 5
+y: unresolved
+-- fmt_err-1/input/issue644/x.cue --
+
+package x
+
+import   "mod.test/x/nosuchpkg"
+
+x: 5
+y: unresolved
+-- fmt_err-1/input/issue728/out/x_cue --
+
+package x
+
+import "mod.test/x/emptypkg"
+
+x: 5
+-- fmt_err-1/input/issue728/x.cue --
+
+package x
+
+import   "mod.test/x/emptypkg"
+
+x: 5
+-- fmt_err-1/input/non-existing-file.golden --
+
+cannot find package "./non-existing-file"
+-- fmt_files-1/case.json --
+{"args": ["fmt", "--files", "--check", "standalone/a/"], "mode": "equal", "known": true, "phase": "3.2", "tag": "fmt", "source": "upstream:fmt_files.txtar#1"}
+-- fmt_files-1/input/mod/cue.mod/gen/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-1/input/mod/cue.mod/module.cue --
+
+module: "example.com"
+language: {
+	version:        "v0.9.3"
+}
+-- fmt_files-1/input/mod/cue.mod/pkg/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-1/input/mod/cue.mod/usr/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-1/input/mod/stdout-golden --
+
+mod${/}cue.mod${/}gen${/}not-formatted.cue
+mod${/}cue.mod${/}module.cue
+mod${/}cue.mod${/}pkg${/}not-formatted.cue
+mod${/}cue.mod${/}usr${/}not-formatted.cue
+-- fmt_files-1/input/noargs/dir/another-file.cue --
+
+foo:    "bar"
+-- fmt_files-1/input/noargs/file.cue --
+
+foo:    "bar"
+-- fmt_files-1/input/noargs/stdout-golden --
+
+dir${/}another-file.cue
+file.cue
+-- fmt_files-1/input/standalone/a/formatted.cue --
+
+foo: "bar"
+-- fmt_files-1/input/standalone/b/c/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-1/input/standalone/b/not-formatted.cue --
+
+x:    1
+-- fmt_files-1/input/standalone/b/stdout-golden --
+
+standalone${/}b${/}c${/}not-formatted.cue
+standalone${/}b${/}not-formatted.cue
+-- fmt_files-1/input/standalone/hidden/.temp/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-1/input/standalone/hidden/_temp/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-1/input/standalone/hidden/stdin-golden --
+
+standalone${/}hidden${/}_temp${/}not-formatted.cue
+standalone${/}hidden${/}.temp${/}not-formatted.cue
+-- fmt_files-1/input/standalone/stdin/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-1/input/standalone/stdin/stdout-check-golden --
+
+-
+-- fmt_files-1/input/standalone/stdin/stdout-golden --
+
+foo: "bar"
+-- fmt_files-2/case.json --
+{"args": ["fmt", "--files", "--check", "standalone/b"], "mode": "both-fail", "known": true, "phase": "3.2", "tag": "fmt", "source": "upstream:fmt_files.txtar#2"}
+-- fmt_files-2/input/mod/cue.mod/gen/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-2/input/mod/cue.mod/module.cue --
+
+module: "example.com"
+language: {
+	version:        "v0.9.3"
+}
+-- fmt_files-2/input/mod/cue.mod/pkg/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-2/input/mod/cue.mod/usr/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-2/input/mod/stdout-golden --
+
+mod${/}cue.mod${/}gen${/}not-formatted.cue
+mod${/}cue.mod${/}module.cue
+mod${/}cue.mod${/}pkg${/}not-formatted.cue
+mod${/}cue.mod${/}usr${/}not-formatted.cue
+-- fmt_files-2/input/noargs/dir/another-file.cue --
+
+foo:    "bar"
+-- fmt_files-2/input/noargs/file.cue --
+
+foo:    "bar"
+-- fmt_files-2/input/noargs/stdout-golden --
+
+dir${/}another-file.cue
+file.cue
+-- fmt_files-2/input/standalone/a/formatted.cue --
+
+foo: "bar"
+-- fmt_files-2/input/standalone/b/c/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-2/input/standalone/b/not-formatted.cue --
+
+x:    1
+-- fmt_files-2/input/standalone/b/stdout-golden --
+
+standalone${/}b${/}c${/}not-formatted.cue
+standalone${/}b${/}not-formatted.cue
+-- fmt_files-2/input/standalone/hidden/.temp/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-2/input/standalone/hidden/_temp/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-2/input/standalone/hidden/stdin-golden --
+
+standalone${/}hidden${/}_temp${/}not-formatted.cue
+standalone${/}hidden${/}.temp${/}not-formatted.cue
+-- fmt_files-2/input/standalone/stdin/not-formatted.cue --
+
+foo:    "bar"
+-- fmt_files-2/input/standalone/stdin/stdout-check-golden --
+
+-
+-- fmt_files-2/input/standalone/stdin/stdout-golden --
+
+foo: "bar"
+-- fmt_filetypes-1/case.json --
+{"args": ["fmt", "--diff", "input.cue"], "mode": "equal", "known": true, "phase": "3.2", "tag": "fmt", "source": "upstream:fmt_filetypes.txtar#1"}
+-- fmt_filetypes-1/input/input.cue --
+
+foo:     "bar"
+-- fmt_filetypes-1/input/input.cue-unknown.diff --
+
+diff input.cue-unknown.orig input.cue-unknown
+--- input.cue-unknown.orig
++++ input.cue-unknown
+@@ -1,1 +1,1 @@
+-foo:     "bar"
++foo: "bar"
+
+-- fmt_filetypes-1/input/input.cue.diff --
+
+diff input.cue.orig input.cue
+--- input.cue.orig
++++ input.cue
+@@ -1,1 +1,1 @@
+-foo:     "bar"
++foo: "bar"
+
+-- fmt_filetypes-1/input/input.json --
+
+{"foo":     "bar"}
+-- fmt_filetypes-1/input/input.json.diff --
+
+diff input.json.orig input.json
+--- input.json.orig
++++ input.json
+@@ -1,1 +1,1 @@
+-{"foo":     "bar"}
++{"foo": "bar"}
+
+-- fmt_filetypes-1/input/input.yaml --
+
+foo:
+- unquoted bar
+-- fmt_issue1553-1/case.json --
+{"args": ["fmt", "x.cue"], "mode": "equal", "known": true, "phase": "3.2", "tag": "fmt", "source": "upstream:fmt_issue1553.txtar#1", "check_files": true}
+-- fmt_issue1553-1/input/x.cue --
+
+[
+    {} //
+]
+-- fmt_multi-1/case.json --
+{"args": ["fmt", "--check", "."], "mode": "both-fail", "known": true, "phase": "3.2", "tag": "fmt", "source": "upstream:fmt_multi.txtar#1"}
+-- fmt_multi-1/input/stdout.golden --
+
+underscore.cue
+unnamed.cue
+x.cue
+y.cue
+yb.cue
+-- fmt_multi-1/input/underscore.cue --
+
+package _
+
+a:    1
+bb:  2
+
+-- fmt_multi-1/input/unnamed.cue --
+
+a:    1
+bb:  2
+
+-- fmt_multi-1/input/x.cue --
+
+// header
+
+package x
+
+// file comment
+
+a:    1
+bb:  2
+
+-- fmt_multi-1/input/y.cue --
+
+package y
+
+// a comment
+a:    1
+bb:  2 @test(foo)
+
+-- fmt_multi-1/input/yb.cue --
+
+// only for prod
+@if(prod)
+
+package y
+
+a:    1 @test(foo)
+bb:  2
+-- fmt_multi-2/case.json --
+{"args": ["fmt", "--check", "x.cue", "underscore.cue", "unnamed.cue", "y.cue", "yb.cue"], "mode": "both-fail", "known": true, "phase": "3.2", "tag": "fmt", "source": "upstream:fmt_multi.txtar#2"}
+-- fmt_multi-2/input/stdout.golden --
+
+underscore.cue
+unnamed.cue
+x.cue
+y.cue
+yb.cue
+-- fmt_multi-2/input/underscore.cue --
+
+package _
+
+a:    1
+bb:  2
+
+-- fmt_multi-2/input/unnamed.cue --
+
+a:    1
+bb:  2
+
+-- fmt_multi-2/input/x.cue --
+
+// header
+
+package x
+
+// file comment
+
+a:    1
+bb:  2
+
+-- fmt_multi-2/input/y.cue --
+
+package y
+
+// a comment
+a:    1
+bb:  2 @test(foo)
+
+-- fmt_multi-2/input/yb.cue --
+
+// only for prod
+@if(prod)
+
+package y
+
+a:    1 @test(foo)
+bb:  2
+-- fmt_multi-3/case.json --
+{"args": ["fmt", "--check", "--files", "."], "mode": "both-fail", "known": true, "phase": "3.2", "tag": "fmt", "source": "upstream:fmt_multi.txtar#3"}
+-- fmt_multi-3/input/stdout.golden --
+
+underscore.cue
+unnamed.cue
+x.cue
+y.cue
+yb.cue
+-- fmt_multi-3/input/underscore.cue --
+
+package _
+
+a:    1
+bb:  2
+
+-- fmt_multi-3/input/unnamed.cue --
+
+a:    1
+bb:  2
+
+-- fmt_multi-3/input/x.cue --
+
+// header
+
+package x
+
+// file comment
+
+a:    1
+bb:  2
+
+-- fmt_multi-3/input/y.cue --
+
+package y
+
+// a comment
+a:    1
+bb:  2 @test(foo)
+
+-- fmt_multi-3/input/yb.cue --
+
+// only for prod
+@if(prod)
+
+package y
+
+a:    1 @test(foo)
+bb:  2
+-- fmt_parent-1/case.json --
+{"args": ["fmt", "--check", "a/b/c/p_c.cue"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "fmt", "source": "upstream:fmt_parent.txtar#1"}
+-- fmt_parent-1/input/a/b/c/p_c.cue --
+
+package p
+
+x:   5
+-- fmt_parent-1/input/a/b/p_b.cue --
+
+package p
+
+x:   5
+-- fmt_parent-1/input/a/p_a.cue --
+
+package p
+
+x:   5
+-- fmt_parent-1/input/all-under-a.golden --
+
+a${/}p_a.cue
+a${/}b${/}p_b.cue
+a${/}b${/}c${/}p_c.cue
+-- fmt_parent-1/input/cue.mod/module.cue --
+
+module: "mod.example"
+language: {
+        version: "v0.9.0-alpha.1"
+}
+-- fmt_parent-1/input/multi-file.golden --
+
+a${/}p_a.cue
+a${/}b${/}c${/}p_c.cue
+-- fmt_parent-1/input/multiple-instances.golden --
+
+x${/}p_x.cue
+a${/}b${/}c${/}p_c.cue
+-- fmt_parent-1/input/p_root.cue --
+
+package p
+
+x:   5
+-- fmt_parent-1/input/single-file.golden --
+
+a${/}b${/}c${/}p_c.cue
+-- fmt_parent-1/input/x/p_x.cue --
+
+package p
+
+x:   5

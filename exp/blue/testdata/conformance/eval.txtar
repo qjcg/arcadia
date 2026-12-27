@@ -1,0 +1,3058 @@
+-- eval_concrete-1/case.json --
+{"args": ["eval", "-c", "-a"], "mode": "equal", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_concrete.txtar#1"}
+-- eval_concrete-1/input/cmd_echo.out --
+
+Hello World!
+
+-- eval_concrete-1/input/data.cue --
+
+package hello
+
+#who: "World"
+-- eval_concrete-1/input/eval_conc.cue --
+
+message: "Hello World!"
+-- eval_concrete-1/input/eval_conc.yaml --
+
+message: Hello World!
+-- eval_concrete-1/input/hello.cue --
+
+package hello
+
+message: "Hello \(#who)!" // who declared in data.cue
+-- eval_concrete-2/case.json --
+{"args": ["eval", "--out", "yaml"], "mode": "equal", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_concrete.txtar#2"}
+-- eval_concrete-2/input/cmd_echo.out --
+
+Hello World!
+
+-- eval_concrete-2/input/data.cue --
+
+package hello
+
+#who: "World"
+-- eval_concrete-2/input/eval_conc.cue --
+
+message: "Hello World!"
+-- eval_concrete-2/input/eval_conc.yaml --
+
+message: Hello World!
+-- eval_concrete-2/input/hello.cue --
+
+package hello
+
+message: "Hello \(#who)!" // who declared in data.cue
+-- eval_datapkg-1/case.json --
+{"args": ["eval", ".", "instance.json"], "mode": "equal", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_datapkg.txtar#1"}
+-- eval_datapkg-1/input/components/widget.cue --
+
+package widget
+
+#Widget: {
+        model: string
+        explicit: "literal string"
+}
+
+-- eval_datapkg-1/input/config.cue --
+
+package config
+
+import (
+	"mod.test/config/components:widget"
+)
+
+w: widget.#Widget
+
+-- eval_datapkg-1/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+
+-- eval_datapkg-1/input/expect-stdout-def --
+
+import "mod.test/config/components:widget"
+
+w: widget.#Widget & {model: "retroencabulator"}
+-- eval_datapkg-1/input/expect-stdout-eval --
+
+w: {
+    model:    "retroencabulator"
+    explicit: "literal string"
+}
+-- eval_datapkg-1/input/instance.json --
+
+{
+  "w": {
+    "model": "retroencabulator"
+  }
+}
+
+-- eval_datapkg-2/case.json --
+{"args": ["def", ".", "instance.json"], "mode": "equal", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_datapkg.txtar#2"}
+-- eval_datapkg-2/input/components/widget.cue --
+
+package widget
+
+#Widget: {
+        model: string
+        explicit: "literal string"
+}
+
+-- eval_datapkg-2/input/config.cue --
+
+package config
+
+import (
+	"mod.test/config/components:widget"
+)
+
+w: widget.#Widget
+
+-- eval_datapkg-2/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+
+-- eval_datapkg-2/input/expect-stdout-def --
+
+import "mod.test/config/components:widget"
+
+w: widget.#Widget & {model: "retroencabulator"}
+-- eval_datapkg-2/input/expect-stdout-eval --
+
+w: {
+    model:    "retroencabulator"
+    explicit: "literal string"
+}
+-- eval_datapkg-2/input/instance.json --
+
+{
+  "w": {
+    "model": "retroencabulator"
+  }
+}
+
+-- eval_datapkg-3/case.json --
+{"args": ["vet", ".", "instance.json"], "mode": "equal", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_datapkg.txtar#3"}
+-- eval_datapkg-3/input/components/widget.cue --
+
+package widget
+
+#Widget: {
+        model: string
+        explicit: "literal string"
+}
+
+-- eval_datapkg-3/input/config.cue --
+
+package config
+
+import (
+	"mod.test/config/components:widget"
+)
+
+w: widget.#Widget
+
+-- eval_datapkg-3/input/cue.mod/module.cue --
+
+module: "mod.test/config"
+language: version: "v0.9.0"
+
+-- eval_datapkg-3/input/expect-stdout-def --
+
+import "mod.test/config/components:widget"
+
+w: widget.#Widget & {model: "retroencabulator"}
+-- eval_datapkg-3/input/expect-stdout-eval --
+
+w: {
+    model:    "retroencabulator"
+    explicit: "literal string"
+}
+-- eval_datapkg-3/input/instance.json --
+
+{
+  "w": {
+    "model": "retroencabulator"
+  }
+}
+
+-- eval_e-1/case.json --
+{"args": ["eval", "-e", "nonExist"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_e.txtar#1"}
+-- eval_e-1/expect-stderr --
+
+reference "nonExist" not found:
+    --expression:1:1
+-- eval_e-1/input/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.9.0"
+-- eval_e-1/input/cue.mod/pkg/foo.com/example/example.cue --
+
+package example
+
+Settings: {}
+blah: Settings.anyKey
+
+-- eval_e-1/input/expect/foobar/stderr --
+
+unknown file extension .bar
+-- eval_e-1/input/expect/foobar/stdout --
+
+
+-- eval_e-1/input/expect/incomplete/stderr --
+
+-- eval_e-1/input/expect/incomplete/stdout --
+
+
+-- eval_e-1/input/expect/issue4202/stdout --
+
+[
+    for k, v in X
+    if k =~ K.#x {
+        v
+    },
+]
+
+//cue:path: x
+let X = {
+    {[K.#x]: _}
+    a: 1
+}
+
+//cue:path: #K
+let K = {#x: string}
+-- eval_e-1/input/expect/issue999/stdout --
+
+a: 1
+---
+b: 2
+
+-- eval_e-1/input/expect/nonExist/stderr --
+
+reference "nonExist" not found:
+    --expression:1:1
+-- eval_e-1/input/expect/nonExist/stdout --
+
+-- eval_e-1/input/expect/shared/stderr --
+
+x.a: conflicting values "bad" and int (mismatched types string and int):
+    ./shared/x.cue:1:9
+    ./shared/x.cue:2:4
+    ./shared/x.cue:2:13
+-- eval_e-1/input/expect/shared/stdout --
+
+-- eval_e-1/input/input/ --
+
+-- eval_e-1/input/issue4202/x.cue --
+
+#K: string
+
+x: [#K]: _
+x: a: 1
+
+_out: [
+	for k, v in x
+	if k =~ #K {v},
+]
+-- eval_e-1/input/issue999/x.cue --
+
+X: [
+	{
+		a: 1
+	},
+	{
+		b: 2
+	},
+]
+
+-- eval_e-1/input/partial.cue --
+
+package exitcode
+
+import (
+	pkg "foo.com/example"
+)
+
+a: 1
+
+incomplete: pkg.Settings
+
+foo: bar: "hello"
+
+
+-- eval_e-1/input/shared/x.cue --
+
+#D: {a: int}
+x: #D & {a: "bad"}
+y: x
+-- eval_e-2/case.json --
+{"args": ["eval", "-e", "incomplete"], "mode": "equal", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_e.txtar#2"}
+-- eval_e-2/expect-stderr --
+
+-- eval_e-2/input/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.9.0"
+-- eval_e-2/input/cue.mod/pkg/foo.com/example/example.cue --
+
+package example
+
+Settings: {}
+blah: Settings.anyKey
+
+-- eval_e-2/input/expect/foobar/stderr --
+
+unknown file extension .bar
+-- eval_e-2/input/expect/foobar/stdout --
+
+
+-- eval_e-2/input/expect/incomplete/stderr --
+
+-- eval_e-2/input/expect/incomplete/stdout --
+
+
+-- eval_e-2/input/expect/issue4202/stdout --
+
+[
+    for k, v in X
+    if k =~ K.#x {
+        v
+    },
+]
+
+//cue:path: x
+let X = {
+    {[K.#x]: _}
+    a: 1
+}
+
+//cue:path: #K
+let K = {#x: string}
+-- eval_e-2/input/expect/issue999/stdout --
+
+a: 1
+---
+b: 2
+
+-- eval_e-2/input/expect/nonExist/stderr --
+
+reference "nonExist" not found:
+    --expression:1:1
+-- eval_e-2/input/expect/nonExist/stdout --
+
+-- eval_e-2/input/expect/shared/stderr --
+
+x.a: conflicting values "bad" and int (mismatched types string and int):
+    ./shared/x.cue:1:9
+    ./shared/x.cue:2:4
+    ./shared/x.cue:2:13
+-- eval_e-2/input/expect/shared/stdout --
+
+-- eval_e-2/input/input/ --
+
+-- eval_e-2/input/issue4202/x.cue --
+
+#K: string
+
+x: [#K]: _
+x: a: 1
+
+_out: [
+	for k, v in x
+	if k =~ #K {v},
+]
+-- eval_e-2/input/issue999/x.cue --
+
+X: [
+	{
+		a: 1
+	},
+	{
+		b: 2
+	},
+]
+
+-- eval_e-2/input/partial.cue --
+
+package exitcode
+
+import (
+	pkg "foo.com/example"
+)
+
+a: 1
+
+incomplete: pkg.Settings
+
+foo: bar: "hello"
+
+
+-- eval_e-2/input/shared/x.cue --
+
+#D: {a: int}
+x: #D & {a: "bad"}
+y: x
+-- eval_e-3/case.json --
+{"args": ["eval", "foo.bar"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_e.txtar#3"}
+-- eval_e-3/expect-stderr --
+
+unknown file extension .bar
+-- eval_e-3/input/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.9.0"
+-- eval_e-3/input/cue.mod/pkg/foo.com/example/example.cue --
+
+package example
+
+Settings: {}
+blah: Settings.anyKey
+
+-- eval_e-3/input/expect/foobar/stderr --
+
+unknown file extension .bar
+-- eval_e-3/input/expect/foobar/stdout --
+
+
+-- eval_e-3/input/expect/incomplete/stderr --
+
+-- eval_e-3/input/expect/incomplete/stdout --
+
+
+-- eval_e-3/input/expect/issue4202/stdout --
+
+[
+    for k, v in X
+    if k =~ K.#x {
+        v
+    },
+]
+
+//cue:path: x
+let X = {
+    {[K.#x]: _}
+    a: 1
+}
+
+//cue:path: #K
+let K = {#x: string}
+-- eval_e-3/input/expect/issue999/stdout --
+
+a: 1
+---
+b: 2
+
+-- eval_e-3/input/expect/nonExist/stderr --
+
+reference "nonExist" not found:
+    --expression:1:1
+-- eval_e-3/input/expect/nonExist/stdout --
+
+-- eval_e-3/input/expect/shared/stderr --
+
+x.a: conflicting values "bad" and int (mismatched types string and int):
+    ./shared/x.cue:1:9
+    ./shared/x.cue:2:4
+    ./shared/x.cue:2:13
+-- eval_e-3/input/expect/shared/stdout --
+
+-- eval_e-3/input/input/ --
+
+-- eval_e-3/input/issue4202/x.cue --
+
+#K: string
+
+x: [#K]: _
+x: a: 1
+
+_out: [
+	for k, v in x
+	if k =~ #K {v},
+]
+-- eval_e-3/input/issue999/x.cue --
+
+X: [
+	{
+		a: 1
+	},
+	{
+		b: 2
+	},
+]
+
+-- eval_e-3/input/partial.cue --
+
+package exitcode
+
+import (
+	pkg "foo.com/example"
+)
+
+a: 1
+
+incomplete: pkg.Settings
+
+foo: bar: "hello"
+
+
+-- eval_e-3/input/shared/x.cue --
+
+#D: {a: int}
+x: #D & {a: "bad"}
+y: x
+-- eval_e-4/case.json --
+{"args": ["export", "--out", "text", "-e", "yaml.MarshalStream(X)", "issue999/x.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "eval", "source": "upstream:eval_e.txtar#4"}
+-- eval_e-4/input/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.9.0"
+-- eval_e-4/input/cue.mod/pkg/foo.com/example/example.cue --
+
+package example
+
+Settings: {}
+blah: Settings.anyKey
+
+-- eval_e-4/input/expect/foobar/stderr --
+
+unknown file extension .bar
+-- eval_e-4/input/expect/foobar/stdout --
+
+
+-- eval_e-4/input/expect/incomplete/stderr --
+
+-- eval_e-4/input/expect/incomplete/stdout --
+
+
+-- eval_e-4/input/expect/issue4202/stdout --
+
+[
+    for k, v in X
+    if k =~ K.#x {
+        v
+    },
+]
+
+//cue:path: x
+let X = {
+    {[K.#x]: _}
+    a: 1
+}
+
+//cue:path: #K
+let K = {#x: string}
+-- eval_e-4/input/expect/issue999/stdout --
+
+a: 1
+---
+b: 2
+
+-- eval_e-4/input/expect/nonExist/stderr --
+
+reference "nonExist" not found:
+    --expression:1:1
+-- eval_e-4/input/expect/nonExist/stdout --
+
+-- eval_e-4/input/expect/shared/stderr --
+
+x.a: conflicting values "bad" and int (mismatched types string and int):
+    ./shared/x.cue:1:9
+    ./shared/x.cue:2:4
+    ./shared/x.cue:2:13
+-- eval_e-4/input/expect/shared/stdout --
+
+-- eval_e-4/input/input/ --
+
+-- eval_e-4/input/issue4202/x.cue --
+
+#K: string
+
+x: [#K]: _
+x: a: 1
+
+_out: [
+	for k, v in x
+	if k =~ #K {v},
+]
+-- eval_e-4/input/issue999/x.cue --
+
+X: [
+	{
+		a: 1
+	},
+	{
+		b: 2
+	},
+]
+
+-- eval_e-4/input/partial.cue --
+
+package exitcode
+
+import (
+	pkg "foo.com/example"
+)
+
+a: 1
+
+incomplete: pkg.Settings
+
+foo: bar: "hello"
+
+
+-- eval_e-4/input/shared/x.cue --
+
+#D: {a: int}
+x: #D & {a: "bad"}
+y: x
+-- eval_e-5/case.json --
+{"args": ["eval", "-e", "_out", "issue4202/x.cue"], "mode": "equal", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_e.txtar#5"}
+-- eval_e-5/input/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.9.0"
+-- eval_e-5/input/cue.mod/pkg/foo.com/example/example.cue --
+
+package example
+
+Settings: {}
+blah: Settings.anyKey
+
+-- eval_e-5/input/expect/foobar/stderr --
+
+unknown file extension .bar
+-- eval_e-5/input/expect/foobar/stdout --
+
+
+-- eval_e-5/input/expect/incomplete/stderr --
+
+-- eval_e-5/input/expect/incomplete/stdout --
+
+
+-- eval_e-5/input/expect/issue4202/stdout --
+
+[
+    for k, v in X
+    if k =~ K.#x {
+        v
+    },
+]
+
+//cue:path: x
+let X = {
+    {[K.#x]: _}
+    a: 1
+}
+
+//cue:path: #K
+let K = {#x: string}
+-- eval_e-5/input/expect/issue999/stdout --
+
+a: 1
+---
+b: 2
+
+-- eval_e-5/input/expect/nonExist/stderr --
+
+reference "nonExist" not found:
+    --expression:1:1
+-- eval_e-5/input/expect/nonExist/stdout --
+
+-- eval_e-5/input/expect/shared/stderr --
+
+x.a: conflicting values "bad" and int (mismatched types string and int):
+    ./shared/x.cue:1:9
+    ./shared/x.cue:2:4
+    ./shared/x.cue:2:13
+-- eval_e-5/input/expect/shared/stdout --
+
+-- eval_e-5/input/input/ --
+
+-- eval_e-5/input/issue4202/x.cue --
+
+#K: string
+
+x: [#K]: _
+x: a: 1
+
+_out: [
+	for k, v in x
+	if k =~ #K {v},
+]
+-- eval_e-5/input/issue999/x.cue --
+
+X: [
+	{
+		a: 1
+	},
+	{
+		b: 2
+	},
+]
+
+-- eval_e-5/input/partial.cue --
+
+package exitcode
+
+import (
+	pkg "foo.com/example"
+)
+
+a: 1
+
+incomplete: pkg.Settings
+
+foo: bar: "hello"
+
+
+-- eval_e-5/input/shared/x.cue --
+
+#D: {a: int}
+x: #D & {a: "bad"}
+y: x
+-- eval_e-6/case.json --
+{"args": ["eval", "-e", "y", "shared/x.cue"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_e.txtar#6"}
+-- eval_e-6/expect-stderr --
+
+x.a: conflicting values "bad" and int (mismatched types string and int):
+    ./shared/x.cue:1:9
+    ./shared/x.cue:2:4
+    ./shared/x.cue:2:13
+-- eval_e-6/input/cue.mod/module.cue --
+
+module: "test.example"
+language: version: "v0.9.0"
+-- eval_e-6/input/cue.mod/pkg/foo.com/example/example.cue --
+
+package example
+
+Settings: {}
+blah: Settings.anyKey
+
+-- eval_e-6/input/expect/foobar/stderr --
+
+unknown file extension .bar
+-- eval_e-6/input/expect/foobar/stdout --
+
+
+-- eval_e-6/input/expect/incomplete/stderr --
+
+-- eval_e-6/input/expect/incomplete/stdout --
+
+
+-- eval_e-6/input/expect/issue4202/stdout --
+
+[
+    for k, v in X
+    if k =~ K.#x {
+        v
+    },
+]
+
+//cue:path: x
+let X = {
+    {[K.#x]: _}
+    a: 1
+}
+
+//cue:path: #K
+let K = {#x: string}
+-- eval_e-6/input/expect/issue999/stdout --
+
+a: 1
+---
+b: 2
+
+-- eval_e-6/input/expect/nonExist/stderr --
+
+reference "nonExist" not found:
+    --expression:1:1
+-- eval_e-6/input/expect/nonExist/stdout --
+
+-- eval_e-6/input/expect/shared/stderr --
+
+x.a: conflicting values "bad" and int (mismatched types string and int):
+    ./shared/x.cue:1:9
+    ./shared/x.cue:2:4
+    ./shared/x.cue:2:13
+-- eval_e-6/input/expect/shared/stdout --
+
+-- eval_e-6/input/input/ --
+
+-- eval_e-6/input/issue4202/x.cue --
+
+#K: string
+
+x: [#K]: _
+x: a: 1
+
+_out: [
+	for k, v in x
+	if k =~ #K {v},
+]
+-- eval_e-6/input/issue999/x.cue --
+
+X: [
+	{
+		a: 1
+	},
+	{
+		b: 2
+	},
+]
+
+-- eval_e-6/input/partial.cue --
+
+package exitcode
+
+import (
+	pkg "foo.com/example"
+)
+
+a: 1
+
+incomplete: pkg.Settings
+
+foo: bar: "hello"
+
+
+-- eval_e-6/input/shared/x.cue --
+
+#D: {a: int}
+x: #D & {a: "bad"}
+y: x
+-- eval_errs-1/case.json --
+{"args": ["eval", "errs.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "eval", "source": "upstream:eval_errs.txtar#1"}
+-- eval_errs-1/expect-stderr --
+
+bar: 2 errors in empty disjunction:
+bar.a: conflicting values "str" and int (mismatched types string and int):
+    ./errs.cue:5:10
+    ./errs.cue:6:6
+    ./errs.cue:6:16
+bar.b: conflicting values 2 and string (mismatched types int and string):
+    ./errs.cue:5:21
+    ./errs.cue:6:6
+    ./errs.cue:6:26
+x.q: conflicting values "goodbye" and "hello":
+    ./errs.cue:1:4
+    ./errs.cue:2:4
+    ./errs.cue:3:8
+    ./errs.cue:3:14
+-- eval_errs-1/input/errs.cue --
+
+a: "hello"
+b: "goodbye"
+x: {q: a, q: b}
+
+foo: {a: int} | {b: string}
+bar: foo & {a: "str", b: 2}
+-- eval_errs-1/input/expect-stderr --
+
+bar: 2 errors in empty disjunction:
+bar.a: conflicting values "str" and int (mismatched types string and int):
+    ./errs.cue:5:10
+    ./errs.cue:6:6
+    ./errs.cue:6:16
+bar.b: conflicting values 2 and string (mismatched types int and string):
+    ./errs.cue:5:21
+    ./errs.cue:6:6
+    ./errs.cue:6:26
+x.q: conflicting values "goodbye" and "hello":
+    ./errs.cue:1:4
+    ./errs.cue:2:4
+    ./errs.cue:3:8
+    ./errs.cue:3:14
+-- eval_errs-1/input/expect-stdout --
+
+-- eval_expr-1/case.json --
+{"args": ["eval", "-c", "-e", "b.a.b", "-e", "b.idx"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_expr.txtar#1"}
+-- eval_expr-1/expect-stderr --
+
+// b.idx
+b.idx: invalid non-ground value string (must be concrete string):
+    ./partial.cue:8:7
+-- eval_expr-1/input/expect-stderr --
+
+// b.idx
+b.idx: invalid non-ground value string (must be concrete string):
+    ./partial.cue:8:7
+-- eval_expr-1/input/expect-stdout --
+
+// b.a.b
+4
+-- eval_expr-1/input/partial.cue --
+
+package partial
+
+def: *1 | int
+sum: 1 | 2
+
+b: {
+	idx: a[str] // should resolve to top-level `a`
+	str: string
+}
+b: a: b: 4
+a: {
+	b: 3
+	c: 4
+}
+c: b & {str: "b"}
+-- eval_flags-2/case.json --
+{"args": ["eval", "test.json", "-d", "#D2"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_flags.txtar#2"}
+-- eval_flags-2/expect-stderr --
+
+-d/--schema flag specified without a schema
+-- eval_flags-2/input/expect-stderr2 --
+
+-d/--schema flag specified without a schema
+-- eval_flags-2/input/expect-stderr4 --
+
+reference "#D1" not found:
+    --schema:1:1
+-- eval_flags-2/input/expect-stderr5 --
+
+X: conflicting values 1 and float (mismatched types int and float):
+    ./test.json:2:8
+    ./vector.cue:4:8
+Y: conflicting values 2 and float (mismatched types int and float):
+    ./test.json:3:8
+    ./vector.cue:5:8
+Z: field not allowed:
+    ./test.json:4:4
+-- eval_flags-2/input/test.json --
+
+{
+  "X": 1,
+  "Y": 2,
+  "Z": 3
+}
+-- eval_flags-2/input/vector.cue --
+
+package Vector
+
+#D2: {
+    X: float
+    Y: float
+}
+
+#D3: {
+    X: float
+    Y: float
+    Z: float
+}
+
+-- eval_flags-3/case.json --
+{"args": ["eval", "test.json", "vector.cue", "-d", "#D1"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_flags.txtar#3"}
+-- eval_flags-3/expect-stderr --
+
+reference "#D1" not found:
+    --schema:1:1
+-- eval_flags-3/input/expect-stderr2 --
+
+-d/--schema flag specified without a schema
+-- eval_flags-3/input/expect-stderr4 --
+
+reference "#D1" not found:
+    --schema:1:1
+-- eval_flags-3/input/expect-stderr5 --
+
+X: conflicting values 1 and float (mismatched types int and float):
+    ./test.json:2:8
+    ./vector.cue:4:8
+Y: conflicting values 2 and float (mismatched types int and float):
+    ./test.json:3:8
+    ./vector.cue:5:8
+Z: field not allowed:
+    ./test.json:4:4
+-- eval_flags-3/input/test.json --
+
+{
+  "X": 1,
+  "Y": 2,
+  "Z": 3
+}
+-- eval_flags-3/input/vector.cue --
+
+package Vector
+
+#D2: {
+    X: float
+    Y: float
+}
+
+#D3: {
+    X: float
+    Y: float
+    Z: float
+}
+
+-- eval_flags-4/case.json --
+{"args": ["eval", "test.json", "vector.cue", "-d", "#D2"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_flags.txtar#4"}
+-- eval_flags-4/expect-stderr --
+
+X: conflicting values 1 and float (mismatched types int and float):
+    ./test.json:2:8
+    ./vector.cue:4:8
+Y: conflicting values 2 and float (mismatched types int and float):
+    ./test.json:3:8
+    ./vector.cue:5:8
+Z: field not allowed:
+    ./test.json:4:4
+-- eval_flags-4/input/expect-stderr2 --
+
+-d/--schema flag specified without a schema
+-- eval_flags-4/input/expect-stderr4 --
+
+reference "#D1" not found:
+    --schema:1:1
+-- eval_flags-4/input/expect-stderr5 --
+
+X: conflicting values 1 and float (mismatched types int and float):
+    ./test.json:2:8
+    ./vector.cue:4:8
+Y: conflicting values 2 and float (mismatched types int and float):
+    ./test.json:3:8
+    ./vector.cue:5:8
+Z: field not allowed:
+    ./test.json:4:4
+-- eval_flags-4/input/test.json --
+
+{
+  "X": 1,
+  "Y": 2,
+  "Z": 3
+}
+-- eval_flags-4/input/vector.cue --
+
+package Vector
+
+#D2: {
+    X: float
+    Y: float
+}
+
+#D3: {
+    X: float
+    Y: float
+    Z: float
+}
+
+-- eval_hidden-1/case.json --
+{"args": ["eval", ".foo.cue"], "mode": "equal", "known": false, "phase": null, "tag": "eval", "source": "upstream:eval_hidden.txtar#1"}
+-- eval_hidden-1/input/.bar.cue --
+
+package bar
+-- eval_hidden-1/input/.foo.cue --
+
+package foo
+
+a: 42
+-- eval_hidden-1/input/_foo.cue --
+
+package foo
+
+b: 42
+-- eval_hidden-1/input/expect-stdout-dot --
+
+a: 42
+-- eval_hidden-1/input/expect-stdout-pkg --
+
+c: 42
+-- eval_hidden-1/input/expect-stdout-underscore --
+
+b: 42
+-- eval_hidden-1/input/foo.cue --
+
+package foo
+
+c: 42
+-- eval_hidden-2/case.json --
+{"args": ["eval", "_foo.cue"], "mode": "equal", "known": false, "phase": null, "tag": "eval", "source": "upstream:eval_hidden.txtar#2"}
+-- eval_hidden-2/input/.bar.cue --
+
+package bar
+-- eval_hidden-2/input/.foo.cue --
+
+package foo
+
+a: 42
+-- eval_hidden-2/input/_foo.cue --
+
+package foo
+
+b: 42
+-- eval_hidden-2/input/expect-stdout-dot --
+
+a: 42
+-- eval_hidden-2/input/expect-stdout-pkg --
+
+c: 42
+-- eval_hidden-2/input/expect-stdout-underscore --
+
+b: 42
+-- eval_hidden-2/input/foo.cue --
+
+package foo
+
+c: 42
+-- eval_hidden-3/case.json --
+{"args": ["eval", "."], "mode": "equal", "known": false, "phase": null, "tag": "eval", "source": "upstream:eval_hidden.txtar#3"}
+-- eval_hidden-3/input/.bar.cue --
+
+package bar
+-- eval_hidden-3/input/.foo.cue --
+
+package foo
+
+a: 42
+-- eval_hidden-3/input/_foo.cue --
+
+package foo
+
+b: 42
+-- eval_hidden-3/input/expect-stdout-dot --
+
+a: 42
+-- eval_hidden-3/input/expect-stdout-pkg --
+
+c: 42
+-- eval_hidden-3/input/expect-stdout-underscore --
+
+b: 42
+-- eval_hidden-3/input/foo.cue --
+
+package foo
+
+c: 42
+-- eval_hiddenfail-1/case.json --
+{"args": ["eval"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_hiddenfail.txtar#1"}
+-- eval_hiddenfail-1/expect-stderr --
+
+build constraints exclude all CUE files in .:
+    .foo.cue: filename starts with a '.'
+-- eval_hiddenfail-1/input/.foo.cue --
+
+package foo
+
+a: 42
+-- eval_hiddenfail-1/input/expect-stderr --
+
+build constraints exclude all CUE files in .:
+    .foo.cue: filename starts with a '.'
+-- eval_ignore-1/case.json --
+{"args": ["eval", "-i", "in.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_ignore.txtar#1"}
+-- eval_ignore-1/input/expect/stdout --
+
+a: _|_ // a: conflicting values 5 and 4
+l: [
+    1,
+    _|_, // l.1: conflicting values 3 and 2
+]
+list: [0, 1, 2]
+val:  _|_ // val: index out of range [3] with length 3
+-- eval_ignore-1/input/expect/stdout-concrete --
+
+_|_ // non-concrete value string in operand to ==
+x: 200
+y: 100
+a: _|_ // a: cycle with field: b
+b: _|_ // b: cycle with field: a
+s: _|_ // s: incomplete value string
+d: _|_ // d: incomplete value string
+l: [
+    _|_, // l.0: incomplete value string
+    1,
+]
+-- eval_ignore-1/input/in.cue --
+
+a: 4
+a: 5
+
+l: [ 1, 2 ]
+l: [ 1, 3 ]
+
+list: [0, 1, 2]
+val: list[3]
+
+-- eval_ignore-1/input/incomplete.cue --
+
+x: 200
+x: y + 100
+y: x - 100
+
+a: b + 100
+b: a - 100
+
+s: string
+d: *string | int
+l: [string, 1]
+if s == "" {
+	q: 1
+}
+-- eval_ignore-2/case.json --
+{"args": ["eval", "-i", "-c", "incomplete.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_ignore.txtar#2"}
+-- eval_ignore-2/input/expect/stdout --
+
+a: _|_ // a: conflicting values 5 and 4
+l: [
+    1,
+    _|_, // l.1: conflicting values 3 and 2
+]
+list: [0, 1, 2]
+val:  _|_ // val: index out of range [3] with length 3
+-- eval_ignore-2/input/expect/stdout-concrete --
+
+_|_ // non-concrete value string in operand to ==
+x: 200
+y: 100
+a: _|_ // a: cycle with field: b
+b: _|_ // b: cycle with field: a
+s: _|_ // s: incomplete value string
+d: _|_ // d: incomplete value string
+l: [
+    _|_, // l.0: incomplete value string
+    1,
+]
+-- eval_ignore-2/input/in.cue --
+
+a: 4
+a: 5
+
+l: [ 1, 2 ]
+l: [ 1, 3 ]
+
+list: [0, 1, 2]
+val: list[3]
+
+-- eval_ignore-2/input/incomplete.cue --
+
+x: 200
+x: y + 100
+y: x - 100
+
+a: b + 100
+b: a - 100
+
+s: string
+d: *string | int
+l: [string, 1]
+if s == "" {
+	q: 1
+}
+-- eval_import-1/case.json --
+{"args": ["eval", "./in.cue"], "mode": "equal", "known": true, "phase": "2.2", "tag": "eval", "source": "upstream:eval_import.txtar#1"}
+-- eval_import-1/input/expect-stdout --
+
+import "list"
+
+def: #types: list.MinItems(1)
+-- eval_import-1/input/in.cue --
+
+import (
+	"list"
+)
+
+def: #types: list.MinItems(1)
+-- eval_import_bad-1/case.json --
+{"args": ["export", "named.cue"], "mode": "both-fail", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_import_bad.txtar#1"}
+-- eval_import_bad-1/expect-stderr --
+
+builtin package "notinstd" undefined:
+    ./named.cue:3:8
+imported and not used: "notinstd":
+    ./named.cue:3:8
+list redeclared as imported package name
+	previous declaration at ./named.cue:6:1:
+    ./named.cue:4:8
+-- eval_import_bad-1/input/missing.cue --
+
+import "notinstd"
+import "list"
+
+list: 123
+-- eval_import_bad-1/input/missing.stderr --
+
+builtin package "notinstd" undefined:
+    ./missing.cue:1:8
+imported and not used: "notinstd":
+    ./missing.cue:1:8
+list redeclared as imported package name
+	previous declaration at ./missing.cue:4:1:
+    ./missing.cue:2:8
+-- eval_import_bad-1/input/named.cue --
+
+package p
+
+import "notinstd"
+import "list"
+
+list: 123
+-- eval_import_bad-1/input/named.stderr --
+
+builtin package "notinstd" undefined:
+    ./named.cue:3:8
+imported and not used: "notinstd":
+    ./named.cue:3:8
+list redeclared as imported package name
+	previous declaration at ./named.cue:6:1:
+    ./named.cue:4:8
+-- eval_import_bad-2/case.json --
+{"args": ["export", "missing.cue"], "mode": "both-fail", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_import_bad.txtar#2"}
+-- eval_import_bad-2/expect-stderr --
+
+builtin package "notinstd" undefined:
+    ./missing.cue:1:8
+imported and not used: "notinstd":
+    ./missing.cue:1:8
+list redeclared as imported package name
+	previous declaration at ./missing.cue:4:1:
+    ./missing.cue:2:8
+-- eval_import_bad-2/input/missing.cue --
+
+import "notinstd"
+import "list"
+
+list: 123
+-- eval_import_bad-2/input/missing.stderr --
+
+builtin package "notinstd" undefined:
+    ./missing.cue:1:8
+imported and not used: "notinstd":
+    ./missing.cue:1:8
+list redeclared as imported package name
+	previous declaration at ./missing.cue:4:1:
+    ./missing.cue:2:8
+-- eval_import_bad-2/input/named.cue --
+
+package p
+
+import "notinstd"
+import "list"
+
+list: 123
+-- eval_import_bad-2/input/named.stderr --
+
+builtin package "notinstd" undefined:
+    ./named.cue:3:8
+imported and not used: "notinstd":
+    ./named.cue:3:8
+list redeclared as imported package name
+	previous declaration at ./named.cue:6:1:
+    ./named.cue:4:8
+-- eval_import_unused-1/case.json --
+{"args": ["export", "named.cue"], "mode": "both-fail", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_import_unused.txtar#1"}
+-- eval_import_unused-1/expect-stderr --
+
+imported and not used: "list":
+    ./named.cue:3:8
+-- eval_import_unused-1/input/missing.cue --
+
+import "list"
+
+out: 123
+-- eval_import_unused-1/input/missing.stderr --
+
+imported and not used: "list":
+    ./missing.cue:1:8
+-- eval_import_unused-1/input/named.cue --
+
+package p
+
+import "list"
+
+out: 123
+-- eval_import_unused-1/input/named.stderr --
+
+imported and not used: "list":
+    ./named.cue:3:8
+-- eval_import_unused-1/input/renamed.cue --
+
+package p
+
+import x "list"
+
+out: 123
+-- eval_import_unused-1/input/renamed.stderr --
+
+imported and not used: "list" as x:
+    ./renamed.cue:3:8
+-- eval_import_unused-1/input/underscore.cue --
+
+package _
+
+import "list"
+
+out: 123
+-- eval_import_unused-1/input/underscore.stderr --
+
+imported and not used: "list":
+    ./underscore.cue:3:8
+-- eval_import_unused-2/case.json --
+{"args": ["export", "renamed.cue"], "mode": "both-fail", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_import_unused.txtar#2"}
+-- eval_import_unused-2/expect-stderr --
+
+imported and not used: "list" as x:
+    ./renamed.cue:3:8
+-- eval_import_unused-2/input/missing.cue --
+
+import "list"
+
+out: 123
+-- eval_import_unused-2/input/missing.stderr --
+
+imported and not used: "list":
+    ./missing.cue:1:8
+-- eval_import_unused-2/input/named.cue --
+
+package p
+
+import "list"
+
+out: 123
+-- eval_import_unused-2/input/named.stderr --
+
+imported and not used: "list":
+    ./named.cue:3:8
+-- eval_import_unused-2/input/renamed.cue --
+
+package p
+
+import x "list"
+
+out: 123
+-- eval_import_unused-2/input/renamed.stderr --
+
+imported and not used: "list" as x:
+    ./renamed.cue:3:8
+-- eval_import_unused-2/input/underscore.cue --
+
+package _
+
+import "list"
+
+out: 123
+-- eval_import_unused-2/input/underscore.stderr --
+
+imported and not used: "list":
+    ./underscore.cue:3:8
+-- eval_import_unused-3/case.json --
+{"args": ["export", "missing.cue"], "mode": "both-fail", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_import_unused.txtar#3"}
+-- eval_import_unused-3/expect-stderr --
+
+imported and not used: "list":
+    ./missing.cue:1:8
+-- eval_import_unused-3/input/missing.cue --
+
+import "list"
+
+out: 123
+-- eval_import_unused-3/input/missing.stderr --
+
+imported and not used: "list":
+    ./missing.cue:1:8
+-- eval_import_unused-3/input/named.cue --
+
+package p
+
+import "list"
+
+out: 123
+-- eval_import_unused-3/input/named.stderr --
+
+imported and not used: "list":
+    ./named.cue:3:8
+-- eval_import_unused-3/input/renamed.cue --
+
+package p
+
+import x "list"
+
+out: 123
+-- eval_import_unused-3/input/renamed.stderr --
+
+imported and not used: "list" as x:
+    ./renamed.cue:3:8
+-- eval_import_unused-3/input/underscore.cue --
+
+package _
+
+import "list"
+
+out: 123
+-- eval_import_unused-3/input/underscore.stderr --
+
+imported and not used: "list":
+    ./underscore.cue:3:8
+-- eval_import_unused-4/case.json --
+{"args": ["export", "underscore.cue"], "mode": "both-fail", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_import_unused.txtar#4"}
+-- eval_import_unused-4/expect-stderr --
+
+imported and not used: "list":
+    ./underscore.cue:3:8
+-- eval_import_unused-4/input/missing.cue --
+
+import "list"
+
+out: 123
+-- eval_import_unused-4/input/missing.stderr --
+
+imported and not used: "list":
+    ./missing.cue:1:8
+-- eval_import_unused-4/input/named.cue --
+
+package p
+
+import "list"
+
+out: 123
+-- eval_import_unused-4/input/named.stderr --
+
+imported and not used: "list":
+    ./named.cue:3:8
+-- eval_import_unused-4/input/renamed.cue --
+
+package p
+
+import x "list"
+
+out: 123
+-- eval_import_unused-4/input/renamed.stderr --
+
+imported and not used: "list" as x:
+    ./renamed.cue:3:8
+-- eval_import_unused-4/input/underscore.cue --
+
+package _
+
+import "list"
+
+out: 123
+-- eval_import_unused-4/input/underscore.stderr --
+
+imported and not used: "list":
+    ./underscore.cue:3:8
+-- eval_incomplete-1/case.json --
+{"args": ["eval", "-e", "#c", "issue4079.cue"], "mode": "equal", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_incomplete.txtar#1"}
+-- eval_incomplete-1/input/issue4029.cue --
+
+#Suffix:      string
+#MaybeSuffix: ""
+
+if len(#Suffix) > 0 {
+	#MaybeSuffix: "-\(#Suffix)"
+}
+
+ConfigMap: "\(#MaybeSuffix)"
+-- eval_incomplete-1/input/issue4079.cue --
+
+import "struct"
+
+#c: matchN(1, [{
+	a!: _
+	c?: _
+}, {
+	b!: _
+	c?: _
+}]) & {
+	c!: _
+}
+
+d: struct.MinFields(3) & {
+	x!: 4
+	...
+}
+issue3633: {
+	// With nested matchNs as below, the schema will become an incomplete error
+	// as a value of the root vertex. Make sure this edge case is properly
+	// handled.
+	data: {} & #s
+	#s: matchN(1, [matchN(1, [{a!: _}])])
+}
+-- eval_incomplete-1/input/out/stdout-4029 --
+
+#Suffix:      string
+#MaybeSuffix: ""
+
+if len(#Suffix) > 0 {
+    #MaybeSuffix: "-\(#Suffix)"
+}
+ConfigMap: "\(#MaybeSuffix)"
+-- eval_incomplete-1/input/out/stdout-4079 --
+
+import "struct"
+
+#c: matchN(1, [{
+    a!: _
+    c?: _
+}, {
+    b!: _
+    c?: _
+}]) & {c!: _}
+d: struct.MinFields(3) & {
+    x!: 4
+    ...
+}
+issue3633: {
+    data: #s & {}
+    #s:   matchN(1, [matchN(1, [{a!: _}])])
+}
+-- eval_incomplete-1/input/out/stdout-c --
+
+matchN(1, [{
+    a!: _
+    c?: _
+}, {
+    b!: _
+    c?: _
+}]) & {c!: _}
+-- eval_incomplete-1/input/out/stdout-d --
+
+import "struct"
+
+struct.MinFields(3) & {
+    x!: 4
+    ...
+}
+-- eval_incomplete-2/case.json --
+{"args": ["eval", "-e", "d", "issue4079.cue"], "mode": "equal", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_incomplete.txtar#2"}
+-- eval_incomplete-2/input/issue4029.cue --
+
+#Suffix:      string
+#MaybeSuffix: ""
+
+if len(#Suffix) > 0 {
+	#MaybeSuffix: "-\(#Suffix)"
+}
+
+ConfigMap: "\(#MaybeSuffix)"
+-- eval_incomplete-2/input/issue4079.cue --
+
+import "struct"
+
+#c: matchN(1, [{
+	a!: _
+	c?: _
+}, {
+	b!: _
+	c?: _
+}]) & {
+	c!: _
+}
+
+d: struct.MinFields(3) & {
+	x!: 4
+	...
+}
+issue3633: {
+	// With nested matchNs as below, the schema will become an incomplete error
+	// as a value of the root vertex. Make sure this edge case is properly
+	// handled.
+	data: {} & #s
+	#s: matchN(1, [matchN(1, [{a!: _}])])
+}
+-- eval_incomplete-2/input/out/stdout-4029 --
+
+#Suffix:      string
+#MaybeSuffix: ""
+
+if len(#Suffix) > 0 {
+    #MaybeSuffix: "-\(#Suffix)"
+}
+ConfigMap: "\(#MaybeSuffix)"
+-- eval_incomplete-2/input/out/stdout-4079 --
+
+import "struct"
+
+#c: matchN(1, [{
+    a!: _
+    c?: _
+}, {
+    b!: _
+    c?: _
+}]) & {c!: _}
+d: struct.MinFields(3) & {
+    x!: 4
+    ...
+}
+issue3633: {
+    data: #s & {}
+    #s:   matchN(1, [matchN(1, [{a!: _}])])
+}
+-- eval_incomplete-2/input/out/stdout-c --
+
+matchN(1, [{
+    a!: _
+    c?: _
+}, {
+    b!: _
+    c?: _
+}]) & {c!: _}
+-- eval_incomplete-2/input/out/stdout-d --
+
+import "struct"
+
+struct.MinFields(3) & {
+    x!: 4
+    ...
+}
+-- eval_incomplete-3/case.json --
+{"args": ["eval", "issue4079.cue"], "mode": "equal", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_incomplete.txtar#3"}
+-- eval_incomplete-3/input/issue4029.cue --
+
+#Suffix:      string
+#MaybeSuffix: ""
+
+if len(#Suffix) > 0 {
+	#MaybeSuffix: "-\(#Suffix)"
+}
+
+ConfigMap: "\(#MaybeSuffix)"
+-- eval_incomplete-3/input/issue4079.cue --
+
+import "struct"
+
+#c: matchN(1, [{
+	a!: _
+	c?: _
+}, {
+	b!: _
+	c?: _
+}]) & {
+	c!: _
+}
+
+d: struct.MinFields(3) & {
+	x!: 4
+	...
+}
+issue3633: {
+	// With nested matchNs as below, the schema will become an incomplete error
+	// as a value of the root vertex. Make sure this edge case is properly
+	// handled.
+	data: {} & #s
+	#s: matchN(1, [matchN(1, [{a!: _}])])
+}
+-- eval_incomplete-3/input/out/stdout-4029 --
+
+#Suffix:      string
+#MaybeSuffix: ""
+
+if len(#Suffix) > 0 {
+    #MaybeSuffix: "-\(#Suffix)"
+}
+ConfigMap: "\(#MaybeSuffix)"
+-- eval_incomplete-3/input/out/stdout-4079 --
+
+import "struct"
+
+#c: matchN(1, [{
+    a!: _
+    c?: _
+}, {
+    b!: _
+    c?: _
+}]) & {c!: _}
+d: struct.MinFields(3) & {
+    x!: 4
+    ...
+}
+issue3633: {
+    data: #s & {}
+    #s:   matchN(1, [matchN(1, [{a!: _}])])
+}
+-- eval_incomplete-3/input/out/stdout-c --
+
+matchN(1, [{
+    a!: _
+    c?: _
+}, {
+    b!: _
+    c?: _
+}]) & {c!: _}
+-- eval_incomplete-3/input/out/stdout-d --
+
+import "struct"
+
+struct.MinFields(3) & {
+    x!: 4
+    ...
+}
+-- eval_incomplete-4/case.json --
+{"args": ["eval", "issue4029.cue"], "mode": "equal", "known": true, "phase": "2.3", "tag": "eval", "source": "upstream:eval_incomplete.txtar#4"}
+-- eval_incomplete-4/input/issue4029.cue --
+
+#Suffix:      string
+#MaybeSuffix: ""
+
+if len(#Suffix) > 0 {
+	#MaybeSuffix: "-\(#Suffix)"
+}
+
+ConfigMap: "\(#MaybeSuffix)"
+-- eval_incomplete-4/input/issue4079.cue --
+
+import "struct"
+
+#c: matchN(1, [{
+	a!: _
+	c?: _
+}, {
+	b!: _
+	c?: _
+}]) & {
+	c!: _
+}
+
+d: struct.MinFields(3) & {
+	x!: 4
+	...
+}
+issue3633: {
+	// With nested matchNs as below, the schema will become an incomplete error
+	// as a value of the root vertex. Make sure this edge case is properly
+	// handled.
+	data: {} & #s
+	#s: matchN(1, [matchN(1, [{a!: _}])])
+}
+-- eval_incomplete-4/input/out/stdout-4029 --
+
+#Suffix:      string
+#MaybeSuffix: ""
+
+if len(#Suffix) > 0 {
+    #MaybeSuffix: "-\(#Suffix)"
+}
+ConfigMap: "\(#MaybeSuffix)"
+-- eval_incomplete-4/input/out/stdout-4079 --
+
+import "struct"
+
+#c: matchN(1, [{
+    a!: _
+    c?: _
+}, {
+    b!: _
+    c?: _
+}]) & {c!: _}
+d: struct.MinFields(3) & {
+    x!: 4
+    ...
+}
+issue3633: {
+    data: #s & {}
+    #s:   matchN(1, [matchN(1, [{a!: _}])])
+}
+-- eval_incomplete-4/input/out/stdout-c --
+
+matchN(1, [{
+    a!: _
+    c?: _
+}, {
+    b!: _
+    c?: _
+}]) & {c!: _}
+-- eval_incomplete-4/input/out/stdout-d --
+
+import "struct"
+
+struct.MinFields(3) & {
+    x!: 4
+    ...
+}
+-- eval_issue1745-1/case.json --
+{"args": ["eval", "-H", "in.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_issue1745.txtar#1"}
+-- eval_issue1745-1/input/expect-stdout --
+
+_5: 2
+_a: 3
+-- eval_issue1745-1/input/in.cue --
+
+_5: 2
+_a: 3
+-- eval_issue1745-2/case.json --
+{"args": ["def", "in.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_issue1745.txtar#2"}
+-- eval_issue1745-2/input/expect-stdout --
+
+_5: 2
+_a: 3
+-- eval_issue1745-2/input/in.cue --
+
+_5: 2
+_a: 3
+-- eval_issue2944-1/case.json --
+{"args": ["eval", "-e", "result", "in.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "eval", "source": "upstream:eval_issue2944.txtar#1"}
+-- eval_issue2944-1/input/in.cue --
+
+#Test: {
+	name:  string
+	tests: [...#Test]
+}
+
+#Resolver: {
+	parent?:     #Test
+	test~(self): #Test
+
+	resolved: {
+		if parent == _|_ {
+			name: test.name
+		}
+		if parent != _|_ {
+			name: "\(parent.name) / \(test.name)"
+		}
+
+		tests: [
+			for t in test.tests {
+				(#Resolver & {
+					parent: self
+					test:   t
+				}).resolved
+			},
+		]
+	}
+}
+
+let root = #Test & {
+	name:  "Smoke Tests"
+	tests: [{name: "Inner"}]
+}
+
+result: (#Resolver & {
+	parent: _
+	test:   root
+}).resolved
+-- eval_issue2944-1/input/stdout.golden --
+
+name: "\(TEST.#x.name) / \(NAME.#x)"
+tests: [{
+    name:  "Smoke Tests / Inner"
+    tests: []
+}]
+
+//cue:path: #Test
+let TEST = {
+    #x: {
+        name:  string
+        tests: [...#x]
+    }
+}
+
+//cue:path: test.name
+let NAME = {#x: "Smoke Tests"}
+-- eval_issue3376-1/case.json --
+{"args": ["eval", "./scenario1.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "eval", "source": "upstream:eval_issue3376.txtar#1"}
+-- eval_issue3376-1/input/scenario1.cue --
+
+#Item: {
+	id!:  string
+	deps: [...or(known_ids)] | or(known_ids)
+}
+
+known_ids: [for k, v in items {v.id}]
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+
+-- eval_issue3376-1/input/scenario2.cue --
+
+known_ids: [for k, v in items {v.id}]
+
+#Item: {
+	id!:  string
+	deps: [...or(known_ids)] | or(known_ids)
+}
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+
+-- eval_issue3376-1/input/scenario3.cue --
+
+#Item: {
+	id!:   string
+	deps?: [...or(known_ids)] | or(known_ids)
+}
+
+known_ids: [for k, v in items {v.id}]
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+items: d: _
+
+-- eval_issue3376-1/input/scenario4.cue --
+
+known_ids: [for k, v in items {v.id}]
+
+#Item: {
+	id!:   string
+	deps?: [...or(known_ids)] | or(known_ids)
+}
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+items: d: _
+-- eval_issue3376-2/case.json --
+{"args": ["eval", "./scenario2.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "eval", "source": "upstream:eval_issue3376.txtar#2"}
+-- eval_issue3376-2/input/scenario1.cue --
+
+#Item: {
+	id!:  string
+	deps: [...or(known_ids)] | or(known_ids)
+}
+
+known_ids: [for k, v in items {v.id}]
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+
+-- eval_issue3376-2/input/scenario2.cue --
+
+known_ids: [for k, v in items {v.id}]
+
+#Item: {
+	id!:  string
+	deps: [...or(known_ids)] | or(known_ids)
+}
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+
+-- eval_issue3376-2/input/scenario3.cue --
+
+#Item: {
+	id!:   string
+	deps?: [...or(known_ids)] | or(known_ids)
+}
+
+known_ids: [for k, v in items {v.id}]
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+items: d: _
+
+-- eval_issue3376-2/input/scenario4.cue --
+
+known_ids: [for k, v in items {v.id}]
+
+#Item: {
+	id!:   string
+	deps?: [...or(known_ids)] | or(known_ids)
+}
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+items: d: _
+-- eval_issue3376-3/case.json --
+{"args": ["eval", "./scenario3.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "eval", "source": "upstream:eval_issue3376.txtar#3"}
+-- eval_issue3376-3/input/scenario1.cue --
+
+#Item: {
+	id!:  string
+	deps: [...or(known_ids)] | or(known_ids)
+}
+
+known_ids: [for k, v in items {v.id}]
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+
+-- eval_issue3376-3/input/scenario2.cue --
+
+known_ids: [for k, v in items {v.id}]
+
+#Item: {
+	id!:  string
+	deps: [...or(known_ids)] | or(known_ids)
+}
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+
+-- eval_issue3376-3/input/scenario3.cue --
+
+#Item: {
+	id!:   string
+	deps?: [...or(known_ids)] | or(known_ids)
+}
+
+known_ids: [for k, v in items {v.id}]
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+items: d: _
+
+-- eval_issue3376-3/input/scenario4.cue --
+
+known_ids: [for k, v in items {v.id}]
+
+#Item: {
+	id!:   string
+	deps?: [...or(known_ids)] | or(known_ids)
+}
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+items: d: _
+-- eval_issue3376-4/case.json --
+{"args": ["eval", "./scenario4.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "eval", "source": "upstream:eval_issue3376.txtar#4"}
+-- eval_issue3376-4/input/scenario1.cue --
+
+#Item: {
+	id!:  string
+	deps: [...or(known_ids)] | or(known_ids)
+}
+
+known_ids: [for k, v in items {v.id}]
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+
+-- eval_issue3376-4/input/scenario2.cue --
+
+known_ids: [for k, v in items {v.id}]
+
+#Item: {
+	id!:  string
+	deps: [...or(known_ids)] | or(known_ids)
+}
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+
+-- eval_issue3376-4/input/scenario3.cue --
+
+#Item: {
+	id!:   string
+	deps?: [...or(known_ids)] | or(known_ids)
+}
+
+known_ids: [for k, v in items {v.id}]
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+items: d: _
+
+-- eval_issue3376-4/input/scenario4.cue --
+
+known_ids: [for k, v in items {v.id}]
+
+#Item: {
+	id!:   string
+	deps?: [...or(known_ids)] | or(known_ids)
+}
+
+items: [string]: #Item
+
+items: [_]~(Key,_): {id: (Key) + "-id"}
+
+items: a: deps: items.b.id
+items: b: deps: []
+items: c: deps: [items.a.id, items.b.id]
+items: d: _
+-- eval_issue4176-1/case.json --
+{"args": ["eval", "plain.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "eval", "source": "upstream:eval_issue4176.txtar#1"}
+-- eval_issue4176-1/input/alias.cue --
+
+#Def~(_,z): {
+	_,
+	_out: {
+		if (z & string) != _|_ {
+			str: true
+		},
+	}
+}
+out: #Def & "foo"
+-- eval_issue4176-1/input/alias.golden --
+
+#Def: _
+out:  "foo"
+-- eval_issue4176-1/input/plain.cue --
+
+#Def: {
+	_,
+	_out: {
+		if (#Def & string) != _|_ {
+			str: true
+		},
+	}
+}
+out: #Def & "foo"
+-- eval_issue4176-1/input/plain.golden --
+
+#Def: _
+out:  "foo"
+-- eval_issue4176-2/case.json --
+{"args": ["eval", "alias.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "eval", "source": "upstream:eval_issue4176.txtar#2"}
+-- eval_issue4176-2/input/alias.cue --
+
+#Def~(_,z): {
+	_,
+	_out: {
+		if (z & string) != _|_ {
+			str: true
+		},
+	}
+}
+out: #Def & "foo"
+-- eval_issue4176-2/input/alias.golden --
+
+#Def: _
+out:  "foo"
+-- eval_issue4176-2/input/plain.cue --
+
+#Def: {
+	_,
+	_out: {
+		if (#Def & string) != _|_ {
+			str: true
+		},
+	}
+}
+out: #Def & "foo"
+-- eval_issue4176-2/input/plain.golden --
+
+#Def: _
+out:  "foo"
+-- eval_issue4449-1/case.json --
+{"args": ["eval", "-e", "export.objects.p", "in.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "eval", "source": "upstream:eval_issue4449.txtar#1"}
+-- eval_issue4449-1/input/in.cue --
+
+export: objects: ({
+	in: _
+	out: p: {
+		for x in in.deployment {}
+	}
+} & {in: export.objects}).out
+export: objects: [string]: _
+-- eval_issue4449-1/input/stdout.golden --
+
+_ &
+    {
+        for x in OBJECTS.deployment {}
+    }
+
+//cue:path: export.objects
+let OBJECTS = ({
+    in: _
+    out: p: {
+        for x in OBJECTS.deployment {}
+    }
+} & {in: OBJECTS}).out & {{[string]: _}}
+-- eval_loaderr-1/case.json --
+{"args": ["eval", "nonexisting", "."], "mode": "both-fail", "known": false, "phase": null, "tag": "eval", "source": "upstream:eval_loaderr.txtar#1"}
+-- eval_loaderr-1/input/expect-stderr --
+
+standard library import path "nonexisting" cannot be imported as a CUE package
+-- eval_mixedfiletypes-1/case.json --
+{"args": ["eval", "x.cue", "data.json", "y.cue"], "mode": "equal", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_mixedfiletypes.txtar#1"}
+-- eval_mixedfiletypes-1/input/data.json --
+
+{
+	"team": {
+		"alice": [
+			"EM"
+		],
+		"bob": [
+			"TL"
+		]
+	}
+}
+-- eval_mixedfiletypes-1/input/stdout.golden --
+
+#Team: {}
+team: {
+    alice: ["EM"]
+    bob:   ["TL"]
+}
+checks: {
+    enoughMembers: ok: true
+    hasManager: ok:    true
+}
+-- eval_mixedfiletypes-1/input/x.cue --
+
+import (
+	"list"
+)
+
+#Team: [string]: [...("EM" | "IC" | "TL")]
+
+team: #Team
+
+checks: {
+	enoughMembers: {
+		ok: len(team) >= 1
+	}
+
+	hasManager: {
+		ok: len([for m in team if list.Contains(m, "EM") {m}]) >= 1
+	}
+}
+-- eval_mixedfiletypes-1/input/y.cue --
+
+checks: [string]: ok: true
+
+-- eval_mixedfiletypes-2/case.json --
+{"args": ["eval", "x.cue", "data.json"], "mode": "equal", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_mixedfiletypes.txtar#2"}
+-- eval_mixedfiletypes-2/input/data.json --
+
+{
+	"team": {
+		"alice": [
+			"EM"
+		],
+		"bob": [
+			"TL"
+		]
+	}
+}
+-- eval_mixedfiletypes-2/input/stdout.golden --
+
+#Team: {}
+team: {
+    alice: ["EM"]
+    bob:   ["TL"]
+}
+checks: {
+    enoughMembers: ok: true
+    hasManager: ok:    true
+}
+-- eval_mixedfiletypes-2/input/x.cue --
+
+import (
+	"list"
+)
+
+#Team: [string]: [...("EM" | "IC" | "TL")]
+
+team: #Team
+
+checks: {
+	enoughMembers: {
+		ok: len(team) >= 1
+	}
+
+	hasManager: {
+		ok: len([for m in team if list.Contains(m, "EM") {m}]) >= 1
+	}
+}
+-- eval_mixedfiletypes-2/input/y.cue --
+
+checks: [string]: ok: true
+
+-- eval_newline-1/case.json --
+{"args": ["eval", "./data.cue"], "mode": "equal", "known": false, "phase": null, "tag": "eval", "source": "upstream:eval_newline.txtar#1"}
+-- eval_newline-1/input/data.cue --
+
+3
+-- eval_newline-1/input/expect-out.cue --
+
+3
+-- eval_newline-1/input/expect-stdout --
+
+3
+-- eval_notexistfatal-1/case.json --
+{"args": ["export"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_notexistfatal.txtar#1"}
+-- eval_notexistfatal-1/expect-stderr --
+
+sortedx: error in call to list.Sort: field not found: less:
+    ./x.cue:8:10
+-- eval_notexistfatal-1/input/expect-stderr1 --
+
+sortedx: error in call to list.Sort: field not found: less:
+    ./x.cue:8:10
+-- eval_notexistfatal-1/input/expect-stderr2 --
+
+sortedx: error in call to list.Sort: field not found: less:
+    ./x.cue:8:10
+-- eval_notexistfatal-1/input/x.cue --
+
+package x
+
+import "list"
+
+x: [1, 2, 3]
+// This is a fatal error, as the passed struct will never be
+// able to contain `less` by making the configuration more concrete.
+sortedx: list.Sort(x, {})
+
+-- eval_notexistfatal-2/case.json --
+{"args": ["eval"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_notexistfatal.txtar#2"}
+-- eval_notexistfatal-2/expect-stderr --
+
+sortedx: error in call to list.Sort: field not found: less:
+    ./x.cue:8:10
+-- eval_notexistfatal-2/input/expect-stderr1 --
+
+sortedx: error in call to list.Sort: field not found: less:
+    ./x.cue:8:10
+-- eval_notexistfatal-2/input/expect-stderr2 --
+
+sortedx: error in call to list.Sort: field not found: less:
+    ./x.cue:8:10
+-- eval_notexistfatal-2/input/x.cue --
+
+package x
+
+import "list"
+
+x: [1, 2, 3]
+// This is a fatal error, as the passed struct will never be
+// able to contain `less` by making the configuration more concrete.
+sortedx: list.Sort(x, {})
+
+-- eval_notexistincomplete-1/case.json --
+{"args": ["export"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_notexistincomplete.txtar#1"}
+-- eval_notexistincomplete-1/expect-stderr --
+
+cmp: incomplete value _:
+    ./x.cue:8:6
+sortedx: error in call to list.Sort: non-concrete argument 1:
+    ./x.cue:6:10
+-- eval_notexistincomplete-1/input/expect-stderr1 --
+
+cmp: incomplete value _:
+    ./x.cue:8:6
+sortedx: error in call to list.Sort: non-concrete argument 1:
+    ./x.cue:6:10
+-- eval_notexistincomplete-1/input/expect-stdout2 --
+
+import "list"
+
+x:       [1, 2, 3]
+sortedx: list.Sort(x, cmp)
+cmp:     _
+-- eval_notexistincomplete-1/input/x.cue --
+
+package x
+
+import "list"
+
+x: [1, 2, 3]
+sortedx: list.Sort(x, cmp)
+
+cmp: _
+
+-- eval_notexistincomplete-2/case.json --
+{"args": ["eval"], "mode": "equal", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_notexistincomplete.txtar#2"}
+-- eval_notexistincomplete-2/input/expect-stderr1 --
+
+cmp: incomplete value _:
+    ./x.cue:8:6
+sortedx: error in call to list.Sort: non-concrete argument 1:
+    ./x.cue:6:10
+-- eval_notexistincomplete-2/input/expect-stdout2 --
+
+import "list"
+
+x:       [1, 2, 3]
+sortedx: list.Sort(x, cmp)
+cmp:     _
+-- eval_notexistincomplete-2/input/x.cue --
+
+package x
+
+import "list"
+
+x: [1, 2, 3]
+sortedx: list.Sort(x, cmp)
+
+cmp: _
+
+-- eval_rec-1/case.json --
+{"args": ["eval", "./rec.cue", "-O"], "mode": "equal", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_rec.txtar#1"}
+-- eval_rec-1/input/expect-stdout --
+
+Foo: {
+    foo?: Foo
+    bar:  string
+    baz:  bar + "2"
+}
+foo: {
+    foo: {
+        foo?: {
+            foo?: Foo
+            bar:  string
+            baz:  bar + "2"
+        }
+        bar: "barNested"
+        baz: "barNested2"
+    }
+    bar: "barParent"
+    baz: "barParent2"
+}
+-- eval_rec-1/input/rec.cue --
+
+Foo: {
+	foo?: Foo
+	bar:  string
+	baz:  bar + "2"
+}
+
+foo: Foo & {
+	foo: {
+		bar: "barNested"
+	}
+	bar: "barParent"
+}
+-- eval_resolve-1/case.json --
+{"args": ["eval", "data.yaml", "check.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_resolve.txtar#1"}
+-- eval_resolve-1/expect-stderr --
+
+#map: reference "nodes" not found:
+    ./check.cue:1:17
+-- eval_resolve-1/input/anon.cue --
+
+// This is an explicitly declared anonymous package.
+package _
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-1/input/check.cue --
+
+#map: {for n in nodes {"\(n.name)": n}}
+
+-- eval_resolve-1/input/data.yaml --
+
+nodes:
+- name: foo
+  childs:
+  - bar
+  - baz
+
+- name: bar
+  parent: foo
+
+- name: baz
+  parent: foo
+
+-- eval_resolve-1/input/none.cue --
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-1/input/out-stderr --
+
+#map: reference "nodes" not found:
+    ./check.cue:1:17
+-- eval_resolve-1/input/package.cue --
+
+package list
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-2/case.json --
+{"args": ["eval", "none.cue", "check.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_resolve.txtar#2"}
+-- eval_resolve-2/expect-stderr --
+
+#map: reference "nodes" not found:
+    ./check.cue:1:17
+-- eval_resolve-2/input/anon.cue --
+
+// This is an explicitly declared anonymous package.
+package _
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-2/input/check.cue --
+
+#map: {for n in nodes {"\(n.name)": n}}
+
+-- eval_resolve-2/input/data.yaml --
+
+nodes:
+- name: foo
+  childs:
+  - bar
+  - baz
+
+- name: bar
+  parent: foo
+
+- name: baz
+  parent: foo
+
+-- eval_resolve-2/input/none.cue --
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-2/input/out-stderr --
+
+#map: reference "nodes" not found:
+    ./check.cue:1:17
+-- eval_resolve-2/input/package.cue --
+
+package list
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-3/case.json --
+{"args": ["eval", "anon.cue", "check.cue"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_resolve.txtar#3"}
+-- eval_resolve-3/expect-stderr --
+
+#map: reference "nodes" not found:
+    ./check.cue:1:17
+-- eval_resolve-3/input/anon.cue --
+
+// This is an explicitly declared anonymous package.
+package _
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-3/input/check.cue --
+
+#map: {for n in nodes {"\(n.name)": n}}
+
+-- eval_resolve-3/input/data.yaml --
+
+nodes:
+- name: foo
+  childs:
+  - bar
+  - baz
+
+- name: bar
+  parent: foo
+
+- name: baz
+  parent: foo
+
+-- eval_resolve-3/input/none.cue --
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-3/input/out-stderr --
+
+#map: reference "nodes" not found:
+    ./check.cue:1:17
+-- eval_resolve-3/input/package.cue --
+
+package list
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-4/case.json --
+{"args": ["eval", "package.cue", "check.cue"], "mode": "equal", "known": true, "phase": "2.5", "tag": "eval", "source": "upstream:eval_resolve.txtar#4"}
+-- eval_resolve-4/input/anon.cue --
+
+// This is an explicitly declared anonymous package.
+package _
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-4/input/check.cue --
+
+#map: {for n in nodes {"\(n.name)": n}}
+
+-- eval_resolve-4/input/data.yaml --
+
+nodes:
+- name: foo
+  childs:
+  - bar
+  - baz
+
+- name: bar
+  parent: foo
+
+- name: baz
+  parent: foo
+
+-- eval_resolve-4/input/none.cue --
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_resolve-4/input/out-stderr --
+
+#map: reference "nodes" not found:
+    ./check.cue:1:17
+-- eval_resolve-4/input/package.cue --
+
+package list
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- eval_tags-1/case.json --
+{"args": ["eval", "-t", "env=staging", "-t", "name=bar"], "mode": "equal", "known": true, "phase": "2.4", "tag": "eval", "source": "upstream:eval_tags.txtar#1"}
+-- eval_tags-1/input/expect-stdout --
+
+var: {
+    env:  "staging"
+    name: "bar"
+}
+-- eval_tags-1/input/tags.cue --
+
+package tags
+
+
+var: env: "prod" | "staging" @tag(env,short=prod|staging)
+var: name: string @tag(name)
+
+// This is prohibited as for now.
+// foo: [string]: string @tag(all)
+// foo: bar: string
+-- eval_tool-1/case.json --
+{"args": ["eval"], "mode": "equal", "known": true, "phase": "2.1", "tag": "eval", "source": "upstream:eval_tool.txtar#1"}
+-- eval_tool-1/input/expect-stdout --
+
+message: "Hello world!"
+-- eval_tool-1/input/task.cue --
+
+package home
+message: "Hello world!"
+
+-- eval_tool-1/input/task_tool.cue --
+
+package home
+
+command: run_list: runBase & {
+	task: echo: cmd: ["echo", message]
+}
+-- eval_toplevel_layout-1/case.json --
+{"args": ["eval", "list.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_toplevel_layout.txtar#1"}
+-- eval_toplevel_layout-1/input/disj.cue --
+
+#D: int
+#D | string
+-- eval_toplevel_layout-1/input/eval-disj.golden --
+
+{
+    int
+    #D: int
+} | {
+    string
+    #D: int
+}
+-- eval_toplevel_layout-1/input/eval-list.golden --
+
+[
+    "aaaaaaaa",
+    "bbbbbbbb",
+    "cccccccc",
+    "dddddddd",
+    "eeeeeeee",
+    "ffffffff",
+    "gggggggg",
+    "hhhhhhhh",
+    "iiiiiiii",
+    "jjjjjjjj",
+    "kkkkkkkk",
+]
+-- eval_toplevel_layout-1/input/export-list.golden --
+
+[
+	"aaaaaaaa",
+	"bbbbbbbb",
+	"cccccccc",
+	"dddddddd",
+	"eeeeeeee",
+	"ffffffff",
+	"gggggggg",
+	"hhhhhhhh",
+	"iiiiiiii",
+	"jjjjjjjj",
+	"kkkkkkkk",
+]
+-- eval_toplevel_layout-1/input/list.cue --
+
+["aaaaaaaa", "bbbbbbbb", "cccccccc", "dddddddd", "eeeeeeee", "ffffffff", "gggggggg", "hhhhhhhh", "iiiiiiii", "jjjjjjjj", "kkkkkkkk"]
+-- eval_toplevel_layout-2/case.json --
+{"args": ["export", "--out", "cue", "list.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "eval", "source": "upstream:eval_toplevel_layout.txtar#2"}
+-- eval_toplevel_layout-2/input/disj.cue --
+
+#D: int
+#D | string
+-- eval_toplevel_layout-2/input/eval-disj.golden --
+
+{
+    int
+    #D: int
+} | {
+    string
+    #D: int
+}
+-- eval_toplevel_layout-2/input/eval-list.golden --
+
+[
+    "aaaaaaaa",
+    "bbbbbbbb",
+    "cccccccc",
+    "dddddddd",
+    "eeeeeeee",
+    "ffffffff",
+    "gggggggg",
+    "hhhhhhhh",
+    "iiiiiiii",
+    "jjjjjjjj",
+    "kkkkkkkk",
+]
+-- eval_toplevel_layout-2/input/export-list.golden --
+
+[
+	"aaaaaaaa",
+	"bbbbbbbb",
+	"cccccccc",
+	"dddddddd",
+	"eeeeeeee",
+	"ffffffff",
+	"gggggggg",
+	"hhhhhhhh",
+	"iiiiiiii",
+	"jjjjjjjj",
+	"kkkkkkkk",
+]
+-- eval_toplevel_layout-2/input/list.cue --
+
+["aaaaaaaa", "bbbbbbbb", "cccccccc", "dddddddd", "eeeeeeee", "ffffffff", "gggggggg", "hhhhhhhh", "iiiiiiii", "jjjjjjjj", "kkkkkkkk"]
+-- eval_toplevel_layout-3/case.json --
+{"args": ["eval", "disj.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "eval", "source": "upstream:eval_toplevel_layout.txtar#3"}
+-- eval_toplevel_layout-3/input/disj.cue --
+
+#D: int
+#D | string
+-- eval_toplevel_layout-3/input/eval-disj.golden --
+
+{
+    int
+    #D: int
+} | {
+    string
+    #D: int
+}
+-- eval_toplevel_layout-3/input/eval-list.golden --
+
+[
+    "aaaaaaaa",
+    "bbbbbbbb",
+    "cccccccc",
+    "dddddddd",
+    "eeeeeeee",
+    "ffffffff",
+    "gggggggg",
+    "hhhhhhhh",
+    "iiiiiiii",
+    "jjjjjjjj",
+    "kkkkkkkk",
+]
+-- eval_toplevel_layout-3/input/export-list.golden --
+
+[
+	"aaaaaaaa",
+	"bbbbbbbb",
+	"cccccccc",
+	"dddddddd",
+	"eeeeeeee",
+	"ffffffff",
+	"gggggggg",
+	"hhhhhhhh",
+	"iiiiiiii",
+	"jjjjjjjj",
+	"kkkkkkkk",
+]
+-- eval_toplevel_layout-3/input/list.cue --
+
+["aaaaaaaa", "bbbbbbbb", "cccccccc", "dddddddd", "eeeeeeee", "ffffffff", "gggggggg", "hhhhhhhh", "iiiiiiii", "jjjjjjjj", "kkkkkkkk"]
+-- eval_try_err-1/case.json --
+{"args": ["export", "--out", "cue", "in.cue"], "mode": "both-fail", "known": true, "phase": "3.5", "tag": "eval", "source": "upstream:eval_try_err.txtar#1"}
+-- eval_try_err-1/expect-stderr --
+
+value: reference "c" not found:
+    ./in.cue:8:17
+-- eval_try_err-1/input/expect/nonExist/stderr --
+
+value: reference "c" not found:
+    ./in.cue:8:17
+-- eval_try_err-1/input/in.cue --
+
+@experiment(try)
+
+package p
+
+a?: int
+// c: non-existing
+
+try x = {value: c? + 1} if x.value > 5 {
+    a: x
+}
+

@@ -93,3 +93,17 @@ $ task build     # blood build -o bin/blue .
 $ task test      # blood test suites
 $ task gate      # check + lint + test + build
 ```
+
+## Conformance corpus
+
+`testdata/conformance/` holds a differential corpus
+(296 cases: hand-written seeds for the supported subset,
+error-shape goldens, repo examples, and cases harvested
+from upstream cue's testscript suite — see `NOTICE`).
+`task conformance` runs every case under both `blue` and
+the `cue` oracle binary and reports divergences; cases
+that track a known parity gap are flagged with the plan
+phase that owns them (`docs/parity-plan.md`, Phase 0).
+`task conformance:strict` fails on *unexpected*
+divergences only. `task harvest` regenerates the corpus
+from the upstream module cache (`CUE_MOD` overrides it).

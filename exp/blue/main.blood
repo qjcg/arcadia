@@ -213,6 +213,8 @@ priv fn expand_input(
             while i < entries.len() {
                 let e: std.sys.DirEntry = entries[i].clone()
                 if !e.hidden && e.name.ends_with(".cue")
+                    && !e.name.starts_with(".")
+                    && !e.name.starts_with("_")
                     && e.kind == std.sys.FileKind.File {
                     names.push(e.name.clone())
                 }
@@ -279,6 +281,29 @@ priv fn load_files(
 /// Evaluates parsed files as one unified document:
 /// declarations from all files form a single root struct.
 priv fn eval_files(files: Vec<CueFile>) -> Value {
+    if files.is_empty() {
+        return eval_expr(Expr.StructE([]), [])
+    }
+    let all_struct: bool = true
+    let ai: u64 = 0
+    while ai < files.len() {
+        match files[ai].root.clone() {
+            .StructE(_) => {}
+            _ => all_struct = false,
+        }
+        ai += 1u64
+    }
+    if !all_struct {
+        let acc: Value = eval_expr(files[0].root.clone(), [])
+        let bi: u64 = 1u64
+        while bi < files.len() {
+            let next: Value =
+                eval_expr(files[bi].root.clone(), [])
+            acc = unify(acc.clone(), next)
+            bi += 1u64
+        }
+        return acc
+    }
     let decls: Vec<Decl> = []
     let i: u64 = 0
     while i < files.len() {
@@ -403,6 +428,9 @@ priv fn cmd_eval(
         let hit2: str = bottom_at(got, text)
         if !hit2.is_empty() {
             return err_out(1u8, "blue $command: $hit2\n")
+        }
+        if exprs.len() > 1u64 {
+            out.push("// $text\n")
         }
         out.push(cue_str_value(got, 0u64, true))
         out.push("\n")
@@ -545,7 +573,7 @@ priv fn cmd_fmt(
             if formatted == text {
                 ok_out("")
             } else {
-                err_out(1u8, "<stdin>: needs formatting\n")
+                Outcome { code: 1u8, out: "-\n", err: "" }
             }
         } else {
             ok_out(formatted)
@@ -588,7 +616,7 @@ priv fn cmd_fmt(
         }
         if check && !unformatted.is_empty() {
             let listed: str = join_with(unformatted, "\n")
-            err_out(1u8, "$listed\nneeds formatting\n")
+            Outcome { code: 1u8, out: "$listed\n", err: "" }
         } else {
             ok_out("")
         }
