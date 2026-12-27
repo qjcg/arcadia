@@ -35,9 +35,9 @@ priv enum ShToken {
 priv fn sh_flush_part(mut parts: Vec<ShPart>, buf: str, kind: u64) {
     if buf.is_empty() { return }
     if kind == 1u64 {
-        parts.push(.ShLit(buf))
+        parts.push(.ShLit(buf.clone()))
     } else {
-        parts.push(.ShExpand(buf))
+        parts.push(.ShExpand(buf.clone()))
     }
 }
 
@@ -665,12 +665,12 @@ priv fn sh_set_var(mut state: ShState, name: str, value: str) {
     let i: u64 = 0
     while i < state.vars.len() {
         if state.vars[i].0 == name {
-            state.vars[i] = (name, value)
+            state.vars[i] = (name.clone(), value.clone())
             return
         }
         i += 1u64
     }
-    state.vars.push((name, value))
+    state.vars.push((name.clone(), value.clone()))
 }
 
 /// Marks `name` exported for child applets.
@@ -680,7 +680,7 @@ priv fn sh_mark_exported(mut state: ShState, name: str) {
         if state.exported[i] == name { return }
         i += 1u64
     }
-    state.exported.push(name)
+    state.exported.push(name.clone())
 }
 
 /// Expands one special parameter name (`?`, `#`, `@`, `*`,
@@ -764,13 +764,13 @@ needs { std.sys.Env } {
         }
         let nv: u32 = n.to_u64().to_u32()
         if nv >= '0' && nv <= '9' {
-            let one: str = "${n}"
+            let one: str = delim_str(nv.to_u8())
             out.push(sh_lookup_special(one, state))
             i += 2u64
             continue
         }
         if n == '?' || n == '#' || n == '@' || n == '*' {
-            let one: str = "${n}"
+            let one: str = delim_str(nv.to_u8())
             out.push(sh_lookup_special(one, state))
             i += 2u64
             continue
@@ -958,11 +958,11 @@ priv fn sh_split_assignments(
 /// Runs one applet under an env overlay (prefix assignments
 /// plus exported shell variables), via the `env` machinery.
 priv fn sh_run_with_overlay(
-    ops: Vec<EnvOp>, argv: Vec<str>, supplied: Option<Vec<u8>>,
+    move ops: Vec<EnvOp>, argv: Vec<str>, supplied: Option<Vec<u8>>,
 ) -> Outcome
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     let entries: Vec<(str, str)> = apply_env_ops(
-        move std.sys.Env.vars(), ops,
+        move std.sys.Env.vars(), move ops,
     )
     match env_map_of(entries) {
         .Ok(map) => env_run_patched(move map, argv, supplied),
@@ -1172,7 +1172,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
                 ops.push(.Set(assigns[ai].0.clone(), assigns[ai].1.clone()))
                 ai += 1u64
             }
-            sh_run_with_overlay(ops, argv, stage_input)
+            sh_run_with_overlay(move ops, argv, stage_input)
         }
         if !outcome.err.is_empty() {
             err_text.push(outcome.err)
