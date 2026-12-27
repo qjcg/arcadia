@@ -1050,7 +1050,7 @@ priv fn separator_line(info: SysInfo) -> str {
 priv fn push_value_or_kv(mut out: Vec<str>, spec: ModuleSpec,
                          value: str, opts: RenderOpts) {
     if spec.key.is_empty() {
-        out.push(value)
+        out.push(value.clone())
     } else {
         out.push(format_kv(spec.key, value, opts))
     }
@@ -1105,7 +1105,7 @@ needs { std.sys.Process, std.sys.Env } {
     for spec in modules {
         match special_module_lines(spec.clone(), info, opts) {
             .Some(lines) => {
-                for line in lines { out.push(line) }
+                for line in lines { out.push(line.clone()) }
             }
             .None => {
                 if is_supported(spec.kind.clone()) {
