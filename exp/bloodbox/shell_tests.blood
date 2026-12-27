@@ -151,7 +151,7 @@ test "dispatch.Main.Applets via run_applet with pipeline input" {
 test "sh.Main.Pipeline carries binary bytes unchanged" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         let raw: Vec<u8> = [255u8, 254u8, 97u8, 10u8, 0u8, 98u8, 10u8]
-        std.sys.Fs.write("/raw.bin", raw.clone())?
+        std.sys.Fs.write("/raw.bin", raw)?
         let cat_only = sh_exec_line("cat /raw.bin", .None)
         assert cat_only.out == raw.clone()
         let counted = sh_exec_line("cat /raw.bin | wc -c", .None)

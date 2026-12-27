@@ -221,7 +221,7 @@ test "bytes.Main.Binary round-trips through cat head tail wc grep tee dd base64"
         let grep_o = run_applet("grep", ["b"], .Some(raw.clone()))
         let exp_grep: Vec<u8> = [0u8, 98u8, 10u8]
         assert grep_o.out == exp_grep
-        std.sys.Fs.write("/raw.bin", raw.clone())?
+        std.sys.Fs.write("/raw.bin", raw)?
         let tee_o = run_applet("tee", ["/tee.bin"], .Some(raw.clone()))
         assert tee_o.out == raw.clone()
         assert std.sys.Fs.read("/tee.bin")? == raw.clone()

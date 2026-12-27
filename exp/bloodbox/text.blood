@@ -665,7 +665,7 @@ priv fn grep_bytes(
     for line in byte_lines(data) {
         lineno += 1u64
         let hay: Vec<u8> = if ignore_case {
-            lower_bytes(line.clone())
+            lower_bytes(line)
         } else {
             line.clone()
         }
@@ -707,7 +707,7 @@ priv fn grep_re_bytes(
     for line in byte_lines(data) {
         lineno += 1u64
         let hit: bool = if ignore_case {
-            regex.is_match_bytes(matcher, lower_bytes(line.clone()).view_of())
+            regex.is_match_bytes(matcher, lower_bytes(line).view_of())
         } else {
             regex.is_match_bytes(matcher, line.view_of())
         }
@@ -2080,14 +2080,14 @@ needs { std.sys.Fs, std.sys.Stdio } {
         return usage_err("grep", "missing pattern")
     }
     let pattern_text: str = positionals[0].clone()
-    let pattern: Vec<u8> = std.bytes.of_str(pattern_text.clone())
+    let pattern: Vec<u8> = std.bytes.of_str(pattern_text)
     let files: Vec<str> = positionals.slice(1, positionals.len())
     let compiled: Option<regex.Matcher> = .None
     if regex_mode {
         let pat_str: str = if ignore_case {
-            ascii_lower(pattern_text.clone())
+            ascii_lower(pattern_text)
         } else {
-            pattern_text.clone()
+            pattern_text
         }
         match compile_ere(pat_str) {
             .Ok(m) => compiled = .Some(m),
