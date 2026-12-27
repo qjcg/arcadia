@@ -650,6 +650,7 @@ priv fn grep_text(
 }
 
 /// The parsed grep option set (see `applet_grep`).
+@derive(Copy)
 priv struct GrepPlan {
     pub ignore_case: bool,
     pub invert: bool,
@@ -2613,7 +2614,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
                     } else if f == 'f' {
                         pat_files.push(value)
                     } else {
-                        match parse_u64_opt(value.clone()) {
+                        match parse_u64_opt(value) {
                             .Some(v) => {
                                 if f == 'm' {
                                     plan.max_count = v
@@ -2781,7 +2782,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
                 let selected: u64 = eff.1
                 if selected > 0u64 { any_selected = true }
                 let display_label: str = if path == "-" {
-                    "(standard input)".clone()
+                    "(standard input)"
                 } else {
                     path.clone()
                 }
@@ -2802,7 +2803,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
                     }
                 } else {
                     let prefix_label: str = if path == "-" {
-                        "".clone()
+                        ""
                     } else {
                         path.clone()
                     }

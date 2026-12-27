@@ -101,7 +101,7 @@ test "grep.Main.Fidelity batch -o -m -w -x context -e -f -l -r -H -s" {
             "grep", ["-Fo", "l"], .Some(std.bytes.of_str("hello\nworld\n")),
         )
         assert only_fixed.code == 0u8
-        assert out_text(only_fixed) == "l\nl\n"
+        assert out_text(only_fixed) == "l\nl\nl\n"
         let only_re = run_applet(
             "grep", ["-Eo", "[0-9]+"], .Some(std.bytes.of_str("a12 b3\n")),
         )
