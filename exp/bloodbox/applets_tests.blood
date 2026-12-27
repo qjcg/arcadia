@@ -162,9 +162,15 @@ test "text_wrappers.Main.Strings xxd base64 printf seq yes" {
         )
         assert out_text(decoded) == "foobar"
         let decode_bad = run_applet(
-            "base64", ["-d"], .Some(std.bytes.of_str("!!")),
+            "base64", ["-d"], .Some(std.bytes.of_str("YWI")),
         )
         assert decode_bad.code == 1u8
+        assert decode_bad.err.contains("truncated")
+        let decode_garbage = run_applet(
+            "base64", ["-d"], .Some(std.bytes.of_str("!!")),
+        )
+        assert decode_garbage.code == 0u8
+        assert out_text(decode_garbage) == ""
         let printed = run_applet("printf", ["%s=%03d\n", "n", "7"], .None)
         assert out_text(printed) == "n=007\n"
         let printed_missing = run_applet("printf", [], .None)
