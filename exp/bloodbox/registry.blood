@@ -167,7 +167,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: getopt [-au] [-o OPTSTRING] [-l LOPTS] [-n NAME] [--] OPTSTRING PARAMS\nNormalize PARAMS against OPTSTRING for shell eval (-u unquoted, -q quiet errors, -T exits 4).\n"
     }
     if name == "grep" {
-        return "Usage: grep [-ivcnqEF] PATTERN [FILE...]\nPOSIX BRE search by default (leftmost-longest); -E is ERE, -F fixed string. Exit 0 when a line is selected, 1 when none, 2 on error.\n"
+        return "Usage: grep [OPTIONS] PATTERN [FILE...]\nPOSIX BRE by default; -E ERE, -F fixed. -r/-R recurse, -o matched parts, -m max, -w/-x word/line, -A/-B/-C context, -l/-L list files, -e/-f patterns (files). Exit 0 selected, 1 none, 2 error.\n"
     }
     if name == "head" {
         return "Usage: head [-n N] [-c N] [-qv] [FILE...]\nPrint the first N lines (default 10) or bytes (N suffixes b/k/m allowed); headers with multiple files unless -q, always with -v.\n"

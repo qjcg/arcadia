@@ -52,8 +52,8 @@ blood profile --bin bin/bloodbox \
 | ------------- | ---------------------------------------- |
 | byte_ranges_join | `byte_line_ranges` + `join_ranges_bytes` |
 | cat_numbered  | `cat_numbered_bytes`                     |
-| grep_fixed    | `grep_bytes` (1M lines, rare needle)     |
-| grep_regex    | `grep_re_bytes` (compiled ERE matcher)   |
+| grep_fixed    | `grep_fixed_hit` (1M lines, rare needle) |
+| grep_regex    | `grep_re_hit` (compiled ERE matcher)     |
 | sort_lines    | `sort_bytes` (100k shuffled lines)       |
 | uniq_lines    | `uniq_bytes` (100k duplicated pairs)     |
 | tac_lines     | `byte_lines` reversed + join             |

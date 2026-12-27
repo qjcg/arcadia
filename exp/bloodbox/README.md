@@ -30,7 +30,7 @@ Text and filters:
 | `cut`     | Fields/chars by list (`-d`, `-f`, `-c`)|
 | `echo`    | Print arguments (`-n`, `-e` escapes)  |
 | `expr`    | Evaluate expressions, BRE `:` match   |
-| `grep`    | BRE search, `-E` ERE, `-F` fixed      |
+| `grep`    | BRE search, `-r`, `-o`, context       |
 | `head`    | First N lines/bytes (`-n`, `-c`)      |
 | `hexdump` | Offset/hex/ASCII dump (like `xxd`)    |
 | `printf`  | C-style formatted printing            |

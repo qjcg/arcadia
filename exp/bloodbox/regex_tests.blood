@@ -94,3 +94,83 @@ test "sed.Main.Dash E regex groups whole-match address and global" {
         assert out_text(bre_bounds) == "Xa\n"
     }
 }
+
+test "grep.Main.Fidelity batch -o -m -w -x context -e -f -l -r -H -s" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let only_fixed = run_applet(
+            "grep", ["-Fo", "l"], .Some(std.bytes.of_str("hello\nworld\n")),
+        )
+        assert only_fixed.code == 0u8
+        assert out_text(only_fixed) == "l\nl\n"
+        let only_re = run_applet(
+            "grep", ["-Eo", "[0-9]+"], .Some(std.bytes.of_str("a12 b3\n")),
+        )
+        assert out_text(only_re) == "12\n3\n"
+        let only_inv = run_applet(
+            "grep", ["-Fvo", "x"], .Some(std.bytes.of_str("axb\ncde\n")),
+        )
+        assert only_inv.code == 0u8
+        assert out_text(only_inv) == ""
+        let maxed = run_applet(
+            "grep", ["-m1", "M"], .Some(std.bytes.of_str("M1\nx\nM2\n")),
+        )
+        assert out_text(maxed) == "M1\n"
+        let maxed_ctx = run_applet(
+            "grep", ["-m1", "-A1", "M"],
+            .Some(std.bytes.of_str("M1\nc1\nM2\nc2\n")),
+        )
+        assert out_text(maxed_ctx) == "M1\nc1\n"
+        let worded = run_applet(
+            "grep", ["-Fw", "cat"],
+            .Some(std.bytes.of_str("cat\ncats\nconcatenate\n")),
+        )
+        assert out_text(worded) == "cat\n"
+        let whole = run_applet(
+            "grep", ["-Fx", "a.c"],
+            .Some(std.bytes.of_str("abc\na.c\n")),
+        )
+        assert out_text(whole) == "a.c\n"
+        let multi_pat = run_applet(
+            "grep", ["-e", "foo", "-e", "bar"],
+            .Some(std.bytes.of_str("xfoo\nybar\nbaz\n")),
+        )
+        assert out_text(multi_pat) == "xfoo\nybar\n"
+        std.sys.write_text("/pats.txt", "foo\nbar\n")?
+        let file_pat = run_applet(
+            "grep", ["-f", "/pats.txt"],
+            .Some(std.bytes.of_str("xfoo\nybar\nbaz\n")),
+        )
+        assert out_text(file_pat) == "xfoo\nybar\n"
+        std.sys.write_text("/ctx.txt", "1\n2\nMATCH\n4\n5\n6\nMATCH\n8\n")?
+        let ctx = run_applet(
+            "grep", ["-n", "-B1", "-A1", "MATCH", "/ctx.txt"], .None,
+        )
+        assert out_text(ctx) ==
+            "2-2\n3:MATCH\n4-4\n--\n6-6\n7:MATCH\n8-8\n"
+        std.sys.write_text("/a.txt", "has x\n")?
+        std.sys.write_text("/b.txt", "nope\n")?
+        let list_with = run_applet("grep", ["-l", "x", "/a.txt", "/b.txt"], .None)
+        assert out_text(list_with) == "/a.txt\n"
+        let list_without = run_applet("grep", ["-L", "x", "/a.txt", "/b.txt"], .None)
+        assert out_text(list_without) == "/b.txt\n"
+        let list_stdin = run_applet(
+            "grep", ["-l", "x"], .Some(std.bytes.of_str("x\n")),
+        )
+        assert out_text(list_stdin) == "(standard input)\n"
+        let forced_h = run_applet("grep", ["-H", "x", "/a.txt"], .None)
+        assert out_text(forced_h) == "/a.txt:has x\n"
+        let suppressed = run_applet(
+            "grep", ["-s", "x", "/nope", "/a.txt"], .None,
+        )
+        assert suppressed.code == 2u8
+        assert suppressed.err == ""
+        assert out_text(suppressed) == "/a.txt:has x\n"
+        std.sys.Fs.make_dir_all("/tree/sub")?
+        std.sys.write_text("/tree/one.txt", "needle here\n")?
+        std.sys.write_text("/tree/sub/two.txt", "needle there\n")?
+        let recursed = run_applet("grep", ["-r", "needle", "/tree"], .None)
+        assert recursed.code == 0u8
+        assert out_text(recursed).contains("/tree/one.txt:needle here\n")
+        assert out_text(recursed).contains("/tree/sub/two.txt:needle there\n")
+    }
+}

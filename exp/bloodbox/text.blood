@@ -649,51 +649,375 @@ priv fn grep_text(
     (out, selected)
 }
 
-/// `grep` with a fixed-string pattern over raw bytes: the
-/// selected lines (bytes untouched) and how many were
-/// selected (after `-v` inversion).
-priv fn grep_bytes(
-    data: Vec<u8>, pattern: Vec<u8>, ignore_case: bool, invert: bool,
-    name_prefix: Vec<u8>, numbered: bool,
-) -> (Vec<u8>, u64) {
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let selected: u64 = 0
-    let pat: Vec<u8> = if ignore_case { lower_bytes(pattern) } else { pattern }
-    let lineno: u64 = 0
-    for range in byte_line_ranges(data) {
-        lineno += 1u64
-        let hit: bool = if ignore_case {
-            bytes_contains(
-                lower_bytes(data.slice(range.0, range.1)).view_of(),
-                pat.view_of(),
-            )
-        } else {
-            bytes_contains(data[range.0..range.1], pat.view_of())
+/// The parsed grep option set (see `applet_grep`).
+priv struct GrepPlan {
+    pub ignore_case: bool,
+    pub invert: bool,
+    pub count_only: bool,
+    pub numbered: bool,
+    pub quiet: bool,
+    pub only_matching: bool,
+    pub word: bool,
+    pub whole_line: bool,
+    pub max_count: u64,
+    pub have_max: bool,
+    pub after_ctx: u64,
+    pub before_ctx: u64,
+    pub list_with: bool,
+    pub list_without: bool,
+}
+
+/// Whether `b` is an ASCII word byte.
+priv fn grep_word_byte(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') ||
+        (b >= '0' && b <= '9') || b == '_'
+}
+
+/// First occurrence of `needle` in `hay` at or after
+/// `from`, as a (start, end) span.
+priv fn bytes_find_from(
+    hay: [u8], needle: [u8], from: u64,
+) -> Option<(u64, u64)> {
+    if needle.is_empty() {
+        if from <= hay.len() {
+            return .Some((from, from))
         }
-        if hit != invert {
-            selected += 1u64
-            out.push_bytes(name_prefix.view_of())
-            if numbered {
-                out.push_bytes(std.bytes.of_str("$lineno:").view_of())
+        return .None
+    }
+    if needle.len() > hay.len() { return .None }
+    let at: u64 = from
+    while at + needle.len() <= hay.len() {
+        let k: u64 = 0
+        let hit: bool = true
+        while k < needle.len() {
+            if hay[at + k] != needle[k] { hit = false }
+            k += 1u64
+        }
+        if hit { return .Some((at, at + needle.len())) }
+        at += 1u64
+    }
+    .None
+}
+
+/// First whole-word occurrence of `needle` at/after `from`.
+priv fn fixed_bounded_from(
+    hay: [u8], needle: [u8], from: u64,
+) -> Option<(u64, u64)> {
+    let at: u64 = from
+    loop {
+        match bytes_find_from(hay, needle, at) {
+            .Some(span) => {
+                let before_ok: bool = span.0 == 0u64 ||
+                    !grep_word_byte(hay[span.0 - 1u64])
+                let after_ok: bool = span.1 >= hay.len() ||
+                    !grep_word_byte(hay[span.1])
+                if before_ok && after_ok {
+                    return .Some(span)
+                }
+                at = span.0 + 1u64
             }
-            out.push_bytes(data[range.0..range.1])
-            out.push_byte('\n')
+            .None => return .None,
         }
     }
-    (std.bytes.Bytes.into_vec(move out), selected)
+}
+
+/// Whether fixed patterns match `line` (whole-line, word,
+/// or plain containment per flags).
+priv fn grep_fixed_hit(
+    line: [u8], pats: Vec<Vec<u8>>, word: bool, whole_line: bool,
+) -> bool {
+    let pi: u64 = 0
+    while pi < pats.len() {
+        let pat: [u8] = pats[pi].view_of()
+        let hit: bool = if whole_line {
+            cmp_bytes(line, pat) == .Equal
+        } else if word {
+            fixed_bounded_from(line, pat, 0).is_some()
+        } else {
+            bytes_contains(line, pat)
+        }
+        if hit { return true }
+        pi += 1u64
+    }
+    false
+}
+
+/// All non-overlapping fixed-pattern match spans in `line`
+/// (leftmost first; empty matches advance one byte).
+priv fn grep_fixed_spans(
+    line: [u8], pats: Vec<Vec<u8>>, word: bool,
+) -> Vec<(u64, u64)> {
+    let spans: Vec<(u64, u64)> = []
+    let pos: u64 = 0
+    loop {
+        let best: Option<(u64, u64)> = .None
+        let pi: u64 = 0
+        while pi < pats.len() {
+            let cand: Option<(u64, u64)> = if word {
+                fixed_bounded_from(line, pats[pi].view_of(), pos)
+            } else {
+                bytes_find_from(line, pats[pi].view_of(), pos)
+            }
+            match cand {
+                .Some(span) => {
+                    match best {
+                        .Some(cur_best) => {
+                            if span.0 < cur_best.0 ||
+                                (span.0 == cur_best.0 && span.1 > cur_best.1)
+                            {
+                                best = .Some(span)
+                            }
+                        }
+                        .None => best = .Some(span),
+                    }
+                }
+                .None => (),
+            }
+            pi += 1u64
+        }
+        match best {
+            .Some(span) => {
+                spans.push(span)
+                if span.1 > span.0 {
+                    pos = span.1
+                } else {
+                    pos = span.1 + 1u64
+                }
+                if pos > line.len() {
+                    break
+                }
+            }
+            .None => break,
+        }
+    }
+    spans
+}
+
+/// Span ordering for merging matcher outputs: by start,
+/// then longest first.
+priv fn grep_span_cmp(a: (u64, u64), b: (u64, u64)) -> Ordering {
+    if a.0 != b.0 {
+        return a.0.cmp(b.0)
+    }
+    b.1.cmp(a.1)
+}
+
+/// All non-overlapping regex match spans in `line` across
+/// `matchers` (merged leftmost-first; empty matches at a
+/// previous match end are suppressed).
+priv fn grep_re_spans(
+    line: [u8], matchers: Vec<regex.Matcher>,
+) -> Vec<(u64, u64)> {
+    let all: Vec<(u64, u64)> = []
+    let mi: u64 = 0
+    while mi < matchers.len() {
+        let found: Vec<regex.Span> = regex.find_all_bytes(matchers[mi], line)
+        let si: u64 = 0
+        while si < found.len() {
+            all.push((found[si].lo, found[si].hi))
+            si += 1u64
+        }
+        mi += 1u64
+    }
+    all.sort_by { a, b => grep_span_cmp(a, b) }
+    let out: Vec<(u64, u64)> = []
+    let last_end: u64 = 0
+    let have_last: bool = false
+    let i: u64 = 0
+    while i < all.len() {
+        let span: (u64, u64) = all[i]
+        let keep: bool = if !have_last {
+            true
+        } else if span.0 > last_end {
+            true
+        } else if span.0 == last_end && span.1 > span.0 {
+            true
+        } else {
+            false
+        }
+        if keep {
+            out.push(span)
+            last_end = span.1
+            have_last = true
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Whether regex `matchers` match `line` (whole-line span
+/// required when `whole_line`).
+priv fn grep_re_hit(
+    line: [u8], matchers: Vec<regex.Matcher>, whole_line: bool,
+) -> bool {
+    let mi: u64 = 0
+    while mi < matchers.len() {
+        let hit: bool = if whole_line {
+            match regex.find_bytes(matchers[mi], line) {
+                .Some(s) => s.lo == 0u64 && s.hi == line.len(),
+                .None => false,
+            }
+        } else {
+            regex.is_match_bytes(matchers[mi], line)
+        }
+        if hit { return true }
+        mi += 1u64
+    }
+    false
+}
+
+/// Applies inversion and the `-m` cutoff to raw per-line
+/// hits: (effective selection, selected count).
+priv fn grep_effective(
+    matched: Vec<bool>, plan: GrepPlan,
+) -> (Vec<bool>, u64) {
+    let effective: Vec<bool> = []
+    let selected: u64 = 0
+    let i: u64 = 0
+    while i < matched.len() {
+        let sel: bool = matched[i] != plan.invert
+        if sel && (!plan.have_max || selected < plan.max_count) {
+            effective.push(true)
+            selected += 1u64
+        } else {
+            effective.push(false)
+        }
+        i += 1u64
+    }
+    (effective, selected)
+}
+
+/// One output line prefix: `[label:] [lineno:]`, with `-`
+/// separators for context lines (GNU format).
+priv fn grep_prefix(
+    label: str, show_filename: bool, numbered: bool, lineno: u64,
+    matched_line: bool,
+) -> Vec<u8> {
+    let sep: str = if matched_line { ":" } else { "-" }
+    let p: str = ""
+    if show_filename && !label.is_empty() {
+        p.push(label)
+        p.push(sep)
+    }
+    if numbered {
+        p.push("$lineno")
+        p.push(sep)
+    }
+    std.bytes.of_str(p)
+}
+
+/// Emits selected lines (or `-o` spans, or context windows)
+/// for one source. `spans_all[i]` is used only under `-o`.
+priv fn grep_emit_lines(
+    data: Vec<u8>, ranges: Vec<(u64, u64)>, label: str,
+    show_filename: bool, plan: GrepPlan, effective: Vec<bool>,
+    spans_all: Vec<Vec<(u64, u64)>>,
+) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    if plan.only_matching {
+        let i: u64 = 0
+        while i < ranges.len() {
+            if effective[i] {
+                let spans: Vec<(u64, u64)> = spans_all[i].clone()
+                let si: u64 = 0
+                while si < spans.len() {
+                    let prefix: Vec<u8> = grep_prefix(
+                        label, show_filename, plan.numbered, i + 1u64, true,
+                    )
+                    out.push_bytes(prefix.view_of())
+                    out.push_bytes(
+                        data[ranges[i].0 + spans[si].0..ranges[i].0 + spans[si].1],
+                    )
+                    out.push_byte('\n')
+                    si += 1u64
+                }
+            }
+            i += 1u64
+        }
+        return std.bytes.Bytes.into_vec(move out)
+    }
+    if plan.after_ctx == 0u64 && plan.before_ctx == 0u64 {
+        let i: u64 = 0
+        while i < ranges.len() {
+            if effective[i] {
+                let prefix: Vec<u8> = grep_prefix(
+                    label, show_filename, plan.numbered, i + 1u64, true,
+                )
+                out.push_bytes(prefix.view_of())
+                out.push_bytes(data[ranges[i].0..ranges[i].1])
+                out.push_byte('\n')
+            }
+            i += 1u64
+        }
+        return std.bytes.Bytes.into_vec(move out)
+    }
+    let print_flags: Vec<bool> = []
+    let fi: u64 = 0
+    while fi < ranges.len() {
+        print_flags.push(false)
+        fi += 1u64
+    }
+    let mi: u64 = 0
+    while mi < ranges.len() {
+        if effective[mi] {
+            let lo: u64 = if mi >= plan.before_ctx {
+                mi - plan.before_ctx
+            } else {
+                0
+            }
+            let hi: u64 = if mi + plan.after_ctx < ranges.len() {
+                mi + plan.after_ctx
+            } else {
+                ranges.len() - 1u64
+            }
+            let j: u64 = lo
+            while j <= hi {
+                print_flags[j] = true
+                j += 1u64
+            }
+        }
+        mi += 1u64
+    }
+    let prev_printed: bool = false
+    let prev_idx: u64 = 0
+    let ci: u64 = 0
+    while ci < ranges.len() {
+        if print_flags[ci] {
+            if prev_printed && ci > prev_idx + 1u64 {
+                out.push_bytes(std.bytes.of_str("--\n").view_of())
+            }
+            let prefix: Vec<u8> = grep_prefix(
+                label, show_filename, plan.numbered, ci + 1u64, effective[ci],
+            )
+            out.push_bytes(prefix.view_of())
+            out.push_bytes(data[ranges[ci].0..ranges[ci].1])
+            out.push_byte('\n')
+            prev_printed = true
+            prev_idx = ci
+        }
+        ci += 1u64
+    }
+    std.bytes.Bytes.into_vec(move out)
 }
 
 /// Compiles a POSIX pattern in `dialect` (leftmost-longest
-/// spans) via the `regex` package, or returns the refusal
-/// reason.
-priv fn compile_re(
-    pattern: str, dialect: regex.Dialect,
+/// spans; `word` wraps whole-word boundaries) via the
+/// `regex` package, or returns the refusal reason.
+priv fn compile_re_word(
+    pattern: str, dialect: regex.Dialect, word: bool,
 ) -> Result<regex.Matcher, str> {
     try {
-        .Ok(regex.Matcher.compile(pattern, dialect: dialect, longest: true)?)
+        .Ok(regex.Matcher.compile(pattern, dialect: dialect, longest: true, word: word)?)
     } catch {
         regex.Refused { why, .. } => .Err(why),
     }
+}
+
+/// Compiles a POSIX pattern in `dialect` (see above).
+priv fn compile_re(
+    pattern: str, dialect: regex.Dialect,
+) -> Result<regex.Matcher, str> {
+    compile_re_word(pattern, dialect, false)
 }
 
 /// Compiles a POSIX ERE pattern (see `compile_re`).
@@ -701,37 +1025,50 @@ priv fn compile_ere(pattern: str) -> Result<regex.Matcher, str> {
     compile_re(pattern, .PosixEre)
 }
 
-/// `grep -E` over raw bytes with a compiled matcher: the
-/// selected lines and how many were selected (after `-v`
-/// inversion). The pattern is pre-folded when `ignore_case`
-/// (POSIX ERE has no `(?i)`), and lines fold ASCII-wise.
-priv fn grep_re_bytes(
-    data: Vec<u8>, matcher: regex.Matcher, ignore_case: bool,
-    invert: bool, name_prefix: Vec<u8>, numbered: bool,
-) -> (Vec<u8>, u64) {
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let selected: u64 = 0
-    let lineno: u64 = 0
-    for range in byte_line_ranges(data) {
-        lineno += 1u64
-        let hit: bool = if ignore_case {
-            regex.is_match_bytes(
-                matcher, lower_bytes(data.slice(range.0, range.1)).view_of(),
-            )
-        } else {
-            regex.is_match_bytes(matcher, data[range.0..range.1])
-        }
-        if hit != invert {
-            selected += 1u64
-            out.push_bytes(name_prefix.view_of())
-            if numbered {
-                out.push_bytes(std.bytes.of_str("$lineno:").view_of())
-            }
-            out.push_bytes(data[range.0..range.1])
-            out.push_byte('\n')
-        }
+/// Collects grep source files under `path` for `-r`
+/// recursion (symlinks followed to directories only with
+/// `follow`, i.e. `-R`).
+priv fn grep_collect_files(
+    path: str, follow: bool, depth: u64, mut acc: Vec<str>,
+) -> Result<(), str> needs { std.sys.Fs } {
+    if depth > MAX_TREE_DEPTH {
+        return .Err("grep: maximum depth exceeded")
     }
-    (std.bytes.Bytes.into_vec(move out), selected)
+    let st: std.sys.Stat = match stat_or(path) {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    }
+    let eff_kind: std.sys.FileKind = if follow {
+        match follow_stat(path) {
+            .Some(s2) => s2.kind,
+            .None => st.kind,
+        }
+    } else {
+        st.kind
+    }
+    if eff_kind == std.sys.FileKind.Dir {
+        let entries_res: Result<Vec<std.sys.DirEntry>, str> = try {
+            .Ok(std.sys.Fs.list(path)?)
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+        let entries: Vec<std.sys.DirEntry> = match entries_res {
+            .Ok(list) => list,
+            .Err(e) => return .Err(e),
+        }
+        let idx: u64 = 0
+        while idx < entries.len() {
+            let child: str = std.path.join(path, entries[idx].name.clone())
+            match grep_collect_files(child, follow, depth + 1u64, mut acc) {
+                .Ok(()) => (),
+                .Err(e) => return .Err(e),
+            }
+            idx += 1u64
+        }
+        return .Ok(())
+    }
+    acc.push(path.clone())
+    .Ok(())
 }
 
 /// One sed substitution on one line; reports whether it hit.
@@ -2167,49 +2504,136 @@ needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-/// `grep [-ivcnqEF] PATTERN [FILE...]`: POSIX BRE by
+/// `grep [OPTIONS] PATTERN [FILE...]`: POSIX BRE by
 /// default, ERE with `-E`, fixed-string with `-F` (last of
-/// `-E`/`-F` wins).
+/// `-E`/`-F` wins). `-r`/`-R` recurse, `-o` matched parts,
+/// `-m` max matches, `-w`/`-x` word/whole-line, `-A`/`-B`/
+/// `-C` context (GNU extension; BusyBox lacks it), `-l`/
+/// `-L` list files, `-e`/`-f` pattern sources, `-H`/`-h`
+/// filename prefix control, `-s` suppress open errors.
 priv fn applet_grep(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Stdio } {
-    let ignore_case: bool = false
-    let invert: bool = false
-    let count_only: bool = false
-    let numbered: bool = false
-    let quiet: bool = false
+    let plan: GrepPlan = GrepPlan {
+        ignore_case: false,
+        invert: false,
+        count_only: false,
+        numbered: false,
+        quiet: false,
+        only_matching: false,
+        word: false,
+        whole_line: false,
+        max_count: 0,
+        have_max: false,
+        after_ctx: 0,
+        before_ctx: 0,
+        list_with: false,
+        list_without: false,
+    }
     let ere_mode: bool = false
     let fixed_mode: bool = false
+    let recurse: bool = false
+    let follow_links: bool = false
+    let suppress_errors: bool = false
+    let filename_mode: u64 = 0
+    let pat_texts: Vec<str> = []
+    let pat_files: Vec<str> = []
     let positionals: Vec<str> = []
     let stop_flags: bool = false
     let i: u64 = 0
     while i < args.len() {
         let a: str = args[i].clone()
+        let flags_open: bool = !stop_flags && positionals.is_empty()
         if !stop_flags && a == "--" {
             stop_flags = true
-        } else if !stop_flags && positionals.is_empty() &&
-            a.starts_with("-") && a != "-" && a.len() > 1u64 && a.byte(1) != '-'
+        } else if flags_open && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && a.byte(1) != '-'
         {
             let flag_bytes: [u8] = a
             let k: u64 = 1
             let bad: bool = false
-            while k < flag_bytes.len() {
+            let stop_cluster: bool = false
+            while k < flag_bytes.len() && !stop_cluster {
                 let f: u8 = flag_bytes[k]
+                let fstr: str = delim_str(f)
                 if f == 'i' {
-                    ignore_case = true
+                    plan.ignore_case = true
                 } else if f == 'v' {
-                    invert = true
+                    plan.invert = true
                 } else if f == 'c' {
-                    count_only = true
+                    plan.count_only = true
                 } else if f == 'n' {
-                    numbered = true
+                    plan.numbered = true
                 } else if f == 'q' {
-                    quiet = true
+                    plan.quiet = true
+                } else if f == 'o' {
+                    plan.only_matching = true
+                } else if f == 'w' {
+                    plan.word = true
+                } else if f == 'x' {
+                    plan.whole_line = true
+                } else if f == 'l' {
+                    plan.list_with = true
+                } else if f == 'L' {
+                    plan.list_without = true
+                } else if f == 's' {
+                    suppress_errors = true
+                } else if f == 'r' {
+                    recurse = true
+                } else if f == 'R' {
+                    recurse = true
+                    follow_links = true
+                } else if f == 'H' {
+                    filename_mode = 1
+                } else if f == 'h' {
+                    filename_mode = 2
                 } else if f == 'E' {
                     ere_mode = true
                     fixed_mode = false
                 } else if f == 'F' {
                     fixed_mode = true
                     ere_mode = false
+                } else if f == 'm' || f == 'A' || f == 'B' || f == 'C' ||
+                    f == 'e' || f == 'f'
+                {
+                    let value: str = ""
+                    if k + 1u64 < flag_bytes.len() {
+                        value = a[k + 1u64..].clone()
+                    } else {
+                        i += 1u64
+                        if i >= args.len() {
+                            return usage_err(
+                                "grep", "option requires an argument: '-$fstr'",
+                            )
+                        }
+                        value = args[i].clone()
+                    }
+                    if f == 'e' {
+                        pat_texts.push(value)
+                    } else if f == 'f' {
+                        pat_files.push(value)
+                    } else {
+                        match parse_u64_opt(value.clone()) {
+                            .Some(v) => {
+                                if f == 'm' {
+                                    plan.max_count = v
+                                    plan.have_max = true
+                                } else if f == 'A' {
+                                    plan.after_ctx = v
+                                } else if f == 'B' {
+                                    plan.before_ctx = v
+                                } else {
+                                    plan.after_ctx = v
+                                    plan.before_ctx = v
+                                }
+                            }
+                            .None => {
+                                return usage_err(
+                                    "grep", "invalid number '$value'",
+                                )
+                            }
+                        }
+                    }
+                    stop_cluster = true
                 } else {
                     bad = true
                 }
@@ -2223,64 +2647,175 @@ needs { std.sys.Fs, std.sys.Stdio } {
         }
         i += 1u64
     }
-    if positionals.is_empty() {
-        return usage_err("grep", "missing pattern")
-    }
-    let pattern_text: str = positionals[0].clone()
-    let pattern: Vec<u8> = std.bytes.of_str(pattern_text)
-    let files: Vec<str> = positionals.slice(1, positionals.len())
-    let compiled: Option<regex.Matcher> = .None
-    if !fixed_mode {
-        let pat_str: str = if ignore_case {
-            ascii_lower(pattern_text)
-        } else {
-            pattern_text
+    let files: Vec<str> = []
+    if pat_texts.is_empty() && pat_files.is_empty() {
+        if positionals.is_empty() {
+            return usage_err("grep", "missing pattern")
         }
-        let dialect: regex.Dialect = if ere_mode { .PosixEre } else { .PosixBre }
-        match compile_re(pat_str, dialect) {
-            .Ok(m) => compiled = .Some(m),
+        pat_texts.push(positionals[0].clone())
+        files = positionals.slice(1, positionals.len())
+    } else {
+        files = positionals.clone()
+    }
+    let have_files: bool = !files.is_empty()
+    let pfi: u64 = 0
+    while pfi < pat_files.len() {
+        match slurp_text([pat_files[pfi].clone()], supplied) {
+            .Ok(ptext) => {
+                for pline in ptext.lines() {
+                    pat_texts.push(pline.clone())
+                }
+            }
             .Err(e) => return err_out(2, "bloodbox: grep: $e\n"),
         }
+        pfi += 1u64
     }
-    let sources: Vec<str> = if files.is_empty() { ["-"] } else { files }
-    let multi: bool = sources.len() > 1u64 && !files.is_empty()
-    let have_files: bool = !files.is_empty()
-    let out: Vec<u8> = []
+    let fixed_pats: Vec<Vec<u8>> = []
+    let matchers: Vec<regex.Matcher> = []
+    if fixed_mode {
+        let pi2: u64 = 0
+        while pi2 < pat_texts.len() {
+            let raw: Vec<u8> = std.bytes.of_str(pat_texts[pi2].clone())
+            if plan.ignore_case {
+                fixed_pats.push(lower_bytes(raw))
+            } else {
+                fixed_pats.push(raw)
+            }
+            pi2 += 1u64
+        }
+    } else {
+        let dialect: regex.Dialect = if ere_mode { .PosixEre } else { .PosixBre }
+        let pi3: u64 = 0
+        while pi3 < pat_texts.len() {
+            let pat_str: str = if plan.ignore_case {
+                ascii_lower(pat_texts[pi3])
+            } else {
+                pat_texts[pi3].clone()
+            }
+            match compile_re_word(pat_str, dialect, plan.word) {
+                .Ok(m) => matchers.push(m),
+                .Err(e) => return err_out(2, "bloodbox: grep: $e\n"),
+            }
+            pi3 += 1u64
+        }
+    }
     let err_text: str = ""
-    let any_selected: bool = false
     let had_error: bool = false
+    let sources: Vec<str> = []
+    if recurse && have_files {
+        let oi: u64 = 0
+        while oi < files.len() {
+            let op: str = files[oi].clone()
+            if op == "-" {
+                sources.push(op)
+            } else {
+                match grep_collect_files(op, follow_links, 0, mut sources) {
+                    .Ok(()) => (),
+                    .Err(e) => {
+                        had_error = true
+                        if !suppress_errors {
+                            err_text.push("bloodbox: grep: $e\n")
+                        }
+                    }
+                }
+            }
+            oi += 1u64
+        }
+    } else if have_files {
+        sources = files.clone()
+    } else {
+        sources.push("-")
+    }
+    let show_filename: bool = if filename_mode == 1u64 {
+        true
+    } else if filename_mode == 2u64 {
+        false
+    } else {
+        sources.len() > 1u64 || recurse
+    }
+    let out: Vec<u8> = []
+    let any_selected: bool = false
     let idx: u64 = 0
     while idx < sources.len() {
         let path: str = sources[idx].clone()
         match slurp_input([path.clone()], supplied) {
             .Ok(data) => {
-                let name_prefix: Vec<u8> = if multi {
-                    std.bytes.of_str("$path:")
-                } else {
-                    []
-                }
-                let got: (Vec<u8>, u64) = match compiled {
-                    .Some(m) => grep_re_bytes(
-                        data, m, ignore_case, invert, name_prefix, numbered,
-                    ),
-                    .None => grep_bytes(
-                        data, pattern, ignore_case, invert, name_prefix, numbered,
-                    ),
-                }
-                if got.1 > 0u64 { any_selected = true }
-                if count_only && !quiet {
-                    if have_files {
-                        out.append_move(std.bytes.of_str("$path:${got.1}\n"))
+                let ranges: Vec<(u64, u64)> = byte_line_ranges(data)
+                let matched: Vec<bool> = []
+                let spans_all: Vec<Vec<(u64, u64)>> = []
+                let li: u64 = 0
+                while li < ranges.len() {
+                    let range: (u64, u64) = ranges[li]
+                    let folded: Vec<u8> = if plan.ignore_case {
+                        lower_bytes(data.slice(range.0, range.1))
                     } else {
-                        out.append_move(std.bytes.of_str("${got.1}\n"))
+                        []
                     }
-                } else if !quiet {
-                    out.append_move(got.0)
+                    let hay: [u8] = if plan.ignore_case {
+                        folded.view_of()
+                    } else {
+                        data[range.0..range.1]
+                    }
+                    let raw_hit: bool = if fixed_mode {
+                        grep_fixed_hit(hay, fixed_pats, plan.word, plan.whole_line)
+                    } else {
+                        grep_re_hit(hay, matchers, plan.whole_line)
+                    }
+                    matched.push(raw_hit)
+                    if plan.only_matching && raw_hit {
+                        if fixed_mode {
+                            spans_all.push(grep_fixed_spans(
+                                hay, fixed_pats, plan.word,
+                            ))
+                        } else {
+                            spans_all.push(grep_re_spans(hay, matchers))
+                        }
+                    } else {
+                        spans_all.push([])
+                    }
+                    li += 1u64
+                }
+                let eff: (Vec<bool>, u64) = grep_effective(matched, plan)
+                let effective: Vec<bool> = eff.0
+                let selected: u64 = eff.1
+                if selected > 0u64 { any_selected = true }
+                let display_label: str = if path == "-" {
+                    "(standard input)".clone()
+                } else {
+                    path.clone()
+                }
+                if plan.quiet {
+                } else if plan.list_with {
+                    if selected > 0u64 {
+                        out.append_move(std.bytes.of_str("$display_label\n"))
+                    }
+                } else if plan.list_without {
+                    if selected == 0u64 {
+                        out.append_move(std.bytes.of_str("$display_label\n"))
+                    }
+                } else if plan.count_only {
+                    if have_files {
+                        out.append_move(std.bytes.of_str("$path:$selected\n"))
+                    } else {
+                        out.append_move(std.bytes.of_str("$selected\n"))
+                    }
+                } else {
+                    let prefix_label: str = if path == "-" {
+                        "".clone()
+                    } else {
+                        path.clone()
+                    }
+                    out.append_move(grep_emit_lines(
+                        data, ranges, prefix_label, show_filename, plan,
+                        effective, spans_all,
+                    ))
                 }
             }
             .Err(e) => {
                 had_error = true
-                err_text.push("bloodbox: grep: $e\n")
+                if !suppress_errors {
+                    err_text.push("bloodbox: grep: $e\n")
+                }
             }
         }
         idx += 1u64

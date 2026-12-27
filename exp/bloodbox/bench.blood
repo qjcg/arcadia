@@ -87,29 +87,42 @@ pub fn bench_cat_numbered(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// Fixed-string `grep_bytes` over 1M lines (rare needle).
+/// Fixed-string hit scan (`grep_fixed_hit`) over 1M lines.
 pub fn bench_grep_fixed(mut b: std.perf.Bencher) -> u64 {
     let data: Vec<u8> = bench_lines_text(1000000)
-    let needle: Vec<u8> = std.bytes.of_str("line999983")
+    let ranges: Vec<(u64, u64)> = byte_line_ranges(data)
+    let pats: Vec<Vec<u8>> = [std.bytes.of_str("line999983")]
     let acc: u64 = 0
     while b.step() {
-        let got: (Vec<u8>, u64) = grep_bytes(data, needle, false, false, [], false)
-        acc = acc.wrapping_add(got.0.len() + got.1)
+        let ri: u64 = 0
+        while ri < ranges.len() {
+            if grep_fixed_hit(data[ranges[ri].0..ranges[ri].1], pats, false, false) {
+                acc = acc.wrapping_add(1u64)
+            }
+            ri += 1u64
+        }
     }
     acc
 }
 
-/// Regex `grep_re_bytes` (compiled ERE) over 1M lines.
+/// Regex hit scan (`grep_re_hit`, compiled ERE) over 1M lines.
 pub fn bench_grep_regex(mut b: std.perf.Bencher) -> u64 {
     let data: Vec<u8> = bench_lines_text(1000000)
+    let ranges: Vec<(u64, u64)> = byte_line_ranges(data)
     let matcher: regex.Matcher = match compile_ere("^line99[0-9]+$") {
         .Ok(m) => m,
         .Err(_) => return 0u64,
     }
+    let matchers: Vec<regex.Matcher> = [matcher]
     let acc: u64 = 0
     while b.step() {
-        let got: (Vec<u8>, u64) = grep_re_bytes(data, matcher, false, false, [], false)
-        acc = acc.wrapping_add(got.0.len() + got.1)
+        let ri: u64 = 0
+        while ri < ranges.len() {
+            if grep_re_hit(data[ranges[ri].0..ranges[ri].1], matchers, false) {
+                acc = acc.wrapping_add(1u64)
+            }
+            ri += 1u64
+        }
     }
     acc
 }
