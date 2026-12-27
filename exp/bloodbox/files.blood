@@ -2082,3 +2082,783 @@ needs { std.sys.Fs } {
     let code: u8 = if had_error { 1 } else { 0 }
     Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
+
+/// Resizes one file to `size` bytes (zero-extended); with
+/// `no_create`, missing files are left alone.
+priv fn truncate_one(
+    path: str, size: u64, no_create: bool,
+) -> Result<(), str> needs { std.sys.Fs } {
+    if fs_is_dir(path) {
+        return .Err("$path: Is a directory")
+    }
+    if !fs_exists(path) {
+        if no_create { return .Ok(()) }
+        let fresh: Vec<u8> = []
+        fresh.resize_u8(size, 0)
+        return write_bytes_or(path, fresh)
+    }
+    let data: Vec<u8> = match read_file_as_bytes(path) {
+        .Ok(d) => d,
+        .Err(e) => return .Err(e),
+    }
+    let resized: Vec<u8> = if size < data.len() {
+        data.slice(0, size)
+    } else {
+        let grown: Vec<u8> = data
+        grown.resize_u8(size, 0)
+        grown
+    }
+    write_bytes_or(path, resized)
+}
+
+/// `truncate [-c] -s SIZE FILE...` (absolute SIZE with
+/// optional K/M/G suffix; sparse files are materialized
+/// with zeros, unlike busybox's ftruncate).
+priv fn applet_truncate(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let no_create: bool = false
+    let have_size: bool = false
+    let size: u64 = 0
+    let files: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-c" {
+            no_create = true
+        } else if !stop_flags && a == "-s" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("truncate", "option requires an argument: '-s'")
+            }
+            match parse_size_with_suffix(args[i].clone()) {
+                .Some(v) => {
+                    size = v
+                    have_size = true
+                }
+                .None => return usage_err("truncate", "invalid number '${args[i]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-s") && a.len() > 2u64 {
+            match parse_size_with_suffix(a[2..].clone()) {
+                .Some(v) => {
+                    size = v
+                    have_size = true
+                }
+                .None => return usage_err("truncate", "invalid number '${a[2..]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && files.is_empty()
+        {
+            return usage_err("truncate", "unknown option '$a'")
+        } else {
+            files.push(a)
+        }
+        i += 1u64
+    }
+    if !have_size {
+        return usage_err("truncate", "missing -s SIZE")
+    }
+    if files.is_empty() {
+        return usage_err("truncate", "missing file operand")
+    }
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < files.len() {
+        let path: str = files[idx].clone()
+        match truncate_one(path, size, no_create) {
+            .Ok(()) => (),
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: truncate: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out: [], err: err_text }
+}
+
+/// The components of `path` split on `/` (empties dropped).
+priv fn path_components(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let bytes: [u8] = path
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= bytes.len() {
+        if i == bytes.len() || bytes[i] == '/' {
+            if i > start {
+                out.push(path[start..i].clone())
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// The absolute working directory (`Fs.resolve`, else
+/// `$PWD`, else `.`).
+priv fn cwd_absolute() -> str needs { std.sys.Fs, std.sys.Env } {
+    let resolved: Option<str> = try { .Some(std.sys.Fs.resolve("."))? } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match resolved {
+        .Some(p) => {
+            if p.starts_with("/") {
+                p
+            } else {
+                std.sys.Env.var("PWD") ?? p
+            }
+        }
+        .None => std.sys.Env.var("PWD") ?? ".",
+    }
+}
+
+/// Folds `parts` onto `base`, splicing symlink targets;
+/// `strict` rejects missing intermediate components.
+/// `.None` on cycles (depth cap) or strict misses.
+priv fn resolve_components(
+    base: str, parts: Vec<str>, strict: bool, depth: u64,
+) -> Option<str> needs { std.sys.Fs } {
+    if depth > 40u64 { return .None }
+    let cur: str = base.clone()
+    let i: u64 = 0
+    while i < parts.len() {
+        let part: str = parts[i].clone()
+        if part == "." {
+            i += 1u64
+            continue
+        }
+        if part == ".." {
+            match parent_opt(cur) {
+                .Some(p) => {
+                    if p.is_empty() {
+                        cur = "/"
+                    } else {
+                        cur = p
+                    }
+                }
+                .None => cur = "/",
+            }
+            i += 1u64
+            continue
+        }
+        let cand: str = std.path.join(cur, part)
+        let is_last: bool = i + 1u64 == parts.len()
+        if strict && !is_last && !fs_exists(cand) {
+            return .None
+        }
+        let target: Option<str> = try { .Some(std.sys.Fs.read_link(cand)?) } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        match target {
+            .Some(t) => {
+                let rest: Vec<str> = path_components(t.clone())
+                let j: u64 = i + 1u64
+                while j < parts.len() {
+                    rest.push(parts[j].clone())
+                    j += 1u64
+                }
+                if t.starts_with("/") {
+                    return resolve_components("/", rest, strict, depth + 1u64)
+                }
+                return resolve_components(cur, rest, strict, depth + 1u64)
+            }
+            .None => {
+                cur = cand
+                i += 1u64
+            }
+        }
+    }
+    .Some(cur)
+}
+
+/// Canonicalizes `path` to an absolute path (cwd-joined
+/// when relative, `.`/`..` folded, symlinks spliced).
+/// With `strict`, missing intermediate components fail.
+priv fn canonicalize_path(
+    path: str, strict: bool,
+) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let abs: str = if path.starts_with("/") {
+        path.clone()
+    } else {
+        let cwd: str = cwd_absolute()
+        if cwd == "." {
+            path.clone()
+        } else {
+            std.path.join(cwd, path)
+        }
+    }
+    resolve_components("/", path_components(abs), strict, 0)
+}
+
+/// `readlink [-fnv] FILE...`: print symlink targets, or
+/// with `-f` the canonical path (all but the last
+/// component must exist). `-n` drops the newline, `-v`
+/// reports failures on stderr.
+priv fn applet_readlink(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Env } {
+    let canonical: bool = false
+    let no_newline: bool = false
+    let verbose: bool = false
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && a.byte(1) != '-' && operands.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'f' {
+                    canonical = true
+                } else if f == 'n' {
+                    no_newline = true
+                } else if f == 'v' {
+                    verbose = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("readlink", "unknown option '$a'")
+            }
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.is_empty() {
+        return usage_err("readlink", "missing operand")
+    }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < operands.len() {
+        let path: str = operands[idx].clone()
+        let res: Result<str, str> = if canonical {
+            match canonicalize_path(path, true) {
+                .Some(p) => .Ok(p),
+                .None => .Err("$path: No such file or directory"),
+            }
+        } else {
+            try { .Ok(std.sys.Fs.read_link(path)?) } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+        }
+        match res {
+            .Ok(v) => {
+                out.push(v)
+                if !no_newline {
+                    out.push("\n")
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                if verbose {
+                    err_text.push("bloodbox: readlink: $e\n")
+                }
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
+}
+
+/// `realpath FILE...`: print canonical absolute paths;
+/// every component must exist.
+priv fn applet_realpath(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Env } {
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && operands.is_empty()
+        {
+            return usage_err("realpath", "unknown option '$a'")
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.is_empty() {
+        return usage_err("realpath", "missing operand")
+    }
+    let out: str = ""
+    let err_text: str = ""
+    let had_error: bool = false
+    let idx: u64 = 0
+    while idx < operands.len() {
+        let path: str = operands[idx].clone()
+        match canonicalize_path(path, true) {
+            .Some(p) => {
+                if fs_exists(p) {
+                    out.push("$p\n")
+                } else {
+                    had_error = true
+                    err_text.push("bloodbox: realpath: $path: No such file or directory\n")
+                }
+            }
+            .None => {
+                had_error = true
+                err_text.push("bloodbox: realpath: $path: No such file or directory\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
+}
+
+/// `link FILE LINK`: create a hard link (busybox form).
+priv fn applet_link(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && operands.is_empty()
+        {
+            return usage_err("link", "unknown option '$a'")
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.len() != 2u64 {
+        return usage_err("link", "usage: link FILE LINK")
+    }
+    let done: Result<(), str> = try {
+        std.sys.Fs.link_os(os_path(operands[0].clone()), os_path(operands[1].clone()))?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    match done {
+        .Ok(()) => ok_text(""),
+        .Err(e) => err_out(1, "bloodbox: link: $e\n"),
+    }
+}
+
+/// `unlink FILE`: remove one file (never a directory).
+priv fn applet_unlink(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && operands.is_empty()
+        {
+            return usage_err("unlink", "unknown option '$a'")
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.len() != 1u64 {
+        return usage_err("unlink", "usage: unlink FILE")
+    }
+    let path: str = operands[0].clone()
+    if fs_is_dir(path) {
+        return err_out(1, "bloodbox: unlink: $path: Is a directory\n")
+    }
+    let done: Result<(), str> = try {
+        std.sys.Fs.remove_os(os_path(path))?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    match done {
+        .Ok(()) => ok_text(""),
+        .Err(e) => err_out(1, "bloodbox: unlink: $e\n"),
+    }
+}
+
+/// Renders `value` in base 62 zero-padded to `width`
+/// chars (mktemp suffix material).
+priv fn mktemp_suffix(value: u64, width: u64) -> str {
+    let charset: str =
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    let cbytes: [u8] = charset
+    let out: str = ""
+    let left: u64 = value
+    let placed: u64 = 0
+    while placed < width {
+        let digit: u64 = left % 62u64
+        left /= 62u64
+        let ch: std.text.Char = std.text.Char(cbytes[digit].to_u32())
+        out = "${ch}$out"
+        placed += 1u64
+    }
+    out
+}
+
+/// `mktemp [-dqu] [-p DIR] [TEMPLATE]`: create a file (or
+/// directory with `-d`) whose trailing X-run (>= 6) is
+/// randomized, and print its name. Names derive from the
+/// wall clock mixed per attempt (retry on collision);
+/// `-u` prints a name without creating anything.
+priv fn applet_mktemp(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let make_dir: bool = false
+    let quiet: bool = false
+    let dry_run: bool = false
+    let use_prefix: bool = false
+    let p_dir: str = ""
+    let template: str = ""
+    let have_template: bool = false
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-p" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("mktemp", "option requires an argument: '-p'")
+            }
+            p_dir = args[i].clone()
+            use_prefix = true
+        } else if !stop_flags && a.starts_with("-p") && a.len() > 2u64 {
+            p_dir = a[2..].clone()
+            use_prefix = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && a.byte(1) != '-' && !have_template
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'd' {
+                    make_dir = true
+                } else if f == 'q' {
+                    quiet = true
+                } else if f == 'u' {
+                    dry_run = true
+                } else if f == 't' {
+                    use_prefix = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("mktemp", "unknown option '$a'")
+            }
+        } else if !have_template {
+            template = a
+            have_template = true
+        } else {
+            return usage_err("mktemp", "too many arguments")
+        }
+        i += 1u64
+    }
+    let base_dir: str = if !p_dir.is_empty() {
+        p_dir
+    } else {
+        std.sys.Env.var("TMPDIR") ?? "/tmp"
+    }
+    let tmpl: str = if have_template {
+        if use_prefix && !template.starts_with("/") {
+            std.path.join(base_dir, template)
+        } else {
+            template.clone()
+        }
+    } else {
+        std.path.join(base_dir, "tmp.XXXXXX")
+    }
+    let bytes: [u8] = tmpl
+    let xcount: u64 = 0
+    let scan: u64 = bytes.len()
+    while scan > 0u64 && bytes[scan - 1u64] == 'X' {
+        xcount += 1u64
+        scan -= 1u64
+    }
+    if xcount < 6u64 {
+        if quiet {
+            return err_out(1, "")
+        }
+        return err_out(1, "bloodbox: mktemp: Invalid argument\n")
+    }
+    let stem: str = tmpl[..tmpl.len() - xcount].clone()
+    let seed: u64 = std.sys.Clock.wall().ns.to_u64()
+    let attempt: u64 = 0
+    let chosen: str = ""
+    loop {
+        let mixed: u64 = seed ^ (attempt.wrapping_mul(0x9E3779B97F4A7C15))
+        let cand: str = "$stem${mktemp_suffix(mixed, xcount)}"
+        if dry_run || !fs_exists(cand) {
+            chosen = cand
+            break
+        }
+        attempt += 1u64
+        if attempt > 1000u64 {
+            break
+        }
+    }
+    if chosen.is_empty() {
+        if quiet {
+            return err_out(1, "")
+        }
+        return err_out(1, "bloodbox: mktemp: cannot create a unique name\n")
+    }
+    if !dry_run {
+        let made: Result<(), str> = if make_dir {
+            try { std.sys.Fs.create_dir(chosen)? .Ok(()) } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+        } else {
+            write_bytes_or(chosen, [])
+        }
+        match made {
+            .Ok(()) => {
+                if !make_dir {
+                    match chmod_one(chosen, "600") {
+                        .Ok(_) => (),
+                        .Err(_) => (),
+                    }
+                }
+            }
+            .Err(e) => {
+                if quiet {
+                    return err_out(1, "")
+                }
+                return err_out(1, "bloodbox: mktemp: $e\n")
+            }
+        }
+    }
+    ok_text("$chosen\n")
+}
+
+/// Applies an install mode spec, best-effort (mode setting
+/// is host-fs only; MemFs keeps its default mode).
+priv fn install_mode_apply(path: str, spec: str) needs { std.sys.Fs } {
+    match chmod_one(path, spec) {
+        .Ok(_) => (),
+        .Err(_) => (),
+    }
+}
+
+/// `install [-cdD] [-m MODE] [-p] [-t DIR] SOURCE... DEST`:
+/// copy files with DEST mode (default 755), `-d` creates
+/// directories, `-D` makes leading target dirs, `-p`
+/// preserves mtime. Ownership (`-o`/`-g`) and stripping
+/// (`-s`) are refused (no std support).
+priv fn applet_install(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs } {
+    let dirs_mode: bool = false
+    let create_parents: bool = false
+    let preserve: bool = false
+    let mode_spec: str = "755"
+    let t_dir: str = ""
+    let operands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && (a == "-m" || a == "-t") {
+            let kind: u8 = a.byte(1)
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("install", "option requires an argument: '$a'")
+            }
+            if kind == 'm' {
+                mode_spec = args[i].clone()
+            } else {
+                t_dir = args[i].clone()
+            }
+        } else if !stop_flags && a.starts_with("-m") && a.len() > 2u64 {
+            mode_spec = a[2..].clone()
+        } else if !stop_flags && a.starts_with("-t") && a.len() > 2u64 {
+            t_dir = a[2..].clone()
+        } else if !stop_flags && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && a.byte(1) != '-' && operands.is_empty()
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'c' {
+                } else if f == 'd' {
+                    dirs_mode = true
+                    create_parents = true
+                } else if f == 'D' {
+                    create_parents = true
+                } else if f == 'p' {
+                    preserve = true
+                } else if f == 's' {
+                    return usage_err("install", "strip (-s) is not supported")
+                } else if f == 'o' || f == 'g' {
+                    return usage_err("install", "ownership (-o/-g) is not supported")
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err("install", "unknown option '$a'")
+            }
+        } else {
+            operands.push(a)
+        }
+        i += 1u64
+    }
+    if operands.is_empty() {
+        return usage_err("install", "missing operand")
+    }
+    let err_text: str = ""
+    let had_error: bool = false
+    if dirs_mode {
+        let idx: u64 = 0
+        while idx < operands.len() {
+            let path: str = operands[idx].clone()
+            let made: Result<(), str> = try {
+                std.sys.Fs.make_dir_all(path)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+            }
+            match made {
+                .Ok(()) => install_mode_apply(path, mode_spec),
+                .Err(e) => {
+                    had_error = true
+                    err_text.push("bloodbox: install: $e\n")
+                }
+            }
+            idx += 1u64
+        }
+        let code: u8 = if had_error { 1 } else { 0 }
+        return Outcome { code, out: [], err: err_text }
+    }
+    if t_dir.is_empty() && operands.len() < 2u64 {
+        return usage_err("install", "missing destination operand")
+    }
+    if !t_dir.is_empty() {
+        let made: Result<(), str> = try {
+            std.sys.Fs.make_dir_all(t_dir)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+        }
+        match made {
+            .Ok(()) => (),
+            .Err(e) => return err_out(1, "bloodbox: install: $e\n"),
+        }
+    }
+    let dest: str = if t_dir.is_empty() {
+        operands[operands.len() - 1u64].clone()
+    } else {
+        t_dir
+    }
+    let dest_is_dir: bool = !t_dir.is_empty() || fs_is_dir(dest) ||
+        operands.len() > 2u64
+    let src_count: u64 = if t_dir.is_empty() {
+        operands.len() - 1u64
+    } else {
+        operands.len()
+    }
+    let idx: u64 = 0
+    while idx < src_count {
+        let src: str = operands[idx].clone()
+        if fs_is_dir(src) {
+            had_error = true
+            err_text.push("bloodbox: install: $src: Is a directory\n")
+            idx += 1u64
+            continue
+        }
+        let target: str = if dest_is_dir {
+            std.path.join(dest, leaf_name(src))
+        } else {
+            dest
+        }
+        if create_parents {
+            match parent_opt(target) {
+                .Some(par) => {
+                    if !par.is_empty() && par != "/" {
+                        let made: Result<(), str> = try {
+                            std.sys.Fs.make_dir_all(par)?
+                            .Ok(())
+                        } catch {
+                            std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+                        }
+                        match made {
+                            .Ok(()) => (),
+                            .Err(e) => {
+                                had_error = true
+                                err_text.push("bloodbox: install: $e\n")
+                                idx += 1u64
+                                continue
+                            }
+                        }
+                    }
+                }
+                .None => (),
+            }
+        }
+        match cp_one(src, target, false) {
+            .Ok(()) => {
+                install_mode_apply(target, mode_spec)
+                if preserve {
+                    match stat_or(src) {
+                        .Ok(st) => {
+                            let done: Result<(), str> = try {
+                                std.sys.Fs.set_times(
+                                    target,
+                                    std.sys.FileTime.Omit,
+                                    std.sys.FileTime.At { value: st.modified },
+                                )?
+                                .Ok(())
+                            } catch {
+                                std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+                            }
+                            match done {
+                                .Ok(()) => (),
+                                .Err(e) => {
+                                    had_error = true
+                                    err_text.push("bloodbox: install: $e\n")
+                                }
+                            }
+                        }
+                        .Err(_) => (),
+                    }
+                }
+            }
+            .Err(e) => {
+                had_error = true
+                err_text.push("bloodbox: install: $e\n")
+            }
+        }
+        idx += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out: [], err: err_text }
+}

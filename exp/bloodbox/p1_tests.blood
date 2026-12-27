@@ -167,3 +167,145 @@ test "tail.Main.Buffered follow equals plain tail and head rejects -f" {
         assert delta == [101u8, 102u8]
     }
 }
+
+test "truncate.Main.Shrink grow create and suffixes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/t.txt", "hello world\n")?
+        let shrunk = run_applet("truncate", ["-s", "4", "/t.txt"], .None)
+        assert shrunk.code == 0u8
+        assert std.sys.Fs.read_text("/t.txt")? == "hell"
+        let grown = run_applet("truncate", ["-s", "8", "/t.txt"], .None)
+        assert grown.code == 0u8
+        let grown_data: Vec<u8> = std.sys.Fs.read("/t.txt")?
+        assert grown_data.len() == 8u64
+        assert grown_data[4] == 0u8
+        let created = run_applet("truncate", ["-s", "1K", "/new.bin"], .None)
+        assert created.code == 0u8
+        assert std.sys.Fs.read("/new.bin")?.len() == 1024u64
+        let skipped = run_applet("truncate", ["-c", "-s", "9", "/nope.bin"], .None)
+        assert skipped.code == 0u8
+        assert !fs_exists("/nope.bin")
+        let bad = run_applet("truncate", ["-s", "abc", "/t.txt"], .None)
+        assert bad.code == 1u8
+        let nosize = run_applet("truncate", ["/t.txt"], .None)
+        assert nosize.code == 1u8
+    }
+}
+
+test "mktemp.Main.File dir dry-run template prefix and uniqueness" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        let made = run_applet("mktemp", ["/tmp/wXXXXXX"], .None)
+        assert made.code == 0u8
+        let name1: str = out_text(made).trim().clone()
+        assert name1.starts_with("/tmp/w")
+        assert name1.len() == 12u64
+        assert fs_exists(name1)
+        let made2 = run_applet("mktemp", ["/tmp/wXXXXXX"], .None)
+        let name2: str = out_text(made2).trim().clone()
+        assert name2 != name1
+        assert fs_exists(name2)
+        let dry = run_applet("mktemp", ["-u", "/tmp/dXXXXXX"], .None)
+        assert dry.code == 0u8
+        assert !fs_exists(out_text(dry).trim().clone())
+        let dir_o = run_applet("mktemp", ["-d", "/tmp/ddXXXXXX"], .None)
+        assert dir_o.code == 0u8
+        assert fs_is_dir(out_text(dir_o).trim().clone())
+        let prefixed = run_applet("mktemp", ["-t", "preXXXXXX"], .None)
+        assert prefixed.code == 0u8
+        assert out_text(prefixed).starts_with("/tmp/pre")
+        let bad = run_applet("mktemp", ["plain"], .None)
+        assert bad.code == 1u8
+    }
+}
+
+test "readlink_realpath.Main.Targets canonical forms and misses" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/a.txt", "hi\n")?
+        std.sys.Fs.make_dir_all("/x")?
+        let linked = run_applet("ln", ["-s", "/a.txt", "/link1"], .None)
+        assert linked.code == 0u8
+        let direct = run_applet("readlink", ["/link1"], .None)
+        assert direct.code == 0u8
+        assert out_text(direct) == "/a.txt\n"
+        let nonlink = run_applet("readlink", ["/a.txt"], .None)
+        assert nonlink.code == 1u8
+        assert out_text(nonlink) == ""
+        let canon = run_applet("readlink", ["-f", "/link1"], .None)
+        assert out_text(canon) == "/a.txt\n"
+        let missing = run_applet("readlink", ["-f", "/x/no/such"], .None)
+        assert missing.code == 1u8
+        let rp = run_applet("realpath", ["/x/../a.txt"], .None)
+        assert rp.code == 0u8
+        assert out_text(rp) == "/a.txt\n"
+        let rp_bad = run_applet("realpath", ["/no/such"], .None)
+        assert rp_bad.code == 1u8
+        assert rp_bad.err.contains("/no/such")
+    }
+}
+
+test "link_unlink.Main.Hard link lifecycle and dir refusal" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/orig.txt", "data\n")?
+        let linked = run_applet("link", ["/orig.txt", "/hard.txt"], .None)
+        assert linked.code == 0u8
+        assert std.sys.Fs.read_text("/hard.txt")? == "data\n"
+        let again = run_applet("link", ["/orig.txt", "/hard.txt"], .None)
+        assert again.code == 1u8
+        let removed = run_applet("unlink", ["/hard.txt"], .None)
+        assert removed.code == 0u8
+        assert !fs_exists("/hard.txt")
+        std.sys.Fs.make_dir_all("/somedir")?
+        let dir_o = run_applet("unlink", ["/somedir"], .None)
+        assert dir_o.code == 1u8
+        assert fs_is_dir("/somedir")
+    }
+}
+
+test "install.Main.Copy modes parents target dir and refusals" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/src.txt", "payload\n")?
+        let basic = run_applet("install", ["/src.txt", "/dst.txt"], .None)
+        assert basic.code == 0u8
+        assert std.sys.Fs.read_text("/dst.txt")? == "payload\n"
+        let with_parents = run_applet(
+            "install", ["-D", "/src.txt", "/sub/dir/dst.txt"], .None,
+        )
+        assert with_parents.code == 0u8
+        assert std.sys.Fs.read_text("/sub/dir/dst.txt")? == "payload\n"
+        std.sys.Fs.make_dir_all("/bin")?
+        let targeted = run_applet("install", ["-t", "/bin", "/src.txt"], .None)
+        assert targeted.code == 0u8
+        assert std.sys.Fs.read_text("/bin/src.txt")? == "payload\n"
+        let dirs = run_applet("install", ["-d", "/made/dir"], .None)
+        assert dirs.code == 0u8
+        assert fs_is_dir("/made/dir")
+        let dir_src = run_applet("install", ["/bin", "/copy"], .None)
+        assert dir_src.code == 1u8
+        let strip = run_applet("install", ["-s", "/src.txt", "/dst2"], .None)
+        assert strip.code == 1u8
+        let owner = run_applet("install", ["-o", "root", "/src.txt", "/dst3"], .None)
+        assert owner.code == 1u8
+    }
+}
+
+test "which_clear.Main.Path lookup slash form and ANSI clear" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/bin")?
+        std.sys.write_text("/bin/mycmd", "#!/bin/sh\n")?
+        std.sys.Env.Test.set("PATH", "/bin:/usr/bin")
+        let found = run_applet("which", ["mycmd"], .None)
+        assert found.code == 0u8
+        assert out_text(found) == "/bin/mycmd\n"
+        let slashed = run_applet("which", ["/bin/mycmd"], .None)
+        assert out_text(slashed) == "/bin/mycmd\n"
+        let missing = run_applet("which", ["no_such_cmd_xyz"], .None)
+        assert missing.code == 1u8
+        assert out_text(missing) == ""
+        let cleared = run_applet("clear", [], .None)
+        assert cleared.code == 0u8
+        assert out_text(cleared) == "\u{1b}[H\u{1b}[J"
+        let cleared_arg = run_applet("clear", ["extra"], .None)
+        assert cleared_arg.code == 1u8
+    }
+}

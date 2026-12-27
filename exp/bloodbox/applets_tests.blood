@@ -10,13 +10,13 @@ test "registry.Main.Every applet dispatches" {
             }
         }
         assert failures == ""
-        assert applet_names().len() == 61u64
+        assert applet_names().len() == 70u64
         assert root_help().contains("--list")
         assert root_help().starts_with(
             "bloodbox v${VERSION} (Blood) multi-call binary.\n",
         )
-        assert root_help().contains("Currently defined functions:\n\t[, base64,")
-        assert root_help().contains("xxd,\n\tyes\n")
+        assert root_help().contains("Currently defined functions:\n\t[, base32,")
+        assert root_help().contains("xxd, yes\n")
         assert applet_help("grep").starts_with(
             "bloodbox v${VERSION} (Blood) multi-call binary.\n\nUsage: grep",
         )

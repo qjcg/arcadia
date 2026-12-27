@@ -8,14 +8,16 @@ namespace bloodbox
 priv fn applet_names() -> Vec<str> {
     [
         "[", "base32", "base64", "basename", "cat", "chmod", "cksum",
-        "cmp", "cp", "crc32", "cut",
+        "clear", "cmp", "cp", "crc32", "cut",
         "date", "dd", "dirname", "du", "echo", "env", "expr", "false",
-        "find", "getopt", "grep", "head", "hexdump", "hostname", "ln", "ls",
-        "md5sum", "mkdir", "mv", "printf", "printenv", "pwd",
-        "rev", "rm", "rmdir", "sed", "seq", "sh", "sha1sum",
-        "sha256sum", "sha512sum", "sleep", "sort", "split", "stat",
-        "strings", "tac", "tail", "tee", "test", "touch", "tr", "true",
-        "uname", "uniq", "wc", "whoami", "xargs", "xxd", "yes",
+        "find", "getopt", "grep", "head", "hexdump", "hostname",
+        "install", "link", "ln", "ls",
+        "md5sum", "mkdir", "mktemp", "mv", "printf", "printenv", "pwd",
+        "readlink", "realpath", "rev", "rm", "rmdir", "sed", "seq", "sh",
+        "sha1sum", "sha256sum", "sha512sum", "sleep", "sort", "split",
+        "stat", "strings", "tac", "tail", "tee", "test", "touch", "tr",
+        "true", "truncate", "uname", "uniq", "unlink", "wc", "which",
+        "whoami", "xargs", "xxd", "yes",
     ]
 }
 
@@ -119,6 +121,9 @@ priv fn applet_help_text(name: str) -> str {
     if name == "cksum" {
         return "Usage: cksum [FILE...]\nPOSIX CRC-32 checksum, byte count and name per file (stdin name '-').\n"
     }
+    if name == "clear" {
+        return "Usage: clear\nClear the screen (ANSI ESC[H ESC[J; $$TERM is ignored).\n"
+    }
     if name == "cmp" {
         return "Usage: cmp [-s] FILE1 FILE2\nCompare byte for byte; exit 1 and report byte/line on the first difference.\n"
     }
@@ -173,6 +178,12 @@ priv fn applet_help_text(name: str) -> str {
     if name == "hostname" {
         return "Usage: hostname\nPrint the machine hostname (nodename, else $$HOSTNAME).\n"
     }
+    if name == "install" {
+        return "Usage: install [-cdD] [-m MODE] [-p] [-t DIR] SOURCE... DEST\nCopy files with DEST mode (default 755); -d makes directories, -D leading dirs, -p preserves mtime. -o/-g/-s refused.\n"
+    }
+    if name == "link" {
+        return "Usage: link FILE LINK\nCreate a hard link LINK to FILE.\n"
+    }
     if name == "ln" {
         return "Usage: ln [-sfv] TARGET LINKNAME\nCreate a hard link, or a symbolic link with -s. -f replaces LINKNAME.\n"
     }
@@ -185,6 +196,9 @@ priv fn applet_help_text(name: str) -> str {
     if name == "mkdir" {
         return "Usage: mkdir [-p] [-v] [-m MODE] DIR...\nCreate directories; -p also creates parents.\n"
     }
+    if name == "mktemp" {
+        return "Usage: mktemp [-dtqu] [-p DIR] [TEMPLATE]\nCreate a temporary file (or directory with -d) from TEMPLATE ending in XXXXXX; without TEMPLATE, $$TMPDIR/tmp.XXXXXX. -u only prints a name.\n"
+    }
     if name == "mv" {
         return "Usage: mv [-fv] SRC... DEST\nRename files/directories (copy+delete across devices).\n"
     }
@@ -196,6 +210,12 @@ priv fn applet_help_text(name: str) -> str {
     }
     if name == "pwd" {
         return "Usage: pwd\nPrint the canonical working directory.\n"
+    }
+    if name == "readlink" {
+        return "Usage: readlink [-fnv] FILE...\nPrint symlink targets; -f canonicalizes (all but last component must exist), -n no trailing newline, -v verbose failures.\n"
+    }
+    if name == "realpath" {
+        return "Usage: realpath FILE...\nPrint canonical absolute paths (every component must exist).\n"
     }
     if name == "rev" {
         return "Usage: rev [FILE...]\nReverse the characters of each line.\n"
@@ -260,14 +280,23 @@ priv fn applet_help_text(name: str) -> str {
     if name == "true" {
         return "Usage: true\nDo nothing, successfully: exit status 0.\n"
     }
+    if name == "truncate" {
+        return "Usage: truncate [-c] -s SIZE FILE...\nResize FILEs to SIZE bytes (K/M/G suffixes allowed; zero-extended). -c does not create files.\n"
+    }
     if name == "uname" {
         return "Usage: uname [-srnvmpioa]\nSystem info; release/version are unavailable through std and print empty.\n"
     }
     if name == "uniq" {
         return "Usage: uniq [-cdu] [FILE [OUTFILE]]\nCollapse adjacent duplicate lines; -c counts, -d duplicates only, -u uniques only.\n"
     }
+    if name == "unlink" {
+        return "Usage: unlink FILE\nDelete FILE (refuses directories).\n"
+    }
     if name == "wc" {
         return "Usage: wc [-lwc m] [FILE...]\nCount lines, words, bytes (and chars with -m) per input stream.\n"
+    }
+    if name == "which" {
+        return "Usage: which [-a] COMMAND...\nPrint PATH locations of executable COMMANDs; -a shows all matches.\n"
     }
     if name == "whoami" {
         return "Usage: whoami\nPrint $$USER (else $$LOGNAME); bloodbox has no uid lookup.\n"

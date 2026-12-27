@@ -1,7 +1,7 @@
 # bloodbox
 
 A [BusyBox][busybox]-style multicall binary written in
-[Blood][blood]: one small binary, fifty-six applets.
+[Blood][blood]: one small binary, seventy applets.
 
 ```sh
 bloodbox echo hello world
@@ -24,10 +24,12 @@ Text and filters:
 
 | Applet    | Does                                  |
 | --------- | ------------------------------------- |
+| `base32`  | Encode/decode base32 (`-d`, `-w COLS`)|
 | `base64`  | Encode/decode base64 (`-d`, `-w COLS`)|
 | `cat`     | Concatenate files (`-n`/`-b` numbers) |
 | `cut`     | Fields/chars by list (`-d`, `-f`, `-c`)|
 | `echo`    | Print arguments (`-n`, `-e` escapes)  |
+| `expr`    | Evaluate expressions, BRE `:` match   |
 | `grep`    | Fixed-string search, `-E` regex       |
 | `head`    | First N lines/bytes (`-n`, `-c`)      |
 | `hexdump` | Offset/hex/ASCII dump (like `xxd`)    |
@@ -36,9 +38,10 @@ Text and filters:
 | `sed`     | Literal `s/old/new/[gp]`, `-E` regex  |
 | `seq`     | Integer sequences (`-w` zero-pad)     |
 | `sort`    | Line sort (`-r`, `-n`, `-u`, `-f`)    |
+| `split`   | Split into prefixed LINE/BYTE chunks  |
 | `strings` | Printable runs of at least N bytes    |
 | `tac`     | Print lines in reverse order          |
-| `tail`    | Last N lines/bytes (`-n`, `-c`)       |
+| `tail`    | Last N lines/bytes, `-f` follows      |
 | `tr`      | Translate/delete/squeeze (`-d`, `-s`) |
 | `uniq`    | Collapse adjacent duplicates          |
 | `wc`      | Count lines/words/bytes/chars         |
@@ -50,6 +53,7 @@ Hashes and checksums:
 | Applet     | Does                          |
 | ---------- | ----------------------------- |
 | `cksum`    | POSIX CRC-32 + size + name    |
+| `crc32`    | IEEE CRC-32 hex + name        |
 | `md5sum`   | MD5 digest + name             |
 | `sha1sum`  | SHA-1 digest + name           |
 | `sha256sum`| SHA-256 digest + name         |
@@ -67,24 +71,33 @@ Files:
 | `dirname`  | Parent directory per operand       |
 | `du`       | Tree size in bytes (`-h` human)    |
 | `find`     | Walk paths (`-name`, `-type`)      |
+| `install`  | Copy with mode (755), `-d/-D`      |
+| `link`     | Hard link FILE to LINK             |
 | `ln`       | Hard links, or symbolic with `-s`  |
 | `ls`       | List entries (`-a`, `-l`, `-R`)    |
 | `mkdir`    | Create directories (`-p`, `-m`)    |
+| `mktemp`   | Create temp file/dir (`-d`, `-t`)  |
 | `mv`       | Rename (copy+delete fallback)      |
+| `readlink` | Print symlink target (`-f` canon.) |
+| `realpath` | Print canonical absolute path      |
 | `rm`       | Remove files/trees (`-r`), refuses `/`|
 | `rmdir`    | Remove empty directories (`-p`)    |
 | `stat`     | Metadata, or `-c FORMAT` subset    |
 | `tee`      | Stdin to stdout and files (`-a`)   |
 | `touch`    | Create files / update timestamps   |
+| `truncate` | Resize files to `-s SIZE`          |
+| `unlink`   | Delete one file                    |
 
 System and shell:
 
 | Applet     | Does                                       |
 | ---------- | ------------------------------------------ |
 | `[`        | `test` with a closing `]`                  |
+| `clear`    | Clear screen (ANSI escape)               |
 | `date`     | UTC date/time (`+%s`, `-R`, `-I`, `-d @EPOCH`)|
 | `env`      | Print env, or run an applet under `K=V`    |
 | `false`    | Exit 1, silently                           |
+| `getopt`   | Normalize options for shell eval         |
 | `hostname` | Machine hostname (nodename, else `$HOSTNAME`)|
 | `printenv` | Print environment values                   |
 | `pwd`      | Canonical working directory                |
@@ -93,6 +106,7 @@ System and shell:
 | `test`     | File/string/integer tests (exit 0/1/2)     |
 | `true`     | Exit 0, silently                           |
 | `uname`    | `-s` `-n` `-m` `-p` `-i` `-o` `-a`          |
+| `which`    | Locate commands on PATH (`-a` all)       |
 | `whoami`   | `$USER`, else `$LOGNAME`                   |
 | `xargs`    | Feed stdin words to an applet (`-n`, `-0`) |
 
@@ -121,7 +135,7 @@ pipelines it is capped at 10,000 lines.
 
 Deliberate v1 limits, vs. upstream BusyBox:
 
-- 56 of BusyBox's ~400 applets (no networking, archives,
+- 70 of BusyBox's ~400 applets (no networking, archives,
   init, `awk`, `vi`, …). The registry table in
   `registry.blood` makes adding one a small change.
 - Stdout is byte-oriented (`Outcome.out` is `Vec<u8>`), so

@@ -174,6 +174,8 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
         applet_cksum(args, supplied)
     } else if name == "crc32" {
         applet_crc32(args, supplied)
+    } else if name == "clear" {
+        applet_clear(args, supplied)
     } else if name == "cmp" {
         applet_cmp(args, supplied)
     } else if name == "cp" {
@@ -204,6 +206,10 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
         applet_hexdump(args, supplied)
     } else if name == "hostname" {
         applet_hostname(args, supplied)
+    } else if name == "install" {
+        applet_install(args, supplied)
+    } else if name == "link" {
+        applet_link(args, supplied)
     } else if name == "ln" {
         applet_ln(args, supplied)
     } else if name == "ls" {
@@ -212,6 +218,8 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
         applet_md5sum(args, supplied)
     } else if name == "mkdir" {
         applet_mkdir(args, supplied)
+    } else if name == "mktemp" {
+        applet_mktemp(args, supplied)
     } else if name == "mv" {
         applet_mv(args, supplied)
     } else if name == "printf" {
@@ -220,6 +228,10 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
         applet_printenv(args, supplied)
     } else if name == "pwd" {
         applet_pwd(args, supplied)
+    } else if name == "readlink" {
+        applet_readlink(args, supplied)
+    } else if name == "realpath" {
+        applet_realpath(args, supplied)
     } else if name == "rev" {
         applet_rev(args, supplied)
     } else if name == "rm" {
@@ -262,12 +274,18 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
         applet_touch(args, supplied)
     } else if name == "tr" {
         applet_tr(args, supplied)
+    } else if name == "truncate" {
+        applet_truncate(args, supplied)
     } else if name == "uname" {
         applet_uname(args, supplied)
     } else if name == "uniq" {
         applet_uniq(args, supplied)
+    } else if name == "unlink" {
+        applet_unlink(args, supplied)
     } else if name == "wc" {
         applet_wc(args, supplied)
+    } else if name == "which" {
+        applet_which(args, supplied)
     } else if name == "whoami" {
         applet_whoami(args, supplied)
     } else if name == "xargs" {

@@ -507,3 +507,96 @@ needs { std.sys.Clock } {
     std.sys.Clock.sleep(std.time.millis(total_ms))
     ok_text("")
 }
+
+/// Whether `path` is an executable regular file (virtual
+/// layers report mode 0, which counts as executable).
+priv fn which_is_exec(path: str) -> bool needs { std.sys.Fs } {
+    match stat_or(path) {
+        .Ok(st) => {
+            st.kind == std.sys.FileKind.File &&
+                (st.mode == 0u16 || (st.mode & 73u16) != 0u16)
+        }
+        .Err(_) => false,
+    }
+}
+
+/// `which [-a] COMMAND...`: print PATH locations of
+/// commands (executable regular files); silent with exit
+/// 1 for anything not found.
+priv fn applet_which(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Env } {
+    let all_matches: bool = false
+    let commands: Vec<str> = []
+    let stop_flags: bool = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if !stop_flags && a == "--" {
+            stop_flags = true
+        } else if !stop_flags && a == "-a" && commands.is_empty() {
+            all_matches = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && commands.is_empty()
+        {
+            return usage_err("which", "unknown option '$a'")
+        } else {
+            commands.push(a)
+        }
+        i += 1u64
+    }
+    if commands.is_empty() {
+        return usage_err("which", "missing command")
+    }
+    let path_var: str = std.sys.Env.var("PATH") ?? ""
+    let dirs: Vec<str> = if path_var.is_empty() {
+        []
+    } else {
+        path_var.split(":")
+    }
+    let out: str = ""
+    let had_error: bool = false
+    let ci: u64 = 0
+    while ci < commands.len() {
+        let cmd: str = commands[ci].clone()
+        let found_any: bool = false
+        if cmd.contains("/") {
+            if which_is_exec(cmd) {
+                out.push("$cmd\n")
+                found_any = true
+            }
+        } else {
+            let di: u64 = 0
+            while di < dirs.len() {
+                let dir: str = dirs[di].clone()
+                let cand: str = if dir.is_empty() {
+                    "./$cmd"
+                } else {
+                    std.path.join(dir, cmd)
+                }
+                if which_is_exec(cand) {
+                    out.push("$cand\n")
+                    found_any = true
+                    if !all_matches {
+                        di = dirs.len()
+                    }
+                }
+                di += 1u64
+            }
+        }
+        if !found_any {
+            had_error = true
+        }
+        ci += 1u64
+    }
+    let code: u8 = if had_error { 1 } else { 0 }
+    Outcome { code, out: std.bytes.of_str(out), err: "" }
+}
+
+/// `clear`: emit the ANSI clear-screen sequence (busybox
+/// prints ESC[H ESC[J via terminfo; `$TERM` is ignored).
+priv fn applet_clear(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
+    if !args.is_empty() {
+        return usage_err("clear", "unexpected argument '${args[0]}'")
+    }
+    ok_text("\u{1b}[H\u{1b}[J")
+}
