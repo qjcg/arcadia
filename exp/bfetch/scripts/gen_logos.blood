@@ -230,7 +230,7 @@ priv fn parse_named_color_at(span: str, bs: [u8], i: u64) -> Option<(u64, Option
 }
 
 /// Pushes `color` when present.
-priv fn push_opt_color(mut out: Vec<str>, color: Option<str>) {
+priv fn push_opt_color(mut out: Vec<str>, move color: Option<str>) {
     match color {
         .Some(c) => out.push(c),
         .None => (),
@@ -252,7 +252,7 @@ priv fn parse_colors(span: str) -> Vec<str> {
             }
             match step {
                 .Some((ni, color)) => {
-                    push_opt_color(mut out, color)
+                    push_opt_color(mut out, move color)
                     i = ni
                     continue
                 }
@@ -416,7 +416,7 @@ priv fn generated_header() -> Vec<str> {
 }
 
 /// The generated `Logo {...}` line for one entry.
-priv fn logo_entry_line(ap: str, en: IncEntry) -> str {
+priv fn logo_entry_line(ap: str, en: IncEntry) -> str needs { std.sys.Fs } {
     let art: str = read_or_empty(ap)
     let names_lit: Vec<str> = []
     for n in en.names {
@@ -431,7 +431,7 @@ priv fn logo_entry_line(ap: str, en: IncEntry) -> str {
 
 /// Writes logos.blood and reports; 0 on success.
 priv fn write_generated(text: str, ok_count: u64, total: u64, missing: Vec<str>) -> u8
-needs { std.sys.Stdio } {
+needs { std.sys.Fs, std.sys.Stdio } {
     let wr: Option<()> = try { std.sys.write_text("logos.blood", text)?; .Some(()) } catch {
         std.sys.IoError { kind, path: p } => {
             let m: str = std.sys.IoKind.message(kind)
