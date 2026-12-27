@@ -35,7 +35,6 @@ blood bench --compare baseline . # exit 2 if instructions/allocs rise
 | base64_encode | `base64_encode` (1 MB, wrap 76)          |
 | base32_encode | `base32_encode` (1 MB, wrap 76)          |
 | sed_line_re   | `sed_line_re` (captures + expansion)     |
-| spawn_*_cat   | whole-process `cat` of 1M lines, both binaries spawned via `Process.run` (self-provided `Host`) — EXPERIMENT: pending first run verdict on provide-inside-bench |
 
 Inputs are deterministic (LCG-generated where random-looking
 data is needed) and built before the timed loop, so runs
@@ -62,10 +61,16 @@ Guide caveats that apply to these numbers:
   sampling needs `b.step_hw(hw)` with a caller-owned
   `std.perf.HwCounters` handle, and these benches use
   plain `b.step()`. Converting is a follow-up.
-- Known structural caveat: most benches are in-process
+- Known structural caveat: these are in-process
   pure-helper numbers (no process startup, no file IO),
   tracking algorithm and allocation behavior rather than
-  end-to-end applet latency. The `spawn_*_cat` pair is
-  the exception: both binaries are spawned on the same
-  input file, so startup and capture overhead are
-  included symmetrically on both sides.
+  end-to-end applet latency.
+- Spawning BusyBox from inside a bench function was
+  tried and is refused by the harness: bench functions
+  cannot declare `needs`, and layers can only be provided
+  by a function that already holds the service (program
+  roots and tests). The remaining blood-native rival path
+  is `blood profile --bin bin/bloodbox --against CMD`
+  (paired interleaved runs with stdout checksums) —
+  untested for applet-vs-applet use; shell-timed BusyBox
+  columns remain the fallback (issue #51).
