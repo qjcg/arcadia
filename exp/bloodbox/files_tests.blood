@@ -157,7 +157,7 @@ test "mkdir_rmdir_touch_ln.Main.Creation utilities" {
 }
 
 test "find_du_stat.Main.Walks sizes formats" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/t/sub")?
         std.sys.write_text("/t/a.txt", "abc")?
         std.sys.write_text("/t/sub/b.txt", "de")?
@@ -179,6 +179,171 @@ test "find_du_stat.Main.Walks sizes formats" {
         assert out_text(fmt) == "3 /t/a.txt file\n"
         let badfmt = applet_stat(["-c", "%q", "/t/a.txt"], .None)
         assert badfmt.code == 1u8
+    }
+}
+
+test "find.Main.Fidelity batch -exec -perm -mtime -newer -empty -print0 operators" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/t/sub")?
+        std.sys.Fs.make_dir_all("/t/emptydir")?
+        std.sys.write_text("/t/a.txt", "abc")?
+        std.sys.write_text("/t/empty.txt", "")?
+        std.sys.write_text("/t/sub/b.txt", "de")?
+        // -exec ; runs per match with {} substituted
+        let execed = applet_find(
+            ["/t", "-name", "*.txt", "-exec", "echo", "X", "{}", ";"], .None,
+        )
+        assert execed.code == 0u8
+        assert out_text(execed) == "X /t/a.txt\nX /t/empty.txt\nX /t/sub/b.txt\n"
+        // -exec {} + runs once with every match
+        let batched = applet_find(
+            ["/t", "-name", "*.txt", "-exec", "echo", "{}", "+"], .None,
+        )
+        assert batched.code == 0u8
+        assert out_text(batched) == "/t/a.txt /t/empty.txt /t/sub/b.txt\n"
+        // {} substitutes inside an argument too
+        let embedded = applet_find(
+            ["/t", "-name", "a.txt", "-exec", "echo", "pre{}post", ";"],
+            .None,
+        )
+        assert out_text(embedded) == "pre/t/a.txtpost\n"
+        // A failed -exec makes the primary false (no -print)
+        // and the whole find exit nonzero (per issue #42).
+        let failed = applet_find(
+            ["/t", "-name", "a.txt", "-exec", "false", ";", "-print"],
+            .None,
+        )
+        assert failed.code == 1u8
+        assert out_text(failed) == ""
+        // -empty: zero-size files and entry-less dirs
+        let empty = applet_find(["/t", "-empty"], .None)
+        assert out_text(empty) == "/t/empty.txt\n/t/emptydir\n"
+        // -print0: NUL-terminated, no newline
+        let nulled = applet_find(["/t", "-name", "a.txt", "-print0"], .None)
+        assert nulled.code == 0u8
+        assert nulled.out.len() == 9u64
+        assert nulled.out[8] == 0u8
+        assert out_text(nulled).starts_with("/t/a.txt")
+        // Boolean composition; AND binds tighter than -o
+        let either = applet_find(
+            ["/t", "-name", "a.txt", "-o", "-name", "b.txt"], .None,
+        )
+        assert out_text(either) == "/t/a.txt\n/t/sub/b.txt\n"
+        let precedence = applet_find(
+            ["/t", "-name", "a.txt", "-o", "-name", "empty.txt", "-empty"],
+            .None,
+        )
+        assert out_text(precedence) == "/t/a.txt\n/t/empty.txt\n"
+        let negated = applet_find(
+            ["/t", "-type", "f", "!", "-name", "*.txt"], .None,
+        )
+        assert out_text(negated) == ""
+        let grouped = applet_find(
+            [
+                "/t", "(", "-name", "a.txt", "-o", "-name", "b.txt", ")",
+                "-type", "f",
+            ],
+            .None,
+        )
+        assert out_text(grouped) == "/t/a.txt\n/t/sub/b.txt\n"
+        // -o short-circuits: the -exec branch never runs for b.txt
+        let shorted = applet_find(
+            [
+                "/t/sub", "-name", "b.txt", "-o", "-exec", "echo", "OTHER",
+                "{}", ";",
+            ],
+            .None,
+        )
+        assert out_text(shorted) == "OTHER /t/sub\n"
+        // -perm/-mtime/-newer under MemFs (virtual modes are
+        // 0; all timestamps share the fixed clock)
+        let perm0 = applet_find(["/t", "-type", "f", "-perm", "000"], .None)
+        assert out_text(perm0) == "/t/a.txt\n/t/empty.txt\n/t/sub/b.txt\n"
+        let perm644 = applet_find(["/t", "-perm", "644"], .None)
+        assert out_text(perm644) == ""
+        let recent = applet_find(["/t", "-mtime", "-100000"], .None)
+        assert recent.code == 0u8
+        let ancient = applet_find(["/t", "-mtime", "+100000"], .None)
+        assert out_text(ancient) == ""
+        let newer_self = applet_find(["/t", "-newer", "/t/a.txt"], .None)
+        assert out_text(newer_self) == ""
+        // Multiple starting paths; a bad one errors, the walk
+        // continues, and the exit code is nonzero
+        let multi = applet_find(["/t/a.txt", "/t/sub/b.txt"], .None)
+        assert multi.code == 0u8
+        assert out_text(multi) == "/t/a.txt\n/t/sub/b.txt\n"
+        let mixed = applet_find(["/t/nope", "/t/a.txt"], .None)
+        assert mixed.code == 1u8
+        assert out_text(mixed) == "/t/a.txt\n"
+        assert mixed.err.contains("/t/nope")
+        // Parse errors: rc 1, message on err, nothing walked
+        let unknown = applet_find(["/t", "-frobnicate"], .None)
+        assert unknown.code == 1u8
+        assert unknown.err.contains("unknown predicate")
+        let dangling = applet_find(["/t", "-name", "a.txt", "-o"], .None)
+        assert dangling.code == 1u8
+        let unclosed = applet_find(["/t", "(", "-name", "a.txt"], .None)
+        assert unclosed.code == 1u8
+        let badperm = applet_find(["/t", "-perm", "999"], .None)
+        assert badperm.code == 1u8
+        let badmtime = applet_find(["/t", "-mtime", "abc"], .None)
+        assert badmtime.code == 1u8
+        let badexec = applet_find(
+            ["/t", "-name", "a.txt", "-exec", "echo", "{}"], .None,
+        )
+        assert badexec.code == 1u8
+        let badbatch = applet_find(
+            ["/t", "-name", "a.txt", "-exec", "echo", "+"], .None,
+        )
+        assert badbatch.code == 1u8
+    }
+}
+
+test "find_helpers.Main.Perm mtime specs and floor rounding" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        // -perm specs: octal bits plus exact/all/any kind
+        assert parse_perm_spec("644") == .Some((420u64, "exact"))
+        assert parse_perm_spec("0755") == .Some((493u64, "exact"))
+        assert parse_perm_spec("-111") == .Some((73u64, "all"))
+        assert parse_perm_spec("+100") == .Some((64u64, "any"))
+        assert parse_perm_spec("/100") == .Some((64u64, "any"))
+        assert parse_perm_spec("999") == .None
+        assert parse_perm_spec("abc") == .None
+        assert parse_perm_spec("") == .None
+        assert parse_perm_spec("-") == .None
+        assert parse_perm_spec("10000") == .None
+        assert perm_matches(420u64, 420u64, "exact")
+        assert !perm_matches(420u64, 493u64, "exact")
+        assert perm_matches(493u64, 73u64, "all")
+        assert !perm_matches(420u64, 73u64, "all")
+        assert perm_matches(493u64, 64u64, "any")
+        assert !perm_matches(420u64, 64u64, "any")
+        // -mtime specs: signed day counts
+        assert parse_mtime_spec("0") == .Some((0i64, "eq"))
+        assert parse_mtime_spec("+2") == .Some((2i64, "gt"))
+        assert parse_mtime_spec("-3") == .Some((3i64, "lt"))
+        assert parse_mtime_spec("abc") == .None
+        assert parse_mtime_spec("+") == .None
+        assert parse_mtime_spec("1.5") == .None
+        assert mtime_matches(0i64, 0i64, "eq")
+        assert mtime_matches(1i64, 0i64, "gt")
+        assert !mtime_matches(0i64, 0i64, "gt")
+        assert mtime_matches(0i64, 1i64, "lt")
+        assert !mtime_matches(1i64, 1i64, "lt")
+        // Floor rounding: -1h is day -1, -25h is day -2
+        assert find_floor_div(0i64, FIND_DAY_NS) == 0i64
+        assert find_floor_div(3600000000000i64, FIND_DAY_NS) == 0i64
+        assert find_floor_div(-3600000000000i64, FIND_DAY_NS) == -1i64
+        assert find_floor_div(-90000000000000i64, FIND_DAY_NS) == -2i64
+        assert find_floor_div(FIND_DAY_NS, FIND_DAY_NS) == 1i64
+        assert find_floor_div(-FIND_DAY_NS, FIND_DAY_NS) == -1i64
+        // {} substitution for -exec ;
+        assert find_subst("echo", "/t/a.txt") == "echo"
+        assert find_subst("{}", "/t/a.txt") == "/t/a.txt"
+        assert find_subst("pre{}post", "/t/a.txt") == "pre/t/a.txtpost"
+        assert find_subst("{}-{}", "x") == "x-x"
+        assert find_subst("{", "x") == "{"
+        assert find_subst("}{", "x") == "}{"
     }
 }
 

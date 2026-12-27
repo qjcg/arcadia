@@ -161,7 +161,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: expr EXPRESSION\nPOSIX expression evaluator: | & comparisons + - * / %, length/substr/index string ops, BRE :-match (group 1 or match length). Exit 0 unless the result is null or 0; 2 on error.\n"
     }
     if name == "find" {
-        return "Usage: find [PATH] [-name GLOB] [-type f|d|l] [-maxdepth N]\nPrint matching paths depth-first (links not followed).\n"
+        return "Usage: find [PATH...] [EXPR]\nDepth-first walk (links not followed). EXPR tests: -name GLOB, -type f|d|l, -perm MODE, -mtime [-+]N, -newer FILE, -empty; operators -a/-o/!/-not/( ); global -maxdepth N. Actions: -print, -print0, -exec CMD ; and -exec CMD {} +. Default action -print.\n"
     }
     if name == "getopt" {
         return "Usage: getopt [-au] [-o OPTSTRING] [-l LOPTS] [-n NAME] [--] OPTSTRING PARAMS\nNormalize PARAMS against OPTSTRING for shell eval (-u unquoted, -q quiet errors, -T exits 4).\n"

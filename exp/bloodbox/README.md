@@ -70,7 +70,7 @@ Files:
 | `dd`       | Block copy (`if`/`of`/`bs`/`count`)|
 | `dirname`  | Parent directory per operand       |
 | `du`       | Tree size in bytes (`-h` human)    |
-| `find`     | Walk paths (`-name`, `-type`)      |
+| `find`     | Expressions (`-name`, `-exec`)     |
 | `install`  | Copy with mode (755), `-d/-D`      |
 | `link`     | Hard link FILE to LINK             |
 | `ln`       | Hard links, or symbolic with `-s`  |

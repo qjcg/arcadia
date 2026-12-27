@@ -176,23 +176,559 @@ priv fn type_matches(kind: std.sys.FileKind, filter: str) -> bool {
     false
 }
 
-/// Depth-first `find` walk appending display paths to `out`.
-priv fn find_collect(
-    path: str, depth: u64, name_pat: str, type_filter: str,
-    max_depth: u64, have_max: bool, mut out: Vec<str>,
-) -> Result<(), str>
+/// One node of a parsed `find` expression (see `applet_find`).
+priv enum FindExpr {
+    FTrue,
+    FName(str),
+    FType(str),
+    FPerm(u64, str),
+    FMtime(i64, str),
+    FNewer(i64),
+    FEmpty,
+    FPrint,
+    FPrint0,
+    FExec(Vec<str>, bool, u64),
+    FAnd(FindExpr, FindExpr),
+    FOr(FindExpr, FindExpr),
+    FNot(FindExpr),
+}
+
+/// Parser state for the `find` expression grammar.
+priv struct FindParse {
+    pub args: Vec<str>,
+    pub pos: u64,
+    pub max_depth: u64,
+    pub have_max: bool,
+    pub has_action: bool,
+    pub templates: Vec<Vec<str>>,
+}
+
+/// Mutable state threaded through one `find` walk.
+priv struct FindRun {
+    pub out: Vec<u8>,
+    pub err: str,
+    pub failed: bool,
+    pub now_ns: i64,
+    pub has_action: bool,
+    pub templates: Vec<Vec<str>>,
+    pub batches: Vec<Vec<str>>,
+}
+
+/// Nanoseconds in one day (the `-mtime` unit).
+priv const FIND_DAY_NS: i64 = 86400000000000i64
+
+/// Floor division (the `-mtime` rounding for future-dated
+/// files: one hour ahead is day -1, not day 0).
+priv fn find_floor_div(p: i64, q: i64) -> i64 {
+    if p >= 0i64 {
+        p / q
+    } else {
+        -((-p + q - 1i64) / q)
+    }
+}
+
+/// Parses a `-perm` argument into (bits, kind) where kind is
+/// `"exact"`, `"all"` (leading `-`) or `"any"` (leading `+`
+/// or `/`); up to four octal digits.
+priv fn parse_perm_spec(spec: str) -> Option<(u64, str)> {
+    let kind: str = "exact"
+    let digits: str = spec.clone()
+    if spec.starts_with("-") {
+        kind = "all"
+        digits = spec[1..].clone()
+    } else if spec.starts_with("+") || spec.starts_with("/") {
+        kind = "any"
+        digits = spec[1..].clone()
+    }
+    if digits.is_empty() || digits.len() > 4u64 { return .None }
+    let bytes: [u8] = digits
+    let value: u64 = 0
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b: u8 = bytes[i]
+        if b < '0' || b > '7' { return .None }
+        value = value * 8u64 + (b.to_u64() - 48u64)
+        i += 1u64
+    }
+    .Some((value, kind))
+}
+
+/// Whether permission `bits` satisfy a `-perm` spec.
+priv fn perm_matches(bits: u64, spec: u64, kind: str) -> bool {
+    if kind == "all" {
+        (bits & spec) == spec
+    } else if kind == "any" {
+        (bits & spec) != 0u64
+    } else {
+        bits == spec
+    }
+}
+
+/// Parses an `-mtime` argument into (days, cmp) where cmp is
+/// `"eq"`, `"gt"` (leading `+`) or `"lt"` (leading `-`).
+priv fn parse_mtime_spec(spec: str) -> Option<(i64, str)> {
+    let cmp: str = "eq"
+    let digits: str = spec.clone()
+    if spec.starts_with("+") {
+        cmp = "gt"
+        digits = spec[1..].clone()
+    } else if spec.starts_with("-") {
+        cmp = "lt"
+        digits = spec[1..].clone()
+    }
+    match parse_u64_opt(digits) {
+        .Some(n) => .Some((n.to_i64(), cmp)),
+        .None => .None,
+    }
+}
+
+/// Whether day count `days` satisfies an `-mtime` spec.
+priv fn mtime_matches(days: i64, n: i64, cmp: str) -> bool {
+    if cmp == "gt" {
+        days > n
+    } else if cmp == "lt" {
+        days < n
+    } else {
+        days == n
+    }
+}
+
+/// The argument at the cursor without consuming it.
+priv fn find_peek(p: FindParse) -> Option<str> {
+    if p.pos < p.args.len() {
+        .Some(p.args[p.pos].clone())
+    } else {
+        .None
+    }
+}
+
+/// Consumes the next argument (the value of option `opt`).
+priv fn find_take_arg(mut p: FindParse, opt: str) -> Result<str, str> {
+    if p.pos >= p.args.len() {
+        return .Err("option requires an argument: '$opt'")
+    }
+    let value: str = p.args[p.pos].clone()
+    p.pos += 1u64
+    .Ok(value)
+}
+
+/// Whether `tok` can begin a unary expression operand.
+priv fn find_starts_unary(tok: str) -> bool {
+    if tok == "(" || tok == "!" || tok == "-not" { return true }
+    tok.len() > 1u64 && tok.starts_with("-") && tok != "-a" &&
+        tok != "-and" && tok != "-o" && tok != "-or"
+}
+
+/// Parses the command after `-exec` up to its `;` or `+`.
+priv fn find_parse_exec(mut p: FindParse) -> Result<FindExpr, str> {
+    let argv: Vec<str> = []
+    let batched: bool = false
+    let done: bool = false
+    while !done {
+        if p.pos >= p.args.len() {
+            return .Err("-exec requires a terminating ';' or '+'")
+        }
+        let tok: str = p.args[p.pos].clone()
+        p.pos += 1u64
+        if tok == ";" {
+            done = true
+        } else if tok == "+" {
+            batched = true
+            done = true
+        } else {
+            argv.push(tok)
+        }
+    }
+    if argv.is_empty() { return .Err("missing argument to '-exec'") }
+    p.has_action = true
+    if batched {
+        let has_placeholder: bool = false
+        let i: u64 = 0
+        while i < argv.len() {
+            if argv[i] == "{}" { has_placeholder = true }
+            i += 1u64
+        }
+        if !has_placeholder {
+            return .Err("-exec with '+' requires a '{}' argument")
+        }
+        let id: u64 = p.templates.len()
+        p.templates.push(argv.clone())
+        return .Ok(FindExpr.FExec(argv, true, id))
+    }
+    .Ok(FindExpr.FExec(argv, false, 0u64))
+}
+
+/// Parses one primary (`-name`, `-print`, ...).
+priv fn find_parse_primary(mut p: FindParse) -> Result<FindExpr, str>
 needs { std.sys.Fs } {
+    if p.pos >= p.args.len() {
+        return .Err("expected an expression")
+    }
+    let tok: str = p.args[p.pos].clone()
+    p.pos += 1u64
+    if tok == "-name" {
+        let arg: str = match find_take_arg(mut p, "-name") {
+            .Ok(a) => a,
+            .Err(e) => return .Err(e),
+        }
+        return .Ok(FindExpr.FName(arg))
+    }
+    if tok == "-type" {
+        let arg: str = match find_take_arg(mut p, "-type") {
+            .Ok(a) => a,
+            .Err(e) => return .Err(e),
+        }
+        if arg != "f" && arg != "d" && arg != "l" {
+            return .Err("unknown type '$arg'")
+        }
+        return .Ok(FindExpr.FType(arg))
+    }
+    if tok == "-perm" {
+        let arg: str = match find_take_arg(mut p, "-perm") {
+            .Ok(a) => a,
+            .Err(e) => return .Err(e),
+        }
+        return match parse_perm_spec(arg) {
+            .Some(spec) => .Ok(FindExpr.FPerm(spec.0, spec.1)),
+            .None => .Err("invalid file mode '$arg'"),
+        }
+    }
+    if tok == "-mtime" {
+        let arg: str = match find_take_arg(mut p, "-mtime") {
+            .Ok(a) => a,
+            .Err(e) => return .Err(e),
+        }
+        return match parse_mtime_spec(arg) {
+            .Some(spec) => .Ok(FindExpr.FMtime(spec.0, spec.1)),
+            .None => .Err("invalid mtime '$arg'"),
+        }
+    }
+    if tok == "-newer" {
+        let arg: str = match find_take_arg(mut p, "-newer") {
+            .Ok(a) => a,
+            .Err(e) => return .Err(e),
+        }
+        return match stat_or(arg) {
+            .Ok(st) => .Ok(FindExpr.FNewer(st.modified.ns)),
+            .Err(e) => .Err(e),
+        }
+    }
+    if tok == "-empty" { return .Ok(FindExpr.FEmpty) }
+    if tok == "-print" {
+        p.has_action = true
+        return .Ok(FindExpr.FPrint)
+    }
+    if tok == "-print0" {
+        p.has_action = true
+        return .Ok(FindExpr.FPrint0)
+    }
+    if tok == "-maxdepth" {
+        let arg: str = match find_take_arg(mut p, "-maxdepth") {
+            .Ok(a) => a,
+            .Err(e) => return .Err(e),
+        }
+        return match parse_u64_opt(arg) {
+            .Some(v) => {
+                p.max_depth = v
+                p.have_max = true
+                .Ok(FindExpr.FTrue)
+            }
+            .None => .Err("invalid maxdepth '$arg'"),
+        }
+    }
+    if tok == "-exec" { return find_parse_exec(mut p) }
+    if tok == ")" { return .Err("unexpected ')'") }
+    if tok.starts_with("-") && tok.len() > 1u64 {
+        return .Err("unknown predicate '$tok'")
+    }
+    .Err("paths must precede expression: '$tok'")
+}
+
+/// Parses `!`/`-not`, parentheses, or a primary.
+priv fn find_parse_unary(mut p: FindParse) -> Result<FindExpr, str>
+needs { std.sys.Fs } {
+    let tok: str = match find_peek(p) {
+        .Some(t) => t,
+        .None => return .Err("expected an expression"),
+    }
+    if tok == "!" || tok == "-not" {
+        p.pos += 1u64
+        if p.pos >= p.args.len() {
+            return .Err("expected an expression after '$tok'")
+        }
+        let inner: FindExpr = match find_parse_unary(mut p) {
+            .Ok(e) => e,
+            .Err(m) => return .Err(m),
+        }
+        return .Ok(FindExpr.FNot(inner))
+    }
+    if tok == "(" {
+        p.pos += 1u64
+        let inner: FindExpr = match find_parse_expr(mut p) {
+            .Ok(e) => e,
+            .Err(m) => return .Err(m),
+        }
+        let closer: str = match find_peek(p) {
+            .Some(t) => t,
+            .None => return .Err("missing ')' in expression"),
+        }
+        if closer != ")" { return .Err("missing ')' in expression") }
+        p.pos += 1u64
+        return .Ok(inner)
+    }
+    find_parse_primary(mut p)
+}
+
+/// Parses an implicit/explicit AND chain.
+priv fn find_parse_and(mut p: FindParse) -> Result<FindExpr, str>
+needs { std.sys.Fs } {
+    let first: FindExpr = match find_parse_unary(mut p) {
+        .Ok(e) => e,
+        .Err(m) => return .Err(m),
+    }
+    let acc: FindExpr = first
+    let done: bool = false
+    while !done {
+        let tok: str = match find_peek(p) {
+            .Some(t) => t,
+            .None => {
+                done = true
+                continue
+            }
+        }
+        if tok == "-a" || tok == "-and" {
+            p.pos += 1u64
+            if p.pos >= p.args.len() {
+                return .Err("expected an expression after '$tok'")
+            }
+        } else if !find_starts_unary(tok) {
+            done = true
+            continue
+        }
+        let rhs: FindExpr = match find_parse_unary(mut p) {
+            .Ok(e) => e,
+            .Err(m) => return .Err(m),
+        }
+        acc = FindExpr.FAnd(acc, rhs)
+    }
+    .Ok(acc)
+}
+
+/// Parses an OR chain (loosest binding).
+priv fn find_parse_or(mut p: FindParse) -> Result<FindExpr, str>
+needs { std.sys.Fs } {
+    let first: FindExpr = match find_parse_and(mut p) {
+        .Ok(e) => e,
+        .Err(m) => return .Err(m),
+    }
+    let acc: FindExpr = first
+    let done: bool = false
+    while !done {
+        let tok: str = match find_peek(p) {
+            .Some(t) => t,
+            .None => {
+                done = true
+                continue
+            }
+        }
+        if tok != "-o" && tok != "-or" {
+            done = true
+            continue
+        }
+        p.pos += 1u64
+        if p.pos >= p.args.len() {
+            return .Err("expected an expression after '$tok'")
+        }
+        let rhs: FindExpr = match find_parse_and(mut p) {
+            .Ok(e) => e,
+            .Err(m) => return .Err(m),
+        }
+        acc = FindExpr.FOr(acc, rhs)
+    }
+    .Ok(acc)
+}
+
+/// Parses a full `find` expression.
+priv fn find_parse_expr(mut p: FindParse) -> Result<FindExpr, str>
+needs { std.sys.Fs } {
+    find_parse_or(mut p)
+}
+
+/// Replaces every `{}` in `arg` with `path` (for `-exec ;`).
+priv fn find_subst(arg: str, path: str) -> str {
+    let bytes: [u8] = arg
+    let out: str = ""
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == '{' && i + 1u64 < bytes.len() &&
+            bytes[i + 1u64] == '}'
+        {
+            out.push(path)
+            i += 2u64
+        } else {
+            out.push(arg[i..i + 1u64].clone())
+            i += 1u64
+        }
+    }
+    out
+}
+
+/// Runs one `-exec` command, appending its output to `run`
+/// and flagging any failure; true iff it exited 0.
+priv fn find_run_child(argv: Vec<str>, mut run: FindRun) -> bool
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    if argv.is_empty() {
+        run.failed = true
+        return false
+    }
+    let outcome: Outcome = run_applet(
+        argv[0].clone(), argv.slice(1u64, argv.len()), .None,
+    )
+    let ok: bool = outcome.code == 0u8
+    if !ok { run.failed = true }
+    run.out.append_move(outcome.out)
+    run.err.push(outcome.err)
+    ok
+}
+
+/// Runs every pending `-exec ... {} +` batch (once per
+/// starting path, splicing the paths in at the `{}` arg).
+priv fn find_flush_batches(mut run: FindRun) -> Result<(), str>
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let i: u64 = 0
+    while i < run.templates.len() {
+        if !run.batches[i].is_empty() {
+            let template: Vec<str> = run.templates[i].clone()
+            let paths: Vec<str> = run.batches[i].clone()
+            run.batches[i] = []
+            let argv: Vec<str> = []
+            let spliced: bool = false
+            let j: u64 = 0
+            while j < template.len() {
+                if template[j] == "{}" && !spliced {
+                    spliced = true
+                    let k: u64 = 0
+                    while k < paths.len() {
+                        argv.push(paths[k].clone())
+                        k += 1u64
+                    }
+                } else {
+                    argv.push(template[j].clone())
+                }
+                j += 1u64
+            }
+            find_run_child(argv, mut run)
+        }
+        i += 1u64
+    }
+    .Ok(())
+}
+
+/// Whether `path` is an empty file or directory.
+priv fn find_is_empty(path: str, st: std.sys.Stat, mut run: FindRun) -> bool
+needs { std.sys.Fs } {
+    if st.kind == std.sys.FileKind.File {
+        return st.len == 0u64
+    }
+    if st.kind != std.sys.FileKind.Dir { return false }
+    let entries_res: Result<Vec<std.sys.DirEntry>, str> = try {
+        .Ok(std.sys.Fs.list(path)?)
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    match entries_res {
+        .Ok(entries) => entries.is_empty(),
+        .Err(e) => {
+            run.err.push("bloodbox: find: $e\n")
+            run.failed = true
+            false
+        }
+    }
+}
+
+/// Evaluates `expr` against one visited path, performing
+/// actions (`-print`/`-print0`/`-exec`) into `run`.
+priv fn find_eval(
+    expr: FindExpr, path: str, st: std.sys.Stat, mut run: FindRun,
+) -> bool
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    match expr.clone() {
+        .FTrue => true,
+        .FName(pat) => glob_match(pat, leaf_name(path)),
+        .FType(t) => type_matches(st.kind, t),
+        .FPerm(bits, kind) => perm_matches(
+            st.mode.to_u64() & 4095u64, bits, kind,
+        ),
+        .FMtime(n, cmp) => mtime_matches(
+            find_floor_div(run.now_ns - st.modified.ns, FIND_DAY_NS),
+            n, cmp,
+        ),
+        .FNewer(ref_ns) => st.modified.ns > ref_ns,
+        .FEmpty => find_is_empty(path, st, mut run),
+        .FPrint => {
+            run.out.append_move(std.bytes.of_str("$path\n"))
+            true
+        }
+        .FPrint0 => {
+            run.out.append_move(std.bytes.of_str(path))
+            run.out.push(0u8)
+            true
+        }
+        .FExec(argv, batched, bid) => {
+            if batched {
+                let batch: Vec<str> = run.batches[bid].clone()
+                batch.push(path.clone())
+                run.batches[bid] = batch
+                true
+            } else {
+                let cmd: Vec<str> = []
+                let i: u64 = 0
+                while i < argv.len() {
+                    cmd.push(find_subst(argv[i], path))
+                    i += 1u64
+                }
+                find_run_child(cmd, mut run)
+            }
+        }
+        .FAnd(a, b) => {
+            find_eval(a, path, st, mut run) &&
+                find_eval(b, path, st, mut run)
+        }
+        .FOr(a, b) => {
+            find_eval(a, path, st, mut run) ||
+                find_eval(b, path, st, mut run)
+        }
+        .FNot(inner) => !find_eval(inner, path, st, mut run),
+    }
+}
+
+/// Depth-first `find` walk evaluating `expr` at each path
+/// (links never followed); per-path errors are recorded in
+/// `run` and the walk goes on.
+priv fn find_walk(
+    path: str, depth: u64, expr: FindExpr, max_depth: u64,
+    have_max: bool, mut run: FindRun,
+) -> Result<(), str>
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     let st: std.sys.Stat = match stat_or(path) {
         .Ok(s) => s,
-        .Err(e) => return .Err(e),
+        .Err(e) => {
+            run.err.push("bloodbox: find: $e\n")
+            run.failed = true
+            return .Ok(())
+        }
     }
-    let name_ok: bool = name_pat.is_empty() || glob_match(name_pat, leaf_name(path))
-    if name_ok && type_matches(st.kind, type_filter) {
-        out.push(path.clone())
+    let hit: bool = find_eval(expr, path, st, mut run)
+    if hit && !run.has_action {
+        run.out.append_move(std.bytes.of_str("$path\n"))
     }
     if st.kind != std.sys.FileKind.Dir { return .Ok(()) }
     if have_max && depth >= max_depth { return .Ok(()) }
-    if depth > MAX_TREE_DEPTH { return .Err("find: maximum depth exceeded") }
+    if depth > MAX_TREE_DEPTH {
+        run.err.push("bloodbox: find: maximum depth exceeded\n")
+        run.failed = true
+        return .Ok(())
+    }
     let entries_res: Result<Vec<std.sys.DirEntry>, str> = try {
         .Ok(std.sys.Fs.list(path)?)
     } catch {
@@ -200,7 +736,11 @@ needs { std.sys.Fs } {
     }
     let entries: Vec<std.sys.DirEntry> = match entries_res {
         .Ok(list) => list,
-        .Err(e) => return .Err(e),
+        .Err(e) => {
+            run.err.push("bloodbox: find: $e\n")
+            run.failed = true
+            return .Ok(())
+        }
     }
     let names: Vec<str> = []
     let idx: u64 = 0
@@ -212,10 +752,9 @@ needs { std.sys.Fs } {
     let j: u64 = 0
     while j < names.len() {
         let child: str = std.path.join(path, names[j].clone())
-        match find_collect(child, depth + 1u64, name_pat, type_filter, max_depth, have_max, mut out) {
-            .Ok(()) => (),
-            .Err(e) => return .Err(e),
-        }
+        find_walk(
+            child, depth + 1u64, expr, max_depth, have_max, mut run,
+        )
         j += 1u64
     }
     .Ok(())
@@ -1167,70 +1706,88 @@ priv fn applet_dirname(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
     ok_text(out)
 }
 
-/// `find [PATH] [-name GLOB] [-type f|d|l] [-maxdepth N]`
+/// `find [PATH...] [EXPR]` — depth-first walk (links not
+/// followed) evaluating a find expression: `-name GLOB`,
+/// `-type f|d|l`, `-perm [-/+//]OCTAL`, `-mtime [-+]N`,
+/// `-newer FILE`, `-empty`, boolean `-a`/`-o`/`!`/`-not`/
+/// `( )`, global `-maxdepth N`, and the actions `-print`,
+/// `-print0`, `-exec CMD ;` and `-exec CMD {} +` (run via
+/// `run_applet`). Without any action, matches print.
+/// Exit status is nonzero on any error or failed `-exec`.
 priv fn applet_find(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
-needs { std.sys.Fs } {
-    let start: str = "."
-    let have_start: bool = false
-    let name_pat: str = ""
-    let type_filter: str = ""
-    let max_depth: u64 = 0
-    let have_max: bool = false
-    let stop_flags: bool = false
-    let i: u64 = 0
-    while i < args.len() {
-        let a: str = args[i].clone()
-        if !stop_flags && a == "--" {
-            stop_flags = true
-        } else if !stop_flags && (a == "-name" || a == "-type" || a == "-maxdepth") {
-            let kind: str = a.clone()
-            i += 1u64
-            if i >= args.len() {
-                return usage_err("find", "option requires an argument: '$kind'")
-            }
-            let value: str = args[i].clone()
-            if kind == "-name" {
-                name_pat = value
-            } else if kind == "-type" {
-                if value.len() != 1u64 || !(value == "f" || value == "d" || value == "l") {
-                    return usage_err("find", "unknown type '$value'")
-                }
-                type_filter = value
-            } else {
-                match parse_u64_opt(value) {
-                    .Some(v) => {
-                        max_depth = v
-                        have_max = true
-                    }
-                    .None => return usage_err("find", "invalid maxdepth '$value'"),
-                }
-            }
-        } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 &&
-            a.byte(1) != '-' && have_start == false && a != "-name" &&
-            a != "-type" && a != "-maxdepth"
-        {
-            // A dash-leading first operand is a path only via --.
-            if start == "." && !have_start && a.starts_with("/") {
-                start = a
-                have_start = true
-            } else {
-                return usage_err("find", "unknown option '$a'")
-            }
-        } else if !have_start {
-            start = a
-            have_start = true
-        } else if !stop_flags && a.starts_with("-") {
-            return usage_err("find", "unknown option '$a'")
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let paths: Vec<str> = []
+    let pos: u64 = 0
+    let scanning: bool = true
+    while scanning && pos < args.len() {
+        let a: str = args[pos].clone()
+        if a == "--" {
+            pos += 1u64
+        } else if find_starts_unary(a) {
+            scanning = false
         } else {
-            return usage_err("find", "too many arguments")
+            paths.push(a)
+            pos += 1u64
         }
-        i += 1u64
     }
-    let collected: Vec<str> = []
-    match find_collect(start, 0, name_pat, type_filter, max_depth, have_max, mut collected) {
-        .Ok(()) => ok_text(join_lines(collected)),
-        .Err(e) => err_out(1, "bloodbox: find: $e\n"),
+    if paths.is_empty() { paths.push(".") }
+    let parse: FindParse = FindParse {
+        args: args.slice(pos, args.len()),
+        pos: 0,
+        max_depth: 0,
+        have_max: false,
+        has_action: false,
+        templates: [],
     }
+    let expr: FindExpr = if pos < args.len() {
+        match find_parse_expr(mut parse) {
+            .Ok(e) => e,
+            .Err(m) => return usage_err("find", m),
+        }
+    } else {
+        FindExpr.FTrue
+    }
+    if parse.pos < parse.args.len() {
+        let tok: str = parse.args[parse.pos].clone()
+        if tok == ")" {
+            return usage_err("find", "unexpected ')'")
+        }
+        if tok.starts_with("-") {
+            return usage_err("find", "unexpected '$tok'")
+        }
+        return usage_err(
+            "find", "paths must precede expression: '$tok'",
+        )
+    }
+    let max_depth: u64 = parse.max_depth
+    let have_max: bool = parse.have_max
+    let has_action: bool = parse.has_action
+    let templates: Vec<Vec<str>> = parse.templates.clone()
+    let batches: Vec<Vec<str>> = []
+    let bi: u64 = 0
+    while bi < templates.len() {
+        batches.push([])
+        bi += 1u64
+    }
+    let run: FindRun = FindRun {
+        out: [],
+        err: "",
+        failed: false,
+        now_ns: std.sys.Clock.wall().ns,
+        has_action,
+        templates,
+        batches,
+    }
+    let pi: u64 = 0
+    while pi < paths.len() {
+        find_walk(
+            paths[pi].clone(), 0, expr, max_depth, have_max, mut run,
+        )
+        find_flush_batches(mut run)
+        pi += 1u64
+    }
+    let code: u8 = if run.failed { 1 } else { 0 }
+    Outcome { code, out: run.out, err: run.err }
 }
 
 /// Human-readable size (`1023`, `1.5K`, `2.0M`, ...).
