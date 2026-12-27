@@ -1,0 +1,72 @@
+# https://taskfile.dev
+
+version: "3"
+
+vars:
+  BLOOD: '{{default "blood" .BLOOD_BIN}}'
+  BIN_DIR: bin
+  BIN: '{{.BIN_DIR}}/swords'
+  PORT: '{{default "8797" .PORT}}'
+
+tasks:
+  default: [{ task: build:all }]
+
+  build:
+    desc: Build the native swords binary with blood
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - "{{.BLOOD}} build -o {{.BIN}} ."
+    generates:
+      - "{{.BIN}}"
+
+  build:web:
+    desc: Build the zero-import Wasm cdylib into web/surface.wasm
+    cmds:
+      - "{{.BLOOD}} build swords --cdylib --target wasm32-unknown-unknown -o web/surface.wasm"
+    generates:
+      - "web/surface.wasm"
+
+  build:all:
+    desc: Build the native binary and the web Wasm
+    deps: [build, build:web]
+
+  test:
+    desc: Run the blood test suites
+    cmds:
+      - "{{.BLOOD}} test"
+
+  check:
+    desc: Type-check (and ownership-check) the package
+    cmds:
+      - "{{.BLOOD}} check"
+
+  lint:
+    desc: Lint the package
+    cmds:
+      - "{{.BLOOD}} lint"
+
+  gate:
+    desc: "Full finish gate: check, lint, test, build all"
+    deps: [check, lint, test, build:all]
+
+  serve:
+    desc: Serve the web game on http://127.0.0.1:{{.PORT}} (Blood HTTP server)
+    deps: [build, build:web]
+    cmds:
+      - ./{{.BIN}} serve --dir web --port {{.PORT}}
+
+  dev:
+    desc: Hot-reload dev loop via air (rebuilds on .blood/web changes)
+    cmds:
+      - air
+
+  run:
+    desc: Run the native CLI (args after -- pass through)
+    deps: [build]
+    cmds:
+      - ./{{.BIN}} {{.CLI_ARGS}}
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - rm -rf {{.BIN_DIR}} web/surface.wasm dist .blood .tmp .air-build

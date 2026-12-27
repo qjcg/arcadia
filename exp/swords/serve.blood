@@ -1,0 +1,187 @@
+// Minimal static HTTP server over `std.sys.Net`: serves the
+// web/ directory (index page, host JS, surface.wasm) one
+// request per connection. Deliberately tiny: GET only, path
+// traversal refused, MIME by extension, `Connection: close`.
+namespace swords
+
+/// HTTP status lines used by the server.
+priv fn status_line(code: u64) -> str {
+    if code == 200u64 {
+        "HTTP/1.1 200 OK"
+    } else if code == 403u64 {
+        "HTTP/1.1 403 Forbidden"
+    } else if code == 404u64 {
+        "HTTP/1.1 404 Not Found"
+    } else {
+        "HTTP/1.1 400 Bad Request"
+    }
+}
+
+/// MIME type for a served path.
+priv fn mime_of(path: str) -> str {
+    if path.ends_with(".html") {
+        "text/html; charset=utf-8"
+    } else if path.ends_with(".js") {
+        "text/javascript; charset=utf-8"
+    } else if path.ends_with(".wasm") {
+        "application/wasm"
+    } else if path.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else if path.ends_with(".png") {
+        "image/png"
+    } else if path.ends_with(".svg") {
+        "image/svg+xml"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// The request path from a request head (`GET /x HTTP/1.1`),
+/// without query string; "" when malformed.
+priv fn request_path(head: str) -> str {
+    let parts: Vec<str> = head.split(" ")
+    if parts.len() < 2u64 {
+        return ""
+    }
+    if parts[0] != "GET" {
+        return ""
+    }
+    let raw: str = parts[1].clone()
+    let q: u64 = raw.find("?") ?? raw.len()
+    raw[0u64..q].clone()
+}
+
+/// Normalizes a URL path to a served relative path: leading
+/// slash stripped, root maps to index.html, any `..` segment
+/// refused (returns None).
+priv fn serve_relpath(url_path: str) -> Option<str> {
+    let p: str = url_path.clone()
+    if p.starts_with("/") {
+        p = p[1u64..].clone()
+    }
+    if p.is_empty() {
+        p = "index.html"
+    }
+    if p.split("/").contains("..") {
+        return .None
+    }
+    if p.contains("//") {
+        return .None
+    }
+    .Some(p)
+}
+
+/// Sends a full response (head + body) on `fd`.
+priv fn send_response(
+    fd: std.os.Fd, code: u64, ctype: str, body: Vec<u8>,
+) needs { std.sys.Net } {
+    let head: str = "${status_line(code)}\r\n"
+    head.push("Content-Type: ${ctype}\r\n")
+    head.push("Content-Length: ${body.len()}\r\n")
+    head.push("Connection: close\r\n")
+    head.push("\r\n")
+    let wire: std.bytes.Bytes = std.bytes.Bytes.from_vec(move std.bytes.of_str(head))
+    wire.push_bytes(body.view_of())
+    let sent: Option<u8> = try {
+        std.sys.Net.send(fd, wire.view_of())?
+        .Some(0u8)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match sent {
+        .Some(_) => {}
+        .None => {}
+    }
+}
+
+/// Handles one connection: read the request head, map the
+/// path into `dir`, serve the file (or an error page).
+priv fn handle_conn(move fd: std.os.Fd, dir: str)
+needs { std.sys.Net, std.sys.Fs } {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let got: Option<u64> = try {
+        .Some(std.sys.Net.recv_upto(fd, mut buf, 16384u64)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match got {
+        .None => {
+            std.sys.Net.close_quiet(move fd)
+        }
+        .Some(_) => {
+            let head_s: str = buf.to_str() ?? ""
+            let url_path: str = request_path(head_s)
+            match serve_relpath(url_path) {
+                .None => {
+                    send_response(
+                        fd, 403u64, "text/plain; charset=utf-8",
+                        std.bytes.of_str("403 Forbidden\n"),
+                    )
+                }
+                .Some(rel) => {
+                    let full: str = std.path.join(dir, rel)
+                    let body: Option<Vec<u8>> = try {
+                        .Some(std.sys.Fs.read(full)?)
+                    } catch {
+                        std.sys.IoError { .. } => .None,
+                    }
+                    match body {
+                        .Some(bytes) => {
+                            send_response(fd, 200u64, mime_of(rel), bytes)
+                        }
+                        .None => {
+                            send_response(
+                                fd, 404u64, "text/plain; charset=utf-8",
+                                std.bytes.of_str("404 Not Found\n"),
+                            )
+                        }
+                    }
+                }
+            }
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+}
+
+/// Serves `dir` on 127.0.0.1:`port` forever (until killed).
+/// Returns 1 only when the listener cannot be opened.
+pub fn serve_dir(dir: str, port: u64) -> u8
+needs { std.sys.Net, std.sys.Fs, std.sys.Stdio } {
+    let addr: std.sys.SocketAddr = std.sys.SocketAddr.localhost(port.to_u16())
+    let listener: Option<std.os.Fd> = try {
+        .Some(std.sys.Net.listen(addr, std.sys.ListenOptions {})?)
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            std.sys.Stdio.eprintln(
+                "swords serve: cannot listen on ${p} (${std.sys.IoKind.message(kind)})",
+            )
+            .None
+        }
+    }
+    match listener {
+        .None => 1u8,
+        .Some(lfd) => {
+            std.sys.Stdio.eprintln(
+                "swords: serving ${dir} on http://127.0.0.1:${port}/ (Ctrl-C to stop)",
+            )
+            let stop: u8 = 0u8
+            let alive: bool = true
+            while alive {
+                let conn: Option<std.os.Fd> = try {
+                    .Some(std.sys.Net.accept(lfd)?)
+                } catch {
+                    std.sys.IoError { .. } => .None,
+                }
+                match conn {
+                    .Some(fd) => handle_conn(move fd, dir),
+                    .None => {
+                        stop = 1u8
+                        break
+                    }
+                }
+            }
+            std.sys.Net.close_quiet(move lfd)
+            stop
+        }
+    }
+}

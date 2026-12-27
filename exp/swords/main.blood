@@ -1,9 +1,266 @@
-// Native program entry. The browser build is the Wasm
-// cdylib in frame.blood over game.blood; this native binary
-// adds the CLI and the static file server (serve.blood).
+// Native program entry: the `swords` CLI over the same
+// pure model the browser Wasm runs. Subcommands: `levels`
+// (campaign table), `scramble SEED SIZE LEN` (reproducible
+// scramble with a solvability proof), `check` (self-verity
+// for every level), `daily YYYYMMDD`, and `serve` (the
+// Blood HTTP server for the web build). The browser build
+// itself is the Wasm cdylib in frame.blood (see Taskfile).
 namespace swords
 
-/// The program entry (expanded with the CLI in main's run).
+/// The release version, as `--version` prints it.
+pub const VERSION: str = "0.1.0"
+
+/// Usage text for `--help`.
+pub const USAGE: str = """
+swords — a 3D puzzle of blades (pure Blood)
+
+Align every sword in the cube to the crown: twists of a
+layer rotate its cubies; bright gold blades point true.
+
+Usage:
+  swords serve [--port N] [--dir PATH]   serve the web game (default :8797, dir web/)
+  swords levels                          list the campaign seals
+  swords scramble SEED SIZE LEN          print a scramble (verified solvable)
+  swords daily YYYYMMDD                  the daily seal for a date
+  swords check                           verify every level end to end
+  swords --help / --version
+"""
+
+/// Writes `text` to stdout, returning the exit code.
+priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
+    let r: Option<u8> = try {
+        std.sys.Stdio.write_out(std.bytes.of_str(text))?
+        .Some(0u8)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match r {
+        .Some(c) => c,
+        .None => {
+            std.sys.Stdio.eprintln("swords: write error")
+            1u8
+        }
+    }
+}
+
+/// Writes a usage error to stderr; exit code 2.
+priv fn usage_err(msg: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("swords: ${msg}")
+    std.sys.Stdio.eprintln("try 'swords --help'")
+    2u8
+}
+
+/// The value after `--flag` or in `--flag=value`, if present.
+priv fn opt_value(args: Vec<str>, flag: str) -> Option<str> {
+    let prefix: str = "${flag}="
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == flag {
+            if i + 1u64 < args.len() {
+                return .Some(args[i + 1u64].clone())
+            }
+            return .None
+        }
+        if a.starts_with(prefix) {
+            return .Some(a[prefix.len()..].clone())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Parses a decimal u64; None on malformed input.
+priv fn parse_u64(s: str) -> Option<u64> {
+    let r: Option<u64> = try {
+        .Some(std.num.parse_u64(s)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    r
+}
+
+/// `--flag` value parsed as u64, else `fallback`.
+priv fn u64_flag(args: Vec<str>, flag: str, fallback: u64) -> u64 {
+    match opt_value(args, flag) {
+        .Some(v) => parse_u64(v) ?? fallback,
+        .None => fallback,
+    }
+}
+
+/// The campaign table.
+priv fn levels_text() -> str {
+    let out: str = "SWORDS campaign seals\n\n"
+    out.push("##  Seal            Cube    Scramble  Seed        Par\n")
+    let levels: Vec<Level> = level_list()
+    let i: u64 = 0
+    while i < levels.len() {
+        let lv: Level = levels[i].clone()
+        out.push(
+            "${lv.numeral}   ${lv.name}   ${lv.size}x${lv.size}x${lv.size}   ${lv.scramble_len} twists   seed ${lv.seed}   par ${lv.par}\n",
+        )
+        i += 1u64
+    }
+    out.push("\nServe the game with: swords serve   (or: task serve)\n")
+    out
+}
+
+/// Joins move codes with single spaces.
+priv fn join_codes(moves: Vec<Move>) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < moves.len() {
+        if i > 0u64 {
+            out.push(" ")
+        }
+        out.push(move_code(moves[i]))
+        i += 1u64
+    }
+    out
+}
+
+/// `scramble SEED SIZE LEN`: print the moves and prove the
+/// scramble solvable by undoing it in reverse.
+priv fn cmd_scramble(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    if args.len() < 4u64 {
+        return usage_err("scramble needs SEED SIZE LEN")
+    }
+    let seed: Option<u64> = parse_u64(args[1].clone())
+    let size: Option<u64> = parse_u64(args[2].clone())
+    let len: Option<u64> = parse_u64(args[3].clone())
+    let (sd, sz, ln): (u64, u64, u64) = match (seed, size, len) {
+        (.Some(a), .Some(b), .Some(c)) => (a, b, c),
+        _ => return usage_err("scramble arguments must be unsigned integers"),
+    }
+    if sz < 2u64 || sz > 6u64 {
+        return usage_err("scramble SIZE must be 2..6")
+    }
+    if ln > 10000u64 {
+        return usage_err("scramble LEN must be at most 10000")
+    }
+    let (m, moves): (Model, Vec<Move>) = scrambled(sz, sd, ln)
+    let start_errors: u64 = errors(m)
+    let i: u64 = moves.len()
+    while i > 0u64 {
+        i -= 1u64
+        twist(mut m, inverse(moves[i]))
+    }
+    let text: str = if all_home(m) && solved(m) {
+        "${join_codes(moves)}\nverified: ${start_errors} swords mispointed, reverse sequence solves\n"
+    } else {
+        "${join_codes(moves)}\nFAILED: reverse sequence does not solve\n"
+    }
+    let _code: u8 = write_stdout(text)
+    if all_home(m) { 0u8 } else { 1u8 }
+}
+
+/// `daily YYYYMMDD`: seed, scramble and starting errors.
+priv fn cmd_daily(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    if args.len() < 2u64 {
+        return usage_err("daily needs YYYYMMDD")
+    }
+    let date: Option<u64> = parse_u64(args[1].clone())
+    match date {
+        .Some(d) => {
+            let lv: Level = daily_level(d)
+            let (m, moves): (Model, Vec<Move>) =
+                scrambled(lv.size, lv.seed, lv.scramble_len)
+            write_stdout(
+                "daily seal ${d}: seed ${lv.seed}, ${errors(m)} swords mispointed\n${join_codes(moves)}\n",
+            )
+        }
+        .None => usage_err("daily needs a date like 20261226"),
+    }
+}
+
+/// `check`: every level scrambles unsolved, five oracle
+/// nudges strictly improve it, and reversal solves it.
+priv fn cmd_check() -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let levels: Vec<Level> = level_list()
+    let failures: u64 = 0u64
+    let i: u64 = 0
+    while i < levels.len() {
+        let lv: Level = levels[i].clone()
+        let (m, moves): (Model, Vec<Move>) =
+            scrambled(lv.size, lv.seed, lv.scramble_len)
+        let start: u64 = errors(m)
+        let ok_start: bool = start > 0u64
+        let m2: Model = m.clone()
+        let n: u64 = 0
+        while n < 5u64 {
+            match hint(m2) {
+                .Some(mv) => twist(mut m2, mv),
+                .None => break,
+            }
+            n += 1u64
+        }
+        let improved: bool = errors(m2) < start
+        let j: u64 = moves.len()
+        while j > 0u64 {
+            j -= 1u64
+            twist(mut m, inverse(moves[j]))
+        }
+        let reversed_ok: bool = all_home(m) && solved(m)
+        if ok_start && improved && reversed_ok {
+            std.sys.Stdio.eprintln(
+                "ok ${lv.numeral} ${lv.name}: ${start} mispointed, oracle improves, reverse solves",
+            )
+        } else {
+            failures += 1u64
+            std.sys.Stdio.eprintln(
+                "FAIL ${lv.numeral} ${lv.name} (start=${start} improved=${improved} reversed=${reversed_ok})",
+            )
+        }
+        i += 1u64
+    }
+    if std.sys.Fs.exists("web/index.html") ?? false {
+        std.sys.Stdio.eprintln("ok web/index.html present")
+    } else {
+        std.sys.Stdio.eprintln(
+            "note: web/index.html not found here; run from exp/swords (task build:web supplies web/surface.wasm)",
+        )
+    }
+    if failures == 0u64 { 0u8 } else { 1u8 }
+}
+
+/// The program body inside the host layers.
+priv fn run_main() -> u8
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Net } {
+    let args: Vec<str> = std.os.args()
+    if args.is_empty() {
+        return write_stdout(USAGE.clone())
+    }
+    let first: str = args[0].clone()
+    if first == "--help" || first == "-h" || first == "help" {
+        return write_stdout(USAGE.clone())
+    }
+    if first == "--version" || first == "-V" {
+        return write_stdout("swords ${VERSION}\n")
+    }
+    if first == "levels" {
+        return write_stdout(levels_text())
+    }
+    if first == "scramble" {
+        return cmd_scramble(args)
+    }
+    if first == "daily" {
+        return cmd_daily(args)
+    }
+    if first == "check" {
+        return cmd_check()
+    }
+    if first == "serve" {
+        let port: u64 = u64_flag(args, "--port", 8797u64)
+        let dir: str = opt_value(args, "--dir") ?? "web"
+        return serve_dir(dir, port)
+    }
+    usage_err("unknown command '${first}'")
+}
+
+/// The program entry: wire the host layer, then run.
 pub fn main() -> u8 {
-    0
+    provide { std.sys.Host } {
+        run_main()
+    }
 }

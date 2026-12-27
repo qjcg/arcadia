@@ -1,0 +1,15 @@
+root = "."
+tmp_dir = ".air-build"
+
+[build]
+  cmd = "task build:all"
+  bin = "./bin/swords serve --dir web --port 8797"
+  entrypoint = "./bin/swords serve --dir web --port 8797"
+  delay = 600
+  poll = true
+  rerun = false
+  exclude_dir = ["web/js", ".blood", "bin", ".air-build", ".tmp", "dist"]
+  include_ext = ["blood", "html", "js", "css"]
+
+[screen]
+  clear_on_rebuild = false
