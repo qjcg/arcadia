@@ -4,7 +4,7 @@ test "echo.Main.Joins args with spaces" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         let o = run_applet("echo", ["hello", "world"], .None)
         assert o.code == 0u8
-        assert o.out == "hello world\n"
+        assert out_text(o) == "hello world\n"
         assert o.err == ""
     }
 }
@@ -12,11 +12,11 @@ test "echo.Main.Joins args with spaces" {
 test "echo.Main.Dash n suppresses the newline" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         let a = run_applet("echo", ["-n", "no newline"], .None)
-        assert a.out == "no newline"
+        assert out_text(a) == "no newline"
         let b = run_applet("echo", ["-e", r"a\nb"], .None)
-        assert b.out == "a\nb\n"
+        assert out_text(b) == "a\nb\n"
         let c = run_applet("echo", [], .None)
-        assert c.out == "\n"
+        assert out_text(c) == "\n"
     }
 }
 

@@ -84,18 +84,18 @@ test "ls_applet.Main.Listing hidden long missing" {
         std.sys.write_text("/d/.hidden", "x")?
         let plain = applet_ls(["/d"], .None)
         assert plain.code == 0u8
-        assert plain.out == "a.txt\nb.txt\nsub\n"
+        assert out_text(plain) == "a.txt\nb.txt\nsub\n"
         let all = applet_ls(["-a", "/d"], .None)
-        assert all.out == ".hidden\na.txt\nb.txt\nsub\n"
+        assert out_text(all) == ".hidden\na.txt\nb.txt\nsub\n"
         let long = applet_ls(["-l", "/d/a.txt"], .None)
         assert long.code == 0u8
-        assert long.out.contains("a.txt")
-        assert long.out.contains("5")
+        assert out_text(long).contains("a.txt")
+        assert out_text(long).contains("5")
         let missing = applet_ls(["/d/nope"], .None)
         assert missing.code == 1u8
         assert missing.err.contains("/d/nope")
         let rec = applet_ls(["-R", "/d"], .None)
-        assert rec.out.contains("/d/sub:")
+        assert out_text(rec).contains("/d/sub:")
     }
 }
 
@@ -164,19 +164,19 @@ test "find_du_stat.Main.Walks sizes formats" {
         std.sys.write_text("/t/sub/c.md", "f")?
         let named = applet_find(["/t", "-name", "*.txt"], .None)
         assert named.code == 0u8
-        assert named.out == "/t/a.txt\n/t/sub/b.txt\n"
+        assert out_text(named) == "/t/a.txt\n/t/sub/b.txt\n"
         let dirs = applet_find(["/t", "-type", "d"], .None)
-        assert dirs.out == "/t\n/t/sub\n"
+        assert out_text(dirs) == "/t\n/t/sub\n"
         let shallow = applet_find(["/t", "-maxdepth", "1"], .None)
-        assert shallow.out == "/t\n/t/a.txt\n/t/sub\n"
+        assert out_text(shallow) == "/t\n/t/a.txt\n/t/sub\n"
         let du = applet_du(["/t"], .None)
-        assert du.out == "6\t/t\n"
+        assert out_text(du) == "6\t/t\n"
         let st = applet_stat(["/t/a.txt"], .None)
         assert st.code == 0u8
-        assert st.out.contains("Size: 3")
-        assert st.out.contains("Type: file")
+        assert out_text(st).contains("Size: 3")
+        assert out_text(st).contains("Type: file")
         let fmt = applet_stat(["-c", "%s %n %F", "/t/a.txt"], .None)
-        assert fmt.out == "3 /t/a.txt file\n"
+        assert out_text(fmt) == "3 /t/a.txt file\n"
         let badfmt = applet_stat(["-c", "%q", "/t/a.txt"], .None)
         assert badfmt.code == 1u8
     }
@@ -187,16 +187,16 @@ test "dd_cmp.Main.Block copies comparisons" {
         std.sys.write_text("/in", "0123456789")?
         let head = applet_dd(["if=/in", "bs=2", "count=2"], .None)
         assert head.code == 0u8
-        assert head.out == "0123"
+        assert out_text(head) == "0123"
         let skipped = applet_dd(["if=/in", "bs=3", "skip=1", "count=1"], .None)
-        assert skipped.out == "345"
+        assert out_text(skipped) == "345"
         let tofile = applet_dd(["if=/in", "of=/out", "bs=2", "count=1"], .None)
         assert tofile.code == 0u8
         assert std.sys.Fs.read_text("/out")? == "01"
         let from_stdin = applet_dd(
             ["bs=2", "count=2"], .Some(std.bytes.of_str("abcdef")),
         )
-        assert from_stdin.out == "abcd"
+        assert out_text(from_stdin) == "abcd"
         std.sys.write_text("/same", "0123456789")?
         let same = applet_cmp(["/in", "/same"], .None)
         assert same.code == 0u8

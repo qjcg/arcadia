@@ -168,6 +168,88 @@ priv fn join_lines(lines: Vec<str>) -> str {
     out
 }
 
+/// Lossy UTF-8 text of an outcome's stdout bytes (the
+/// byte-safe `Outcome.out` decoded for text callers/tests).
+priv fn out_text(o: Outcome) -> str {
+    std.text.from_utf8_lossy(o.out.view_of())
+}
+
+/// The lines of `data` split on `\n` (terminators dropped; a
+/// trailing newline ends the last line, as `str.lines()`).
+priv fn byte_lines(data: Vec<u8>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < data.len() {
+        if data[i] == '\n' {
+            out.push(data.slice(start, i))
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < data.len() {
+        out.push(data.slice(start, data.len()))
+    }
+    out
+}
+
+/// Joins byte lines each followed by `\n`.
+priv fn join_lines_bytes(lines: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        out.append_move(lines[i].clone())
+        out.push('\n')
+        i += 1u64
+    }
+    out
+}
+
+/// Whether `hay` contains the byte sequence `needle`.
+priv fn bytes_contains(hay: Vec<u8>, needle: Vec<u8>) -> bool {
+    if needle.is_empty() { return true }
+    if needle.len() > hay.len() { return false }
+    let at: u64 = 0
+    while at + needle.len() <= hay.len() {
+        let k: u64 = 0
+        let hit: bool = true
+        while k < needle.len() {
+            if hay[at + k] != needle[k] { hit = false }
+            k += 1u64
+        }
+        if hit { return true }
+        at += 1u64
+    }
+    false
+}
+
+/// ASCII-lowercases one byte.
+priv fn lower_byte(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+/// ASCII-lowercased copy of `data`.
+priv fn lower_bytes(data: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < data.len() {
+        out.push(lower_byte(data[i]))
+        i += 1u64
+    }
+    out
+}
+
+/// Lexicographic byte comparison (`sort` order).
+priv fn cmp_bytes(a: Vec<u8>, b: Vec<u8>) -> Ordering {
+    let n: u64 = if a.len() < b.len() { a.len() } else { b.len() }
+    let i: u64 = 0
+    while i < n {
+        if a[i] != b[i] { return a[i].cmp(b[i]) }
+        i += 1u64
+    }
+    a.len().cmp(b.len())
+}
+
 /// Lowercase hex encoding of raw bytes.
 priv fn hex_bytes(data: [u8]) -> str {
     let digits: str = "0123456789abcdef"

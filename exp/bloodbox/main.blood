@@ -9,21 +9,30 @@ namespace bloodbox
 /// The release version, as `--version` prints it.
 pub const VERSION: str = "0.1.0"
 
-/// One applet run: exit code plus captured stdout and stderr.
-/// Buffering whole output keeps applets pure string transforms,
-/// which is what makes pipelines in `sh.blood` trivial.
+/// One applet run: exit code plus captured stdout bytes and
+/// stderr text. Stdout is bytes (not text) so byte-transparent
+/// applets (`cat`, `tee`, `dd` to stdout, base64 decode, ...)
+/// round-trip binary data exactly; text applets encode at the
+/// boundary via `ok_text`. Buffering whole output keeps
+/// applets pure transforms, which is what makes pipelines in
+/// `sh.blood` trivial.
 pub struct Outcome {
     pub code: u8,
-    pub out: str,
+    pub out: Vec<u8>,
     pub err: str,
 }
 
-priv fn ok_out(move out: str) -> Outcome {
+priv fn ok_out(move out: Vec<u8>) -> Outcome {
     Outcome { code: 0, out, err: "" }
 }
 
+/// A successful outcome from text output (encoded as bytes).
+priv fn ok_text(move text: str) -> Outcome {
+    ok_out(std.bytes.of_str(text))
+}
+
 priv fn err_out(code: u8, move err: str) -> Outcome {
-    Outcome { code, out: "", err }
+    Outcome { code, out: [], err }
 }
 
 /// The trailing path component (`/bin/echo` -> `echo`).
@@ -82,7 +91,7 @@ priv fn applet_echo(args: Vec<str>) -> Outcome {
     let text: str = join_args(rest)
     text = if escapes { expand_escapes(text) } else { text }
     if newline { text.push("\n") }
-    ok_out(move text)
+    ok_text(move text)
 }
 
 /// Expands the `echo -e` escapes in `text`.
@@ -143,12 +152,12 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     if name != "test" && name != "[" && name != "sh" && !args.is_empty() &&
         (args[0] == "--help" || (args[0] == "-h" && name != "du"))
     {
-        return ok_out(applet_help(name))
+        return ok_text(applet_help(name))
     }
     if name == "echo" {
         applet_echo(args)
     } else if name == "true" {
-        ok_out("")
+        ok_text("")
     } else if name == "false" {
         err_out(1, "")
     } else if name == "base64" {
@@ -340,7 +349,7 @@ needs { std.sys.Fs, std.sys.Process } {
     let code: u8 = if err_text.is_empty() { 0 } else { 1 }
     Outcome {
         code,
-        out: "installed $count applet links in $dir\n",
+        out: std.bytes.of_str("installed $count applet links in $dir\n"),
         err: err_text,
     }
 }
@@ -351,7 +360,7 @@ priv fn emit(o: Outcome) -> u8 needs { std.sys.Stdio } {
         std.sys.Stdio.eprintln(o.err.trim())
     }
     let r: Option<u8> = try {
-        std.sys.Stdio.write_out(std.bytes.of_str(o.out))?
+        std.sys.Stdio.write_out(o.out.view_of())?
         .Some(o.code)
     } catch {
         std.sys.IoError { .. } => .None,
@@ -384,37 +393,37 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process }
         return emit(run_applet(base, args, .None))
     }
     if args.is_empty() {
-        return emit(ok_out(root_help()))
+        return emit(ok_text(root_help()))
     }
     let first: str = args[0].clone()
     if first == "help" {
         if args.len() > 1u64 {
             let topic: str = args[1].clone()
             if is_applet_name(topic) {
-                return emit(ok_out(applet_help(topic)))
+                return emit(ok_text(applet_help(topic)))
             }
             return emit(err_out(1, "bloodbox: help: unknown applet '$topic'\n"))
         }
-        return emit(ok_out(root_help()))
+        return emit(ok_text(root_help()))
     }
     if first == "--help" {
         if args.len() > 1u64 {
             let topic: str = args[1].clone()
             if is_applet_name(topic) {
-                return emit(ok_out(applet_help(topic)))
+                return emit(ok_text(applet_help(topic)))
             }
             return emit(err_out(1, "bloodbox: --help: unknown applet '$topic'\n"))
         }
-        return emit(ok_out(root_help()))
+        return emit(ok_text(root_help()))
     }
     if first == "-h" {
-        return emit(ok_out(root_help()))
+        return emit(ok_text(root_help()))
     }
     if first == "--version" || first == "-V" {
-        return emit(ok_out(version_banner()))
+        return emit(ok_text(version_banner()))
     }
     if first == "--list" {
-        return emit(ok_out(join_lines(applet_names())))
+        return emit(ok_text(join_lines(applet_names())))
     }
     if first == "--install" {
         let dir: str = install_dir_of(args)

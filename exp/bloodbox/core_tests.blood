@@ -29,16 +29,16 @@ test "date_applet.Main.Fixed epoch formats" {
     provide { std.sys.Clock.Fixed } {
         let standard = applet_date([], .None)
         assert standard.code == 0u8
-        assert standard.out.contains("1970")
-        assert standard.out.contains("UTC")
+        assert out_text(standard).contains("1970")
+        assert out_text(standard).contains("UTC")
         let epoch = applet_date(["+%s"], .None)
-        assert epoch.out == "0\n"
+        assert out_text(epoch) == "0\n"
         let iso = applet_date(["-I"], .None)
-        assert iso.out == "1970-01-01\n"
+        assert out_text(iso) == "1970-01-01\n"
         let rfc = applet_date(["-R"], .None)
-        assert rfc.out.contains("+0000")
+        assert out_text(rfc).contains("+0000")
         let ymd = applet_date(["-d", "@1000000000", "+%Y-%m-%d %H:%M:%S"], .None)
-        assert ymd.out == "2001-09-09 01:46:40\n"
+        assert out_text(ymd) == "2001-09-09 01:46:40\n"
         let bad = applet_date(["-d", "garbage"], .None)
         assert bad.code == 1u8
         let mixed: str = date_format("%s %Y", std.time.Timestamp { ns: 1000000000000000000 })
@@ -50,11 +50,11 @@ test "pwd_applet.Main.Virtual cwd falls back to PWD" {
     provide { std.sys.MemFs, std.sys.Env.Test } {
         let bare = applet_pwd([], .None)
         assert bare.code == 0u8
-        assert bare.out == ".\n"
+        assert out_text(bare) == ".\n"
         std.sys.Env.Test.set("PWD", "/work")
         let r = applet_pwd([], .None)
         assert r.code == 0u8
-        assert r.out == "/work\n"
+        assert out_text(r) == "/work\n"
     }
 }
 
@@ -64,18 +64,18 @@ test "identity_applets.Main.Env-backed answers" {
         std.sys.Env.Test.set("HOSTNAME", "box1")
         let who = applet_whoami([], .None)
         assert who.code == 0u8
-        assert who.out == "alice\n"
+        assert out_text(who) == "alice\n"
         let host = applet_hostname([], .None)
         assert host.code == 0u8
-        assert host.out != "\n"
-        assert !host.out.contains("box1\n") || host.out == "box1\n"
+        assert out_text(host) != "\n"
+        assert !out_text(host).contains("box1\n") || out_text(host) == "box1\n"
         let un = applet_uname(["-s"], .None)
         assert un.code == 0u8
-        assert un.out.ends_with("\n")
-        assert !un.out.contains("  ")
+        assert out_text(un).ends_with("\n")
+        assert !out_text(un).contains("  ")
         let un_all = applet_uname(["-a"], .None)
         assert un_all.code == 0u8
-        assert un_all.out.contains(" ")
+        assert out_text(un_all).contains(" ")
     }
 }
 
@@ -102,25 +102,25 @@ test "env_printenv.Main.Listing overlay and clear" {
         std.sys.Env.Test.set("USER", "alice")
         let listed = applet_printenv([], .None)
         assert listed.code == 0u8
-        assert listed.out.contains("FOO=bar\n")
+        assert out_text(listed).contains("FOO=bar\n")
         let one = applet_printenv(["FOO"], .None)
-        assert one.out == "bar\n"
+        assert out_text(one) == "bar\n"
         assert one.code == 0u8
         let missing = applet_printenv(["NOPE"], .None)
         assert missing.code == 1u8
-        assert missing.out == ""
+        assert out_text(missing) == ""
         let overridden = applet_env(["FOO=override", "printenv", "FOO"], .None)
         assert overridden.code == 0u8
-        assert overridden.out == "override\n"
+        assert out_text(overridden) == "override\n"
         let still = applet_printenv(["FOO"], .None)
-        assert still.out == "bar\n"
+        assert out_text(still) == "bar\n"
         let cleared = applet_env(["-i", "printenv", "FOO"], .None)
         assert cleared.code == 1u8
-        assert cleared.out == ""
+        assert out_text(cleared) == ""
         let unset = applet_env(["-u", "FOO", "printenv", "FOO"], .None)
         assert unset.code == 1u8
         let listing = applet_env(["NEWKEY=newval"], .None)
-        assert listing.out.contains("NEWKEY=newval\n")
-        assert listing.out.contains("FOO=bar\n")
+        assert out_text(listing).contains("NEWKEY=newval\n")
+        assert out_text(listing).contains("FOO=bar\n")
     }
 }

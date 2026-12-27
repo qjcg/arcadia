@@ -418,7 +418,7 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
 
 /// Copies one source to one target (error text ready for
@@ -541,7 +541,7 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
 
 /// `mv [-fv] [SRC...] DEST` (rename, with copy+delete fallback).
@@ -614,7 +614,7 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
 
 /// `rm [-rfd] [-v] PATH...`
@@ -714,7 +714,7 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
 
 /// `mkdir [-p] [-v] [-m MODE] DIR...`
@@ -809,7 +809,7 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
 
 /// The parent operating on `path` for `rmdir -p` chains.
@@ -904,7 +904,7 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
 
 /// `touch [-amc] FILE...` (timestamps set to now; `-d` unused).
@@ -991,7 +991,7 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out: "", err: err_text }
+    Outcome { code, out: [], err: err_text }
 }
 
 /// Parses an octal mode (`755`, `4755`) to its bit value.
@@ -1094,9 +1094,9 @@ needs { std.sys.Fs } {
     match done {
         .Ok(()) => {
             if verbose {
-                ok_out("'$dest' -> '$target'\n")
+                ok_text("'$dest' -> '$target'\n")
             } else {
-                ok_out("")
+                ok_text("")
             }
         }
         .Err(e) => err_out(1, "bloodbox: ln: $e\n"),
@@ -1149,7 +1149,7 @@ priv fn applet_basename(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
         return usage_err("basename", "too many arguments")
     }
     let suffix: str = if args.len() == 2u64 { args[1].clone() } else { "" }
-    ok_out("${basename_path(args[0].clone(), suffix)}\n")
+    ok_text("${basename_path(args[0].clone(), suffix)}\n")
 }
 
 /// `dirname NAME...` applet.
@@ -1164,7 +1164,7 @@ priv fn applet_dirname(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
         out.push("\n")
         i += 1u64
     }
-    ok_out(out)
+    ok_text(out)
 }
 
 /// `find [PATH] [-name GLOB] [-type f|d|l] [-maxdepth N]`
@@ -1228,7 +1228,7 @@ needs { std.sys.Fs } {
     }
     let collected: Vec<str> = []
     match find_collect(start, 0, name_pat, type_filter, max_depth, have_max, mut collected) {
-        .Ok(()) => ok_out(join_lines(collected)),
+        .Ok(()) => ok_text(join_lines(collected)),
         .Err(e) => err_out(1, "bloodbox: find: $e\n"),
     }
 }
@@ -1305,7 +1305,7 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
 
 /// Default `stat` output for one path.
@@ -1426,7 +1426,7 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
 
 /// Saturating u64 multiplication.
@@ -1547,7 +1547,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
     }
     let picked: Vec<u8> = data.slice(from, want_end)
     if of_path.is_empty() {
-        return ok_out(std.text.from_utf8_lossy(picked.view_of()))
+        return ok_out(picked)
     }
     let seek_off: u64 = mul_cap(seek_blocks, bs)
     let base: Vec<u8> = if notrunc && fs_exists(of_path) {
@@ -1578,7 +1578,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
         k += 1u64
     }
     match write_bytes_or(of_path, combined) {
-        .Ok(()) => ok_out(""),
+        .Ok(()) => ok_text(""),
         .Err(e) => err_out(1, "bloodbox: dd: $e\n"),
     }
 }
@@ -2080,5 +2080,5 @@ needs { std.sys.Fs } {
         idx += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }

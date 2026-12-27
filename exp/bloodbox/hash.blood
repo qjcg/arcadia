@@ -126,7 +126,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
         }
     }
     let code: u8 = if had_error { 1 } else { 0 }
-    Outcome { code, out, err: err_text }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }
 
 /// `md5sum [FILE...]`

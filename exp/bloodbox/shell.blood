@@ -115,13 +115,18 @@ priv struct ShStage {
 /// and whether `exit` fired.
 priv struct ShResult {
     pub code: u8,
-    pub out: str,
+    pub out: Vec<u8>,
     pub err: str,
     pub exited: bool,
 }
 
-priv fn sh_result(code: u8, out: str, err: str, exited: bool) -> ShResult {
+priv fn sh_result(code: u8, out: Vec<u8>, err: str, exited: bool) -> ShResult {
     ShResult { code, out: out.clone(), err: err.clone(), exited }
+}
+
+/// Lossy UTF-8 text of a shell result's stdout bytes.
+priv fn sh_out_text(r: ShResult) -> str {
+    std.text.from_utf8_lossy(r.out.view_of())
 }
 
 /// Splits `tokens` at every `Pipe`.
@@ -198,7 +203,7 @@ priv fn sh_exec_pipeline(
 ) -> ShResult
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     let raw_stages: Vec<Vec<ShToken>> = sh_split_pipes(tokens)
-    let out_text: str = ""
+    let out_text: Vec<u8> = []
     let err_text: str = ""
     let code: u8 = 0
     let exited: bool = false
@@ -282,28 +287,28 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
             err_text.push(outcome.err)
         }
         code = outcome.code
-        let stage_out: str = outcome.out.clone()
+        let stage_out: Vec<u8> = outcome.out.clone()
         if !stage.out_file.is_empty() {
             let written: Result<(), str> = if stage.append_out {
                 let prior: Vec<u8> = try { std.sys.Fs.read(stage.out_file)? } catch {
                     std.sys.IoError { .. } => [],
                 }
                 let combined: Vec<u8> = prior
-                combined.append_move(std.bytes.of_str(stage_out))
+                combined.append_move(stage_out.clone())
                 write_bytes_or(stage.out_file, combined)
             } else {
-                write_text_or(stage.out_file, stage_out)
+                write_bytes_or(stage.out_file, stage_out)
             }
             match written {
-                .Ok(()) => stage_out = "",
+                .Ok(()) => stage_out = [],
                 .Err(e) => {
                     err_text.push("bloodbox: sh: $e\n")
                     code = 1
-                    stage_out = ""
+                    stage_out = []
                 }
             }
         }
-        pipe_input = .Some(std.bytes.of_str(stage_out))
+        pipe_input = .Some(stage_out.clone())
         stage_idx += 1u64
         if stage_idx >= raw_stages.len() {
             out_text = stage_out
@@ -317,7 +322,7 @@ priv fn sh_exec_tokens(
     tokens: Vec<ShToken>, supplied: Option<Vec<u8>>,
 ) -> ShResult
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
-    let out_text: str = ""
+    let out_text: Vec<u8> = []
     let err_text: str = ""
     let code: u8 = 0
     let segment: Vec<ShToken> = []
@@ -326,7 +331,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     loop {
         if i >= tokens.len() {
             let last_res: ShResult = sh_exec_pipeline(segment, supplied)
-            out_text.push(last_res.out)
+            out_text.append_move(last_res.out.clone())
             err_text.push(last_res.err)
             code = last_res.code
             return sh_result(code, out_text, err_text, last_res.exited)
@@ -334,7 +339,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
         match tokens[i].clone() {
             .Semi => {
                 let res: ShResult = sh_exec_pipeline(segment, supplied)
-                out_text.push(res.out)
+                out_text.append_move(res.out.clone())
                 err_text.push(res.err)
                 code = res.code
                 if res.exited {
@@ -355,7 +360,7 @@ priv fn sh_exec_line(
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     match sh_tokenize(line) {
         .Ok(tokens) => sh_exec_tokens(tokens, supplied),
-        .Err(e) => sh_result(2, "", "bloodbox: sh: $e\n", false),
+        .Err(e) => sh_result(2, [], "bloodbox: sh: $e\n", false),
     }
 }
 
@@ -364,14 +369,14 @@ priv fn sh_run_script(
     script: str, supplied: Option<Vec<u8>>,
 ) -> Outcome
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
-    let out_text: str = ""
+    let out_text: Vec<u8> = []
     let err_text: str = ""
     let code: u8 = 0
     let index: u64 = 0
     let lines: Vec<str> = script.lines()
     while index < lines.len() {
         let res: ShResult = sh_exec_line(lines[index].clone(), supplied)
-        out_text.push(res.out)
+        out_text.append_move(res.out.clone())
         err_text.push(res.err)
         code = res.code
         if res.exited { break }
@@ -478,7 +483,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
         .Err(e) => return err_out(1, "bloodbox: xargs: $e\n"),
     }
     let words: Vec<str> = xargs_words(text, nul_sep)
-    let out_text: str = ""
+    let out_text: Vec<u8> = []
     let err_text: str = ""
     let final_code: u8 = 0
     let chunk: u64 = if batch_size == 0u64 { words.len() } else { batch_size }
@@ -486,7 +491,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     loop {
         if words.is_empty() {
             let outcome: Outcome = run_applet(cmd_name, fixed, .Some([]))
-            out_text.push(outcome.out)
+            out_text.append_move(outcome.out.clone())
             err_text.push(outcome.err)
             if outcome.code != 0u8 {
                 final_code = if outcome.code == 127u8 { 127 } else { 123 }
@@ -503,7 +508,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
             bidx += 1u64
         }
         let outcome: Outcome = run_applet(cmd_name, call_args, .Some([]))
-        out_text.push(outcome.out)
+        out_text.append_move(outcome.out.clone())
         err_text.push(outcome.err)
         if outcome.code != 0u8 && final_code == 0u8 {
             final_code = if outcome.code == 127u8 { 127 } else { 123 }

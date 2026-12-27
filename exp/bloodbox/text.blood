@@ -45,6 +45,58 @@ priv fn head_bytes(data: Vec<u8>, n: u64) -> Vec<u8> {
     data.slice(0, n)
 }
 
+/// The first `n` of `lines` (byte lines from `byte_lines`).
+priv fn head_lines_bytes(lines: Vec<Vec<u8>>, n: u64) -> Vec<Vec<u8>> {
+    let take: u64 = if n < lines.len() { n } else { lines.len() }
+    let out: Vec<Vec<u8>> = []
+    let i: u64 = 0
+    while i < take {
+        out.push(lines[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+/// The last `n` of `lines` (byte lines from `byte_lines`).
+priv fn tail_lines_bytes(lines: Vec<Vec<u8>>, n: u64) -> Vec<Vec<u8>> {
+    let skip: u64 = if n < lines.len() { lines.len() - n } else { 0 }
+    let out: Vec<Vec<u8>> = []
+    let i: u64 = skip
+    while i < lines.len() {
+        out.push(lines[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+/// (lines, words, bytes, chars) counts of raw `data`: the
+/// first three count bytes directly; chars counts the lossy
+/// UTF-8 decoding, as `wc_counts` does for text.
+priv fn wc_counts_bytes(data: Vec<u8>) -> (u64, u64, u64, u64) {
+    let lines: u64 = 0
+    let words: u64 = 0
+    let in_word: bool = false
+    let i: u64 = 0
+    while i < data.len() {
+        let b: u8 = data[i]
+        if b == '\n' { lines += 1u64 }
+        let is_space: bool = b == ' ' || b == '\t' || b == '\n' || b == '\r'
+        if is_space {
+            in_word = false
+        } else if !in_word {
+            words += 1u64
+            in_word = true
+        }
+        i += 1u64
+    }
+    let text: str = std.text.from_utf8_lossy(data.view_of())
+    let chars: u64 = 0
+    for _c in text.chars() {
+        chars += 1u64
+    }
+    (lines, words, data.len(), chars)
+}
+
 /// (lines, words, bytes, chars) counts of `text`, wc-style.
 priv fn wc_counts(text: str) -> (u64, u64, u64, u64) {
     let bytes: [u8] = text
@@ -154,6 +206,54 @@ priv fn cut_fields_text(
         }
         out.push(picked)
         out.push("\n")
+    }
+    out
+}
+
+/// `cut -f` over raw bytes: per line, the fields at the
+/// selected 1-based positions joined by `delim`; lines
+/// without the delimiter pass through unless `suppress`.
+priv fn cut_fields_bytes(
+    data: Vec<u8>, delim: u8, ranges: Vec<(u64, u64)>, suppress: bool,
+) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for line in byte_lines(data) {
+        let has_delim: bool = false
+        let k: u64 = 0
+        while k < line.len() {
+            if line[k] == delim { has_delim = true }
+            k += 1u64
+        }
+        if !has_delim {
+            if !suppress {
+                out.append_move(line.clone())
+                out.push('\n')
+            }
+            continue
+        }
+        let fields: Vec<Vec<u8>> = []
+        let fstart: u64 = 0
+        let m: u64 = 0
+        while m <= line.len() {
+            if m == line.len() || line[m] == delim {
+                fields.push(line.slice(fstart, m))
+                fstart = m + 1u64
+            }
+            m += 1u64
+        }
+        let picked: Vec<u8> = []
+        let i: u64 = 0
+        let first: bool = true
+        while i < fields.len() {
+            if in_ranges(ranges, i + 1u64) {
+                if !first { picked.push(delim) }
+                picked.append_move(fields[i].clone())
+                first = false
+            }
+            i += 1u64
+        }
+        out.append_move(picked)
+        out.push('\n')
     }
     out
 }
@@ -342,6 +442,57 @@ priv fn dedup_adjacent(lines: Vec<str>) -> Vec<str> {
     out
 }
 
+/// Line comparison for `sort` over raw bytes: numeric when
+/// asked (ties fall back to the whole line), case-folded
+/// when asked.
+priv fn compare_lines_bytes(
+    a: Vec<u8>, b: Vec<u8>, numeric: bool, fold: bool,
+) -> Ordering {
+    if numeric {
+        let at: str = std.text.from_utf8_lossy(a.view_of())
+        let bt: str = std.text.from_utf8_lossy(b.view_of())
+        let na: i64 = parse_i64_opt(at.trim().clone()) ?? 0
+        let nb: i64 = parse_i64_opt(bt.trim().clone()) ?? 0
+        if na != nb { return na.cmp(nb) }
+    }
+    if fold {
+        return cmp_bytes(lower_bytes(a), lower_bytes(b))
+    }
+    cmp_bytes(a, b)
+}
+
+/// Adjacent-deduped byte lines.
+priv fn dedup_adjacent_bytes(lines: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let prev: Vec<u8> = []
+    let have_prev: bool = false
+    let i: u64 = 0
+    while i < lines.len() {
+        if !have_prev || lines[i] != prev {
+            out.push(lines[i].clone())
+        }
+        prev = lines[i].clone()
+        have_prev = true
+        i += 1u64
+    }
+    out
+}
+
+/// `sort [-r] [-n] [-u] [-f]` over the lines of `data`.
+priv fn sort_bytes(
+    data: Vec<u8>, reverse: bool, numeric: bool, unique: bool, fold: bool,
+) -> Vec<u8> {
+    let sorted: Vec<Vec<u8>> = byte_lines(data)
+    sorted.sort_by { a, b => compare_lines_bytes(a, b, numeric, fold) }
+    if reverse { sorted.reverse() }
+    let final_lines: Vec<Vec<u8>> = if unique {
+        dedup_adjacent_bytes(sorted)
+    } else {
+        sorted
+    }
+    join_lines_bytes(final_lines)
+}
+
 /// `sort [-r] [-n] [-u] [-f]` over the lines of `text`.
 priv fn sort_text(
     text: str, reverse: bool, numeric: bool, unique: bool, fold: bool,
@@ -352,6 +503,53 @@ priv fn sort_text(
     if reverse { sorted.reverse() }
     let final_lines: Vec<str> = if unique { dedup_adjacent(sorted) } else { sorted }
     join_lines(final_lines)
+}
+
+/// `uniq [-c] [-d] [-u]` over adjacent runs in `data`.
+priv fn uniq_bytes(
+    data: Vec<u8>, count: bool, dups_only: bool, unique_only: bool,
+) -> Vec<u8> {
+    let lines: Vec<Vec<u8>> = byte_lines(data)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    let max_run: u64 = 1
+    let j: u64 = 0
+    while j < lines.len() {
+        let run: u64 = 1u64
+        let k: u64 = j + 1u64
+        while k < lines.len() && lines[k] == lines[j] {
+            run += 1u64
+            k += 1u64
+        }
+        if run > max_run { max_run = run }
+        j = k
+    }
+    let width: u64 = digits_of(max_run)
+    while i < lines.len() {
+        let run: u64 = 1u64
+        let k: u64 = i + 1u64
+        while k < lines.len() && lines[k] == lines[i] {
+            run += 1u64
+            k += 1u64
+        }
+        let keep: bool = if dups_only {
+            run > 1u64
+        } else if unique_only {
+            run == 1u64
+        } else {
+            true
+        }
+        if keep {
+            if count {
+                out.append_move(std.bytes.of_str(pad_left("$run", width)))
+                out.push(' ')
+            }
+            out.append_move(lines[i].clone())
+            out.push('\n')
+        }
+        i = k
+    }
+    out
 }
 
 /// `uniq [-c] [-d] [-u]` over adjacent runs in `text`.
@@ -448,6 +646,38 @@ priv fn grep_text(
             }
             out.push(line)
             out.push("\n")
+        }
+    }
+    (out, selected)
+}
+
+/// `grep` with a fixed-string pattern over raw bytes: the
+/// selected lines (bytes untouched) and how many were
+/// selected (after `-v` inversion).
+priv fn grep_bytes(
+    data: Vec<u8>, pattern: Vec<u8>, ignore_case: bool, invert: bool,
+    name_prefix: Vec<u8>, numbered: bool,
+) -> (Vec<u8>, u64) {
+    let out: Vec<u8> = []
+    let selected: u64 = 0
+    let pat: Vec<u8> = if ignore_case { lower_bytes(pattern) } else { pattern }
+    let lineno: u64 = 0
+    for line in byte_lines(data) {
+        lineno += 1u64
+        let hay: Vec<u8> = if ignore_case {
+            lower_bytes(line.clone())
+        } else {
+            line.clone()
+        }
+        let hit: bool = bytes_contains(hay, pat)
+        if hit != invert {
+            selected += 1u64
+            out.append_move(name_prefix.clone())
+            if numbered {
+                out.append_move(std.bytes.of_str("$lineno:"))
+            }
+            out.append_move(line.clone())
+            out.push('\n')
         }
     }
     (out, selected)
@@ -924,6 +1154,32 @@ priv fn strings_text(text: str, min_len: u64) -> str {
     out
 }
 
+/// `strings [-n MIN]` over raw bytes: printable-ASCII runs
+/// of at least `min_len` bytes, one per line.
+priv fn strings_bytes(data: Vec<u8>, min_len: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let run_start: u64 = 0
+    let in_run: bool = false
+    let i: u64 = 0
+    while i <= data.len() {
+        let at_end: bool = i == data.len()
+        let printable: bool = !at_end && data[i] >= 32u8 && data[i] <= 126u8
+        if printable && !in_run {
+            run_start = i
+            in_run = true
+        }
+        if !printable && in_run {
+            if i - run_start >= min_len {
+                out.append_move(data.slice(run_start, i))
+                out.push('\n')
+            }
+            in_run = false
+        }
+        i += 1u64
+    }
+    out
+}
+
 /// The base64 alphabet byte for a 6-bit value.
 priv fn b64_char(v: u64) -> u8 {
     let alpha: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -1108,22 +1364,23 @@ priv fn xxd_format(data: [u8], per_line: u64, plain: bool) -> str {
     out
 }
 
-/// `cat -n` numbering: right-aligned line numbers, blank
-/// lines unnumbered under `-b`.
-priv fn cat_numbered(text: str, nonblank_only: bool) -> str {
-    let out: str = ""
+/// `cat -n` numbering over raw bytes: right-aligned line
+/// numbers, blank lines unnumbered under `-b`; line bytes
+/// pass through untouched either way.
+priv fn cat_numbered_bytes(data: Vec<u8>, nonblank_only: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
     let num: u64 = 0
-    for line in text.lines() {
+    for line in byte_lines(data) {
         let blank: bool = line.is_empty()
         if nonblank_only && blank {
-            out.push("\n")
+            out.push('\n')
             continue
         }
         num += 1u64
-        out.push(pad_left("$num", 6))
-        out.push("\t")
-        out.push(line)
-        out.push("\n")
+        out.append_move(std.bytes.of_str(pad_left("$num", 6)))
+        out.push('\t')
+        out.append_move(line.clone())
+        out.push('\n')
     }
     out
 }
@@ -1232,19 +1489,20 @@ needs { std.sys.Fs, std.sys.Stdio } {
                 } else {
                     head_bytes(data, parsed.1)
                 }
-                ok_out(std.text.from_utf8_lossy(picked.view_of()))
+                ok_out(picked)
             }
             .Err(e) => err_out(1, "bloodbox: $applet: $e\n"),
         }
     } else {
-        match slurp_text(files, supplied) {
-            .Ok(text) => {
-                let picked: str = if is_tail {
-                    tail_lines(text, parsed.1)
+        match slurp_input(files, supplied) {
+            .Ok(data) => {
+                let lines: Vec<Vec<u8>> = byte_lines(data)
+                let picked_lines: Vec<Vec<u8>> = if is_tail {
+                    tail_lines_bytes(lines, parsed.1)
                 } else {
-                    head_lines(text, parsed.1)
+                    head_lines_bytes(lines, parsed.1)
                 }
-                ok_out(picked)
+                ok_out(join_lines_bytes(picked_lines))
             }
             .Err(e) => err_out(1, "bloodbox: $applet: $e\n"),
         }
@@ -1290,11 +1548,10 @@ needs { std.sys.Fs, std.sys.Stdio } {
     }
     match slurp_input(files, supplied) {
         .Ok(data) => {
-            let text: str = std.text.from_utf8_lossy(data.view_of())
             if numbered {
-                ok_out(cat_numbered(text, nonblank))
+                ok_out(cat_numbered_bytes(data, nonblank))
             } else {
-                ok_out(text)
+                ok_out(data)
             }
         }
         .Err(e) => err_out(1, "bloodbox: cat: $e\n"),
@@ -1318,8 +1575,12 @@ needs { std.sys.Fs, std.sys.Stdio } {
         }
         i += 1u64
     }
-    match slurp_text(files, supplied) {
-        .Ok(text) => ok_out(tac_text(text)),
+    match slurp_input(files, supplied) {
+        .Ok(data) => {
+            let lines: Vec<Vec<u8>> = byte_lines(data)
+            lines.reverse()
+            ok_out(join_lines_bytes(lines))
+        }
         .Err(e) => err_out(1, "bloodbox: tac: $e\n"),
     }
 }
@@ -1342,7 +1603,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
         i += 1u64
     }
     match slurp_text(files, supplied) {
-        .Ok(text) => ok_out(rev_text(text)),
+        .Ok(text) => ok_text(rev_text(text)),
         .Err(e) => err_out(1, "bloodbox: rev: $e\n"),
     }
 }
@@ -1430,10 +1691,10 @@ needs { std.sys.Fs, std.sys.Stdio } {
     let tot_b: u64 = 0
     let tot_m: u64 = 0
     if files.is_empty() {
-        match slurp_text([], supplied) {
-            .Ok(text) => {
-                out.push(wc_line(wc_counts(text), show_l, show_w, show_c, show_m, ""))
-                return ok_out(out)
+        match slurp_input([], supplied) {
+            .Ok(data) => {
+                out.push(wc_line(wc_counts_bytes(data), show_l, show_w, show_c, show_m, ""))
+                return ok_text(out)
             }
             .Err(e) => return err_out(1, "bloodbox: wc: $e\n"),
         }
@@ -1441,9 +1702,9 @@ needs { std.sys.Fs, std.sys.Stdio } {
     let idx: u64 = 0
     while idx < files.len() {
         let path: str = files[idx].clone()
-        match slurp_text([path.clone()], supplied) {
-            .Ok(text) => {
-                let counts: (u64, u64, u64, u64) = wc_counts(text)
+        match slurp_input([path.clone()], supplied) {
+            .Ok(data) => {
+                let counts: (u64, u64, u64, u64) = wc_counts_bytes(data)
                 tot_l += counts.0
                 tot_w += counts.1
                 tot_b += counts.2
@@ -1458,7 +1719,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
     if files.len() > 1u64 {
         out.push(wc_line((tot_l, tot_w, tot_b, tot_m), show_l, show_w, show_c, show_m, "total"))
     }
-    ok_out(out)
+    ok_text(out)
 }
 
 /// `cut -d DELIM (-f LIST | -c LIST | -b LIST) [-s] [FILE...]`
@@ -1527,15 +1788,16 @@ needs { std.sys.Fs, std.sys.Stdio } {
         .Some(r) => r,
         .None => return usage_err("cut", "invalid list '$mut_spec'"),
     }
-    match slurp_text(files, supplied) {
-        .Ok(text) => {
-            if chars_mode {
-                ok_out(cut_chars_text(text, ranges))
-            } else {
-                ok_out(cut_fields_text(text, delim, ranges, suppress))
-            }
+    if chars_mode {
+        match slurp_text(files, supplied) {
+            .Ok(text) => ok_text(cut_chars_text(text, ranges)),
+            .Err(e) => err_out(1, "bloodbox: cut: $e\n"),
         }
-        .Err(e) => err_out(1, "bloodbox: cut: $e\n"),
+    } else {
+        match slurp_input(files, supplied) {
+            .Ok(data) => ok_out(cut_fields_bytes(data, delim, ranges, suppress)),
+            .Err(e) => err_out(1, "bloodbox: cut: $e\n"),
+        }
     }
 }
 
@@ -1612,7 +1874,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
     }
     let use_from: Vec<std.text.Char> = if !delete && sets.len() == 1u64 { [] } else { from }
     match slurp_text([], supplied) {
-        .Ok(text) => ok_out(tr_text(text, use_from, to, delete, squeeze_set)),
+        .Ok(text) => ok_text(tr_text(text, use_from, to, delete, squeeze_set)),
         .Err(e) => err_out(1, "bloodbox: tr: $e\n"),
     }
 }
@@ -1658,8 +1920,8 @@ needs { std.sys.Fs, std.sys.Stdio } {
         }
         i += 1u64
     }
-    match slurp_text(files, supplied) {
-        .Ok(text) => ok_out(sort_text(text, reverse, numeric, unique, fold)),
+    match slurp_input(files, supplied) {
+        .Ok(data) => ok_out(sort_bytes(data, reverse, numeric, unique, fold)),
         .Err(e) => err_out(1, "bloodbox: sort: $e\n"),
     }
 }
@@ -1708,12 +1970,12 @@ needs { std.sys.Fs, std.sys.Stdio } {
         return usage_err("uniq", "too many arguments")
     }
     let infile: Vec<str> = if files.is_empty() { [] } else { [files[0].clone()] }
-    match slurp_text(infile, supplied) {
-        .Ok(text) => {
-            let result: str = uniq_text(text, count, dups_only, unique_only)
+    match slurp_input(infile, supplied) {
+        .Ok(data) => {
+            let result: Vec<u8> = uniq_bytes(data, count, dups_only, unique_only)
             if files.len() == 2u64 {
-                match write_text_or(files[1].clone(), result) {
-                    .Ok(()) => ok_out(""),
+                match write_bytes_or(files[1].clone(), result) {
+                    .Ok(()) => ok_text(""),
                     .Err(e) => err_out(1, "bloodbox: uniq: $e\n"),
                 }
             } else {
@@ -1773,21 +2035,23 @@ needs { std.sys.Fs, std.sys.Stdio } {
     if positionals.is_empty() {
         return usage_err("grep", "missing pattern")
     }
-    let pattern: str = positionals[0].clone()
+    let pattern: Vec<u8> = std.bytes.of_str(positionals[0].clone())
     let files: Vec<str> = positionals.slice(1, positionals.len())
-    let out: str = ""
+    let out: Vec<u8> = []
     let err_text: str = ""
     let any_selected: bool = false
     let had_error: bool = false
     if files.is_empty() {
-        match slurp_text([], supplied) {
-            .Ok(text) => {
-                let got: (str, u64) = grep_text(text, pattern, ignore_case, invert, "", numbered)
+        match slurp_input([], supplied) {
+            .Ok(data) => {
+                let got: (Vec<u8>, u64) = grep_bytes(
+                    data, pattern, ignore_case, invert, [], numbered,
+                )
                 if got.1 > 0u64 { any_selected = true }
                 if count_only && !quiet {
-                    out.push("${got.1}\n")
+                    out.append_move(std.bytes.of_str("${got.1}\n"))
                 } else if !quiet {
-                    out.push(got.0)
+                    out.append_move(got.0)
                 }
             }
             .Err(e) => {
@@ -1799,17 +2063,21 @@ needs { std.sys.Fs, std.sys.Stdio } {
         let idx: u64 = 0
         while idx < files.len() {
             let path: str = files[idx].clone()
-            match slurp_text([path.clone()], supplied) {
-                .Ok(text) => {
-                    let line_prefix: str = if files.len() > 1u64 { "$path:" } else { "" }
-                    let got: (str, u64) = grep_text(
-                        text, pattern, ignore_case, invert, line_prefix, numbered,
+            match slurp_input([path.clone()], supplied) {
+                .Ok(data) => {
+                    let name_prefix: Vec<u8> = if files.len() > 1u64 {
+                        std.bytes.of_str("$path:")
+                    } else {
+                        []
+                    }
+                    let got: (Vec<u8>, u64) = grep_bytes(
+                        data, pattern.clone(), ignore_case, invert, name_prefix, numbered,
                     )
                     if got.1 > 0u64 { any_selected = true }
                     if count_only && !quiet {
-                        out.push("$path:${got.1}\n")
+                        out.append_move(std.bytes.of_str("$path:${got.1}\n"))
                     } else if !quiet {
-                        out.push(got.0)
+                        out.append_move(got.0)
                     }
                 }
                 .Err(e) => {
@@ -1952,7 +2220,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
                 }
                 idx += 1u64
             }
-            ok_out(text)
+            ok_text(text)
         }
         .Err(e) => err_out(1, "bloodbox: sed: $e\n"),
     }
@@ -2021,7 +2289,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
             let code: u8 = if had_error { 1 } else { 0 }
             Outcome {
                 code,
-                out: std.text.from_utf8_lossy(data.view_of()),
+                out: data,
                 err: err_text,
             }
         }
@@ -2061,8 +2329,8 @@ needs { std.sys.Fs, std.sys.Stdio } {
         }
         i += 1u64
     }
-    match slurp_text(files, supplied) {
-        .Ok(text) => ok_out(strings_text(text, min_len)),
+    match slurp_input(files, supplied) {
+        .Ok(data) => ok_out(strings_bytes(data, min_len)),
         .Err(e) => err_out(1, "bloodbox: strings: $e\n"),
     }
 }
@@ -2144,7 +2412,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
             let end_want: u64 = if have_limit { start + limit } else { data.len() }
             let end: u64 = if end_want < data.len() { end_want } else { data.len() }
             let picked: Vec<u8> = data.slice(start, end)
-            ok_out(xxd_format(picked.view_of(), use_per_line, plain))
+            ok_text(xxd_format(picked.view_of(), use_per_line, plain))
         }
         .Err(e) => err_out(1, "bloodbox: $applet: $e\n"),
     }
@@ -2224,15 +2492,15 @@ needs { std.sys.Fs, std.sys.Stdio } {
                 let text: str = std.text.from_utf8_lossy(data.view_of())
                 let cleaned: str = if ignore_garbage { b64_filter(text) } else { text }
                 match base64_decode(cleaned) {
-                    .Ok(bytes) => ok_out(std.text.from_utf8_lossy(bytes.view_of())),
+                    .Ok(bytes) => ok_out(bytes),
                     .Err(e) => err_out(1, "bloodbox: base64: $e\n"),
                 }
             } else {
                 let enc: str = base64_encode(data.view_of(), width)
                 if enc.is_empty() {
-                    ok_out("")
+                    ok_text("")
                 } else {
-                    ok_out("$enc\n")
+                    ok_text("$enc\n")
                 }
             }
         }
@@ -2252,7 +2520,7 @@ priv fn applet_printf(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
     let fmt: str = rest[0].clone()
     let fmt_args: Vec<str> = rest.slice(1, rest.len())
     match printf_format(fmt, fmt_args) {
-        .Ok(text) => ok_out(text),
+        .Ok(text) => ok_text(text),
         .Err(e) => err_out(1, "bloodbox: printf: $e\n"),
     }
 }
@@ -2345,7 +2613,7 @@ priv fn applet_seq(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
                 out.push("\n")
                 k += 1u64
             }
-            ok_out(out)
+            ok_text(out)
         }
         .Err(e) => err_out(1, "bloodbox: seq: $e\n"),
     }
@@ -2367,5 +2635,5 @@ priv fn yes_lines(line: str, count: u64) -> str {
 /// The `yes` applet inside pipelines (buffered, capped).
 priv fn applet_yes(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
     let line: str = if args.is_empty() { "y" } else { join_args(args) }
-    ok_out(yes_lines(line, 10000))
+    ok_text(yes_lines(line, 10000))
 }

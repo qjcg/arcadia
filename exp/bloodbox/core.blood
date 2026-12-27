@@ -25,7 +25,7 @@ needs { std.sys.Env } {
     if host.is_empty() {
         err_out(1, "bloodbox: hostname: cannot determine hostname\n")
     } else {
-        ok_out("$host\n")
+        ok_text("$host\n")
     }
 }
 
@@ -39,7 +39,7 @@ needs { std.sys.Env } {
     if user.is_empty() {
         err_out(1, "bloodbox: whoami: cannot find username\n")
     } else {
-        ok_out("$user\n")
+        ok_text("$user\n")
     }
 }
 
@@ -52,17 +52,17 @@ needs { std.sys.Fs, std.sys.Env } {
     match resolved {
         .Some(p) => {
             if p.starts_with("/") {
-                ok_out("$p\n")
+                ok_text("$p\n")
             } else {
                 // Virtual layers may answer "." for the cwd;
                 // prefer a plausible $$PWD there.
                 let fallback: str = std.sys.Env.var("PWD") ?? p.clone()
-                ok_out("$fallback\n")
+                ok_text("$fallback\n")
             }
         }
         .None => {
             let fallback: str = std.sys.Env.var("PWD") ?? "."
-            ok_out("$fallback\n")
+            ok_text("$fallback\n")
         }
     }
 }
@@ -168,7 +168,7 @@ needs { std.sys.Clock } {
         .None => std.sys.Clock.wall(),
     }
     let use_fmt: str = if have_fmt { fmt.clone() } else { "%a %b %d %H:%M:%S UTC %Y" }
-    ok_out("${date_format(use_fmt, ts)}\n")
+    ok_text("${date_format(use_fmt, ts)}\n")
 }
 
 /// Joins non-empty `fields` with single spaces.
@@ -267,7 +267,7 @@ needs { std.sys.Env } {
         let gnu: str = if os_name() == "Linux" { "GNU/Linux" } else { os_name() }
         fields.push(gnu)
     }
-    ok_out("${uname_join(fields)}\n")
+    ok_text("${uname_join(fields)}\n")
 }
 
 /// All environment entries as `K=V` lines.
@@ -357,7 +357,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     provide { std.sys.Env.Fixed(move map) } {
         if rest.is_empty() {
             let vars: Vec<(str, str)> = std.sys.Env.vars()
-            ok_out(env_listing(vars))
+            ok_text(env_listing(vars))
         } else {
             let tail: Vec<str> = rest.slice(1, rest.len())
             run_applet(rest[0].clone(), tail, supplied)
@@ -427,7 +427,7 @@ priv fn applet_printenv(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Env } {
     if args.is_empty() {
         let vars: Vec<(str, str)> = std.sys.Env.vars()
-        return ok_out(env_listing(vars))
+        return ok_text(env_listing(vars))
     }
     let out: str = ""
     let all_found: bool = true
@@ -443,7 +443,7 @@ needs { std.sys.Env } {
         i += 1u64
     }
     let code: u8 = if all_found { 0 } else { 1 }
-    Outcome { code, out, err: "" }
+    Outcome { code, out: std.bytes.of_str(out), err: "" }
 }
 
 /// Parses one `sleep` operand to milliseconds.
@@ -505,5 +505,5 @@ needs { std.sys.Clock } {
         i += 1u64
     }
     std.sys.Clock.sleep(std.time.millis(total_ms))
-    ok_out("")
+    ok_text("")
 }
