@@ -63,15 +63,15 @@ priv fn function_list() -> str {
     while i < names.len() {
         let name: str = names[i].clone()
         if i == 0u64 {
-            out.push(name.clone())
+            out.push(name)
             col += name.len()
         } else if col + 2u64 + name.len() > 71u64 {
             out.push(",\n\t")
-            out.push(name.clone())
+            out.push(name)
             col = 1u64 + name.len()
         } else {
             out.push(", ")
-            out.push(name.clone())
+            out.push(name)
             col += 2u64 + name.len()
         }
         i += 1u64
