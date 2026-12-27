@@ -811,10 +811,11 @@ priv fn grep_re_spans(
     let all: Vec<(u64, u64)> = []
     let mi: u64 = 0
     while mi < matchers.len() {
-        let found: Vec<regex.Span> = regex.find_all_bytes(matchers[mi], line)
+        let found = regex.find_all_bytes(matchers[mi], line)
         let si: u64 = 0
         while si < found.len() {
-            all.push((found[si].lo, found[si].hi))
+            let sp: regex.Span = found.get(si)
+            all.push((sp.lo, sp.hi))
             si += 1u64
         }
         mi += 1u64
