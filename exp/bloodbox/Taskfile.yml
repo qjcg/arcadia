@@ -58,6 +58,7 @@ tasks:
 
   bench:
     desc: Run blood bench over the pure helpers (see BENCHMARKS.md)
+    deps: [build]
     cmds:
       - "{{.BLOOD}} bench ."
 
