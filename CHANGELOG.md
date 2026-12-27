@@ -5,15 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.65.0] - 2026-12-27
+
+### Added
+- 5abb572 - add exp/swords to the root Blood workspace
+
+### Changed
+- 62b10de - re-lock Blood packages at toolchain 0.0.25
+- 0d898b1 - pack Cubie basis, drop Item Copy, lint config
+- 656d6a9 - bump root Blood toolchain to 0.0.25
+
 ## [v0.64.0] - 2026-12-27
 
 ### Added
-- 1422d0b - native CLI and Blood HTTP serve
-- 0ff339a - software 3D renderer, HUD and Wasm frame
-- 87eaef2 - pure Blood puzzle model, levels and tests
+- 1422d0b2 - native CLI and Blood HTTP serve
+- 0ff339ad - software 3D renderer, HUD and Wasm frame
+- 87eaef22 - pure Blood puzzle model, levels and tests
 
 ### Changed
-- f495f5b - README with play, CLI and architecture notes
+- f495f5b7 - README with play, CLI and architecture notes
 
 ## [v0.63.0] - 2026-12-27
 
