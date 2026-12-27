@@ -5,15 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.66.0] - 2026-12-27
+
+### Added
+- 565e1ae - upgrade sh — variables, expansion, globbing, control flow
+- 3d70fce - POSIX BRE defaults for grep and sed
+- ee286b2 - truncate, mktemp, readlink, realpath, link, unlink, install, which, clear applets
+- 2eaf3c3 - base32, expr, getopt, split applets and tail -f
+- cf5c459 - crc32 applet and -c check mode for sum applets
+- 6318329 - grep -E and sed -E via the regex package
+- 576e9d8 - restyle root help after BusyBox
+
+### Changed
+- a0deddb - Add gate task
+- 814b84b - drop needless clones flagged by lint in sh upgrade
+- d8abbaf - fix getopt invocation and MemFs paths in P1 tests
+- 4663087 - drop needless clones flagged by lint
+- 652ddbb - drop needless clones flagged by lint
+- 58cba3f - lock regex package at v0.0.25
+- 2daf463 - byte-oriented Outcome.out, binary-safe filters
+- b0cd9fc - drop needless clones in function_list
+
+### Fixed
+- f53b7e3 - paint cursor backgrounds and clear window borders
+- 80ca6dd - bounds-check token index in sh_parse_andor
+- 23c8261 - ownership and Char-Show errors in new sh
+- bdedde3 - escape literal dollars in sh help and tests
+- 87a2d4f - drop removed let mut syntax in sh_expand_dollars
+- 59865c9 - catch both DivByZero and Overflow from checked div/rem
+- d5f5033 - check errors from P1 batch
+- c46095a - drop removed let mut syntax in getopt
+- 6d2d870 - grep -c prefix rule and base64 padding trim
+- 7d1cec0 - call regex.is_match as namespace functions
+
 ## [v0.65.0] - 2026-12-27
 
 ### Added
-- 5abb572 - add exp/swords to the root Blood workspace
+- 5abb5724 - add exp/swords to the root Blood workspace
 
 ### Changed
-- 62b10de - re-lock Blood packages at toolchain 0.0.25
-- 0d898b1 - pack Cubie basis, drop Item Copy, lint config
-- 656d6a9 - bump root Blood toolchain to 0.0.25
+- 62b10de8 - re-lock Blood packages at toolchain 0.0.25
+- 0d898b15 - pack Cubie basis, drop Item Copy, lint config
+- 656d6a90 - bump root Blood toolchain to 0.0.25
 
 ## [v0.64.0] - 2026-12-27
 
