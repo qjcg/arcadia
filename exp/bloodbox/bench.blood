@@ -65,12 +65,12 @@ priv fn bench_shuffled_lines(n: u64) -> Vec<u8> {
     out
 }
 
-/// `byte_lines` + `join_lines_bytes` round-trip, 1M lines.
-pub fn bench_byte_lines_join(mut b: std.perf.Bencher) -> u64 {
+/// `byte_line_ranges` + `join_ranges_bytes` round-trip, 1M lines.
+pub fn bench_byte_ranges_join(mut b: std.perf.Bencher) -> u64 {
     let data: Vec<u8> = bench_lines_text(1000000)
     let acc: u64 = 0
     while b.step() {
-        let joined: Vec<u8> = join_lines_bytes(byte_lines(data))
+        let joined: Vec<u8> = join_ranges_bytes(data, byte_line_ranges(data))
         acc = acc.wrapping_add(joined.len())
     }
     acc
@@ -136,14 +136,14 @@ pub fn bench_uniq_lines(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// `tac` (byte lines reversed + joined) over 1M lines.
+/// `tac` (line ranges reversed + joined) over 1M lines.
 pub fn bench_tac_lines(mut b: std.perf.Bencher) -> u64 {
     let data: Vec<u8> = bench_lines_text(1000000)
     let acc: u64 = 0
     while b.step() {
-        let lines: Vec<Vec<u8>> = byte_lines(data)
-        lines.reverse()
-        let joined: Vec<u8> = join_lines_bytes(lines)
+        let ranges: Vec<(u64, u64)> = byte_line_ranges(data)
+        ranges.reverse()
+        let joined: Vec<u8> = join_ranges_bytes(data, ranges)
         acc = acc.wrapping_add(joined.len())
     }
     acc

@@ -45,28 +45,17 @@ priv fn head_bytes(data: Vec<u8>, n: u64) -> Vec<u8> {
     data.slice(0, n)
 }
 
-/// The first `n` of `lines` (byte lines from `byte_lines`).
-priv fn head_lines_bytes(lines: Vec<Vec<u8>>, n: u64) -> Vec<Vec<u8>> {
-    let take: u64 = if n < lines.len() { n } else { lines.len() }
-    let out: Vec<Vec<u8>> = []
-    let i: u64 = 0
-    while i < take {
-        out.push(lines[i].clone())
-        i += 1u64
-    }
-    out
+/// The first `n` of `ranges` (line ranges from
+/// `byte_line_ranges`).
+priv fn head_ranges(ranges: Vec<(u64, u64)>, n: u64) -> Vec<(u64, u64)> {
+    let take: u64 = if n < ranges.len() { n } else { ranges.len() }
+    ranges.slice(0, take)
 }
 
-/// The last `n` of `lines` (byte lines from `byte_lines`).
-priv fn tail_lines_bytes(lines: Vec<Vec<u8>>, n: u64) -> Vec<Vec<u8>> {
-    let skip: u64 = if n < lines.len() { lines.len() - n } else { 0 }
-    let out: Vec<Vec<u8>> = []
-    let i: u64 = skip
-    while i < lines.len() {
-        out.push(lines[i].clone())
-        i += 1u64
-    }
-    out
+/// The last `n` of `ranges`.
+priv fn tail_ranges(ranges: Vec<(u64, u64)>, n: u64) -> Vec<(u64, u64)> {
+    let skip: u64 = if n < ranges.len() { ranges.len() - n } else { 0 }
+    ranges.slice(skip, ranges.len())
 }
 
 /// (lines, words, bytes, chars) counts of raw `data`: the
@@ -216,8 +205,9 @@ priv fn cut_fields_text(
 priv fn cut_fields_bytes(
     data: Vec<u8>, delim: u8, ranges: Vec<(u64, u64)>, suppress: bool,
 ) -> Vec<u8> {
-    let out: Vec<u8> = []
-    for line in byte_lines(data) {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for range in byte_line_ranges(data) {
+        let line: [u8] = data[range.0..range.1]
         let has_delim: bool = false
         let k: u64 = 0
         while k < line.len() {
@@ -226,36 +216,34 @@ priv fn cut_fields_bytes(
         }
         if !has_delim {
             if !suppress {
-                out.append_move(line.clone())
-                out.push('\n')
+                out.push_bytes(line)
+                out.push_byte('\n')
             }
             continue
         }
-        let fields: Vec<Vec<u8>> = []
-        let fstart: u64 = 0
-        let m: u64 = 0
-        while m <= line.len() {
-            if m == line.len() || line[m] == delim {
-                fields.push(line.slice(fstart, m))
+        let fields: Vec<(u64, u64)> = []
+        let fstart: u64 = range.0
+        let m: u64 = range.0
+        while m <= range.1 {
+            if m == range.1 || data[m] == delim {
+                fields.push((fstart, m))
                 fstart = m + 1u64
             }
             m += 1u64
         }
-        let picked: Vec<u8> = []
-        let i: u64 = 0
         let first: bool = true
+        let i: u64 = 0
         while i < fields.len() {
             if in_ranges(ranges, i + 1u64) {
-                if !first { picked.push(delim) }
-                picked.append_move(fields[i].clone())
+                if !first { out.push_byte(delim) }
+                out.push_bytes(data[fields[i].0..fields[i].1])
                 first = false
             }
             i += 1u64
         }
-        out.append_move(picked)
-        out.push('\n')
+        out.push_byte('\n')
     }
-    out
+    std.bytes.Bytes.into_vec(move out)
 }
 
 /// The one-byte string for `delim`.
@@ -444,34 +432,44 @@ priv fn dedup_adjacent(lines: Vec<str>) -> Vec<str> {
 
 /// Line comparison for `sort` over raw bytes: numeric when
 /// asked (ties fall back to the whole line), case-folded
-/// when asked.
+/// when asked. `a`/`b` are ranges into `data`.
 priv fn compare_lines_bytes(
-    a: Vec<u8>, b: Vec<u8>, numeric: bool, fold: bool,
+    data: Vec<u8>, a: (u64, u64), b: (u64, u64), numeric: bool, fold: bool,
 ) -> Ordering {
     if numeric {
-        let at: str = std.text.from_utf8_lossy(a.view_of())
-        let bt: str = std.text.from_utf8_lossy(b.view_of())
+        let at: str = std.text.from_utf8_lossy(data[a.0..a.1])
+        let bt: str = std.text.from_utf8_lossy(data[b.0..b.1])
         let na: i64 = parse_i64_opt(at.trim().clone()) ?? 0
         let nb: i64 = parse_i64_opt(bt.trim().clone()) ?? 0
         if na != nb { return na.cmp(nb) }
     }
     if fold {
-        return cmp_bytes(lower_bytes(a), lower_bytes(b))
+        return cmp_bytes(
+            lower_bytes(data.slice(a.0, a.1)).view_of(),
+            lower_bytes(data.slice(b.0, b.1)).view_of(),
+        )
     }
-    cmp_bytes(a, b)
+    cmp_bytes(data[a.0..a.1], data[b.0..b.1])
 }
 
-/// Adjacent-deduped byte lines.
-priv fn dedup_adjacent_bytes(lines: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-    let out: Vec<Vec<u8>> = []
-    let prev: Vec<u8> = []
+/// Whether two ranges of `data` hold equal bytes.
+priv fn ranges_equal(data: Vec<u8>, a: (u64, u64), b: (u64, u64)) -> bool {
+    cmp_bytes(data[a.0..a.1], data[b.0..b.1]) == .Equal
+}
+
+/// Adjacent-deduped line ranges.
+priv fn dedup_adjacent_ranges(
+    data: Vec<u8>, ranges: Vec<(u64, u64)>,
+) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let prev: (u64, u64) = (0u64, 0u64)
     let have_prev: bool = false
     let i: u64 = 0
-    while i < lines.len() {
-        if !have_prev || lines[i] != prev {
-            out.push(lines[i].clone())
+    while i < ranges.len() {
+        if !have_prev || !ranges_equal(data, ranges[i], prev) {
+            out.push(ranges[i])
         }
-        prev = lines[i].clone()
+        prev = ranges[i]
         have_prev = true
         i += 1u64
     }
@@ -482,15 +480,15 @@ priv fn dedup_adjacent_bytes(lines: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
 priv fn sort_bytes(
     data: Vec<u8>, reverse: bool, numeric: bool, unique: bool, fold: bool,
 ) -> Vec<u8> {
-    let sorted: Vec<Vec<u8>> = byte_lines(data)
-    sorted.sort_by { a, b => compare_lines_bytes(a, b, numeric, fold) }
+    let sorted: Vec<(u64, u64)> = byte_line_ranges(data)
+    sorted.sort_by { a, b => compare_lines_bytes(data, a, b, numeric, fold) }
     if reverse { sorted.reverse() }
-    let final_lines: Vec<Vec<u8>> = if unique {
-        dedup_adjacent_bytes(sorted)
+    let final_ranges: Vec<(u64, u64)> = if unique {
+        dedup_adjacent_ranges(data, sorted)
     } else {
         sorted
     }
-    join_lines_bytes(final_lines)
+    join_ranges_bytes(data, final_ranges)
 }
 
 /// `sort [-r] [-n] [-u] [-f]` over the lines of `text`.
@@ -509,15 +507,15 @@ priv fn sort_text(
 priv fn uniq_bytes(
     data: Vec<u8>, count: bool, dups_only: bool, unique_only: bool,
 ) -> Vec<u8> {
-    let lines: Vec<Vec<u8>> = byte_lines(data)
-    let out: Vec<u8> = []
+    let ranges: Vec<(u64, u64)> = byte_line_ranges(data)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let i: u64 = 0
     let max_run: u64 = 1
     let j: u64 = 0
-    while j < lines.len() {
+    while j < ranges.len() {
         let run: u64 = 1u64
         let k: u64 = j + 1u64
-        while k < lines.len() && lines[k] == lines[j] {
+        while k < ranges.len() && ranges_equal(data, ranges[k], ranges[j]) {
             run += 1u64
             k += 1u64
         }
@@ -525,10 +523,10 @@ priv fn uniq_bytes(
         j = k
     }
     let width: u64 = digits_of(max_run)
-    while i < lines.len() {
+    while i < ranges.len() {
         let run: u64 = 1u64
         let k: u64 = i + 1u64
-        while k < lines.len() && lines[k] == lines[i] {
+        while k < ranges.len() && ranges_equal(data, ranges[k], ranges[i]) {
             run += 1u64
             k += 1u64
         }
@@ -541,15 +539,15 @@ priv fn uniq_bytes(
         }
         if keep {
             if count {
-                out.append_move(std.bytes.of_str(pad_left("$run", width)))
-                out.push(' ')
+                out.push_bytes(std.bytes.of_str(pad_left("$run", width)).view_of())
+                out.push_byte(' ')
             }
-            out.append_move(lines[i].clone())
-            out.push('\n')
+            out.push_bytes(data[ranges[i].0..ranges[i].1])
+            out.push_byte('\n')
         }
         i = k
     }
-    out
+    std.bytes.Bytes.into_vec(move out)
 }
 
 /// `uniq [-c] [-d] [-u]` over adjacent runs in `text`.
@@ -658,29 +656,31 @@ priv fn grep_bytes(
     data: Vec<u8>, pattern: Vec<u8>, ignore_case: bool, invert: bool,
     name_prefix: Vec<u8>, numbered: bool,
 ) -> (Vec<u8>, u64) {
-    let out: Vec<u8> = []
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let selected: u64 = 0
     let pat: Vec<u8> = if ignore_case { lower_bytes(pattern) } else { pattern }
     let lineno: u64 = 0
-    for line in byte_lines(data) {
+    for range in byte_line_ranges(data) {
         lineno += 1u64
-        let hay: Vec<u8> = if ignore_case {
-            lower_bytes(line)
+        let hit: bool = if ignore_case {
+            bytes_contains(
+                lower_bytes(data.slice(range.0, range.1)).view_of(),
+                pat.view_of(),
+            )
         } else {
-            line.clone()
+            bytes_contains(data[range.0..range.1], pat.view_of())
         }
-        let hit: bool = bytes_contains(hay, pat)
         if hit != invert {
             selected += 1u64
-            out.append_move(name_prefix.clone())
+            out.push_bytes(name_prefix.view_of())
             if numbered {
-                out.append_move(std.bytes.of_str("$lineno:"))
+                out.push_bytes(std.bytes.of_str("$lineno:").view_of())
             }
-            out.append_move(line.clone())
-            out.push('\n')
+            out.push_bytes(data[range.0..range.1])
+            out.push_byte('\n')
         }
     }
-    (out, selected)
+    (std.bytes.Bytes.into_vec(move out), selected)
 }
 
 /// Compiles a POSIX pattern in `dialect` (leftmost-longest
@@ -709,27 +709,29 @@ priv fn grep_re_bytes(
     data: Vec<u8>, matcher: regex.Matcher, ignore_case: bool,
     invert: bool, name_prefix: Vec<u8>, numbered: bool,
 ) -> (Vec<u8>, u64) {
-    let out: Vec<u8> = []
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let selected: u64 = 0
     let lineno: u64 = 0
-    for line in byte_lines(data) {
+    for range in byte_line_ranges(data) {
         lineno += 1u64
         let hit: bool = if ignore_case {
-            regex.is_match_bytes(matcher, lower_bytes(line).view_of())
+            regex.is_match_bytes(
+                matcher, lower_bytes(data.slice(range.0, range.1)).view_of(),
+            )
         } else {
-            regex.is_match_bytes(matcher, line.view_of())
+            regex.is_match_bytes(matcher, data[range.0..range.1])
         }
         if hit != invert {
             selected += 1u64
-            out.append_move(name_prefix.clone())
+            out.push_bytes(name_prefix.view_of())
             if numbered {
-                out.append_move(std.bytes.of_str("$lineno:"))
+                out.push_bytes(std.bytes.of_str("$lineno:").view_of())
             }
-            out.append_move(line.clone())
-            out.push('\n')
+            out.push_bytes(data[range.0..range.1])
+            out.push_byte('\n')
         }
     }
-    (out, selected)
+    (std.bytes.Bytes.into_vec(move out), selected)
 }
 
 /// One sed substitution on one line; reports whether it hit.
@@ -1413,21 +1415,21 @@ priv fn xxd_format(data: [u8], per_line: u64, plain: bool) -> str {
 /// numbers, blank lines unnumbered under `-b`; line bytes
 /// pass through untouched either way.
 priv fn cat_numbered_bytes(data: Vec<u8>, nonblank_only: bool) -> Vec<u8> {
-    let out: Vec<u8> = []
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let num: u64 = 0
-    for line in byte_lines(data) {
-        let blank: bool = line.is_empty()
+    for range in byte_line_ranges(data) {
+        let blank: bool = range.0 == range.1
         if nonblank_only && blank {
-            out.push('\n')
+            out.push_byte('\n')
             continue
         }
         num += 1u64
-        out.append_move(std.bytes.of_str(pad_left("$num", 6)))
-        out.push('\t')
-        out.append_move(line.clone())
-        out.push('\n')
+        out.push_bytes(std.bytes.of_str(pad_left("$num", 6)).view_of())
+        out.push_byte('\t')
+        out.push_bytes(data[range.0..range.1])
+        out.push_byte('\n')
     }
-    out
+    std.bytes.Bytes.into_vec(move out)
 }
 
 /// Parses a head/tail count: optional `+` prefix (tail
@@ -1464,22 +1466,22 @@ priv fn head_tail_picked(
             head_bytes(data, count)
         }
     } else {
-        let lines: Vec<Vec<u8>> = byte_lines(data)
+        let ranges: Vec<(u64, u64)> = byte_line_ranges(data)
         if is_tail {
             if from_start {
                 let skip: u64 = if count == 0u64 { 0 } else { count - 1u64 }
-                let kept: Vec<Vec<u8>> = []
+                let kept: Vec<(u64, u64)> = []
                 let li: u64 = skip
-                while li < lines.len() {
-                    kept.push(lines[li].clone())
+                while li < ranges.len() {
+                    kept.push(ranges[li])
                     li += 1u64
                 }
-                join_lines_bytes(kept)
+                join_ranges_bytes(data, kept)
             } else {
-                join_lines_bytes(tail_lines_bytes(lines, count))
+                join_ranges_bytes(data, tail_ranges(ranges, count))
             }
         } else {
-            join_lines_bytes(head_lines_bytes(lines, count))
+            join_ranges_bytes(data, head_ranges(ranges, count))
         }
     }
 }
@@ -1756,9 +1758,9 @@ needs { std.sys.Fs, std.sys.Stdio } {
     }
     match slurp_input(files, supplied) {
         .Ok(data) => {
-            let lines: Vec<Vec<u8>> = byte_lines(data)
-            lines.reverse()
-            ok_out(join_lines_bytes(lines))
+            let ranges: Vec<(u64, u64)> = byte_line_ranges(data)
+            ranges.reverse()
+            ok_out(join_ranges_bytes(data, ranges))
         }
         .Err(e) => err_out(1, "bloodbox: tac: $e\n"),
     }

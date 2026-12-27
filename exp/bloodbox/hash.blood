@@ -1,66 +1,85 @@
 // Hash applets: md5sum, sha1sum, sha256sum, sha512sum,
 // cksum and crc32. Digests come from std.crypto (unaudited
 // per the Blood skill note; fine for v1 file fingerprinting)
-// and the CRCs are computed bitwise below. The `*sum`
+// and the CRCs are table-driven below. The `*sum`
 // applets plus cksum/crc32 take `-c` check mode.
 namespace bloodbox
 
-/// One CRC-32 step over a byte (MSB-first, poly 0x04C11DB7).
-priv fn cksum_step(crc: u32, byte: u8) -> u32 {
-    let c: u32 = crc ^ ((byte.to_u32()) << 24)
-    let rounds: u64 = 0
-    let state: u32 = c
-    while rounds < 8u64 {
-        state = if (state & 0x80000000) != 0 {
-            (state << 1) ^ 0x04C11DB7
-        } else {
-            state << 1
+/// The POSIX cksum CRC table (MSB-first, poly
+/// 0x04C11DB7), built per call (256 entries; negligible
+/// against MB-size inputs).
+priv fn cksum_table() -> Vec<u32> {
+    let table: Vec<u32> = []
+    let n: u64 = 0
+    while n < 256u64 {
+        let c: u32 = n.to_u32() << 24
+        let k: u64 = 0
+        while k < 8u64 {
+            c = if (c & 0x80000000) != 0 {
+                (c << 1) ^ 0x04C11DB7
+            } else {
+                c << 1
+            }
+            k += 1u64
         }
-        rounds += 1u64
+        table.push(c)
+        n += 1u64
     }
-    state
+    table
 }
 
 /// The POSIX `cksum` CRC of `data` (length appended, final
 /// complement), matching coreutils.
 priv fn posix_cksum(data: [u8]) -> u32 {
+    let table: Vec<u32> = cksum_table()
     let crc: u32 = 0
     let i: u64 = 0
     while i < data.len() {
-        crc = cksum_step(crc, data[i])
+        let idx: u64 = (((crc >> 24) ^ data[i].to_u32()) & 255u32).to_u64()
+        crc = (crc << 8) ^ table[idx]
         i += 1u64
     }
     let mut_len: u64 = data.len()
     while mut_len > 0u64 {
-        crc = cksum_step(crc, (mut_len & 255u64).to_u8())
+        let idx2: u64 =
+            (((crc >> 24) ^ (mut_len & 255u64).to_u32()) & 255u32).to_u64()
+        crc = (crc << 8) ^ table[idx2]
         mut_len >>= 8u64
     }
     crc ^ 0xFFFFFFFF
 }
 
-/// One IEEE CRC-32 step (reflected, poly 0xEDB88320).
-priv fn crc32_step(crc: u32, byte: u8) -> u32 {
-    let c: u32 = crc ^ byte.to_u32()
-    let rounds: u64 = 0
-    let state: u32 = c
-    while rounds < 8u64 {
-        state = if (state & 1) != 0 {
-            (state >> 1) ^ 0xEDB88320
-        } else {
-            state >> 1
+/// The IEEE CRC-32 table (reflected, poly 0xEDB88320),
+/// built per call like `cksum_table`.
+priv fn crc32_table() -> Vec<u32> {
+    let table: Vec<u32> = []
+    let n: u64 = 0
+    while n < 256u64 {
+        let c: u32 = n.to_u32()
+        let k: u64 = 0
+        while k < 8u64 {
+            c = if (c & 1) != 0 {
+                (c >> 1) ^ 0xEDB88320
+            } else {
+                c >> 1
+            }
+            k += 1u64
         }
-        rounds += 1u64
+        table.push(c)
+        n += 1u64
     }
-    state
+    table
 }
 
 /// The IEEE CRC-32 of `data` (as in gzip/PNG), busybox
 /// `crc32` style.
 priv fn crc32_ieee(data: [u8]) -> u32 {
+    let table: Vec<u32> = crc32_table()
     let crc: u32 = 0xFFFFFFFF
     let i: u64 = 0
     while i < data.len() {
-        crc = crc32_step(crc, data[i])
+        let idx: u64 = ((crc ^ data[i].to_u32()) & 255u32).to_u64()
+        crc = (crc >> 8) ^ table[idx]
         i += 1u64
     }
     crc ^ 0xFFFFFFFF

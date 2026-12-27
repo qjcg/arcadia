@@ -174,39 +174,42 @@ priv fn out_text(o: Outcome) -> str {
     std.text.from_utf8_lossy(o.out.view_of())
 }
 
-/// The lines of `data` split on `\n` (terminators dropped; a
-/// trailing newline ends the last line, as `str.lines()`).
-priv fn byte_lines(data: Vec<u8>) -> Vec<Vec<u8>> {
-    let out: Vec<Vec<u8>> = []
+/// Line ranges (start, end) of `data` split on `\n`
+/// (terminators excluded; a trailing newline ends the last
+/// line, as `str.lines()`). Zero-copy: ranges index into
+/// `data`, so consumers slice views instead of allocating
+/// a Vec per line.
+priv fn byte_line_ranges(data: Vec<u8>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
     let start: u64 = 0
     let i: u64 = 0
     while i < data.len() {
         if data[i] == '\n' {
-            out.push(data.slice(start, i))
+            out.push((start, i))
             start = i + 1u64
         }
         i += 1u64
     }
     if start < data.len() {
-        out.push(data.slice(start, data.len()))
+        out.push((start, data.len()))
     }
     out
 }
 
-/// Joins byte lines each followed by `\n`.
-priv fn join_lines_bytes(lines: Vec<Vec<u8>>) -> Vec<u8> {
-    let out: Vec<u8> = []
+/// Joins the slices `data[range]` each followed by `\n`.
+priv fn join_ranges_bytes(data: Vec<u8>, ranges: Vec<(u64, u64)>) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let i: u64 = 0
-    while i < lines.len() {
-        out.append_move(lines[i].clone())
-        out.push('\n')
+    while i < ranges.len() {
+        out.push_bytes(data[ranges[i].0..ranges[i].1])
+        out.push_byte('\n')
         i += 1u64
     }
-    out
+    std.bytes.Bytes.into_vec(move out)
 }
 
 /// Whether `hay` contains the byte sequence `needle`.
-priv fn bytes_contains(hay: Vec<u8>, needle: Vec<u8>) -> bool {
+priv fn bytes_contains(hay: [u8], needle: [u8]) -> bool {
     if needle.is_empty() { return true }
     if needle.len() > hay.len() { return false }
     let at: u64 = 0
@@ -240,7 +243,7 @@ priv fn lower_bytes(data: Vec<u8>) -> Vec<u8> {
 }
 
 /// Lexicographic byte comparison (`sort` order).
-priv fn cmp_bytes(a: Vec<u8>, b: Vec<u8>) -> Ordering {
+priv fn cmp_bytes(a: [u8], b: [u8]) -> Ordering {
     let n: u64 = if a.len() < b.len() { a.len() } else { b.len() }
     let i: u64 = 0
     while i < n {

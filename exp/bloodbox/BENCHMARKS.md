@@ -48,7 +48,7 @@ blood profile --bin bin/bloodbox \
 
 | Benchmark     | Helper(s)                                |
 | ------------- | ---------------------------------------- |
-| byte_lines_join | `byte_lines` + `join_lines_bytes`        |
+| byte_ranges_join | `byte_line_ranges` + `join_ranges_bytes` |
 | cat_numbered  | `cat_numbered_bytes`                     |
 | grep_fixed    | `grep_bytes` (1M lines, rare needle)     |
 | grep_regex    | `grep_re_bytes` (compiled ERE matcher)   |
@@ -70,10 +70,14 @@ are comparable across machines by size parameters alone.
 
 ## Baseline
 
-Pending first run on this machine — paste the
+Pending a post-refactor run on this machine — paste the
 `blood bench .` table here and commit it as the baseline
 (`--save baseline` after that; `--compare baseline` then
-exits 2 if instructions, allocations or copies rise).
+exits 2 if instructions, allocations or copies rise). The
+first run (pre-refactor) showed the expected hot spots:
+byte-line materialization dominating grep/tac/sort-class
+helpers and bitwise CRCs — both addressed by the
+zero-copy line ranges and table-driven CRCs.
 Measure on one machine with old and new runs interleaved
 (what `--compare` does); expect the harness to report
 allocations and buffer copies per op alongside time — for
