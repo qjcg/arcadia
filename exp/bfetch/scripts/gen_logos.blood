@@ -31,7 +31,10 @@ priv fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
     let r: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch {
         std.sys.IoError { .. } | std.Malformed { .. } => .None,
     }
-    r ?? ""
+    match r {
+        .Some(t) => t,
+        .None => "",
+    }
 }
 
 /// Sorted entry names of `path`, or empty when unreadable.
@@ -46,10 +49,7 @@ priv fn list_names(path: str) -> Vec<str> needs { std.sys.Fs } {
     } catch {
         std.sys.IoError { .. } => .None,
     }
-    match r {
-        .Some(n) => n,
-        .None => out,
-    }
+    r ?? out
 }
 
 /// Byte index of `pat` in `text` at or after `from`.
@@ -125,25 +125,27 @@ priv fn esc(s: str) -> str {
 /// ANSI color for an upstream FF_COLOR token (empty for
 /// default/unknown, like the Python table).
 priv fn color_for(token: str) -> str {
-    if token == "FF_COLOR_FG_DEFAULT" { "" }
-    else if token == "FF_COLOR_FG_BLACK" { "\u{1b}[30m" }
-    else if token == "FF_COLOR_FG_RED" { "\u{1b}[31m" }
-    else if token == "FF_COLOR_FG_GREEN" { "\u{1b}[32m" }
-    else if token == "FF_COLOR_FG_YELLOW" { "\u{1b}[33m" }
-    else if token == "FF_COLOR_FG_BLUE" { "\u{1b}[34m" }
-    else if token == "FF_COLOR_FG_MAGENTA" { "\u{1b}[35m" }
-    else if token == "FF_COLOR_FG_PURPLE" { "\u{1b}[35m" }
-    else if token == "FF_COLOR_FG_CYAN" { "\u{1b}[36m" }
-    else if token == "FF_COLOR_FG_WHITE" { "\u{1b}[37m" }
-    else if token == "FF_COLOR_FG_BRIGHT_BLACK" { "\u{1b}[90m" }
-    else if token == "FF_COLOR_FG_BRIGHT_RED" { "\u{1b}[91m" }
-    else if token == "FF_COLOR_FG_BRIGHT_GREEN" { "\u{1b}[92m" }
-    else if token == "FF_COLOR_FG_BRIGHT_YELLOW" { "\u{1b}[93m" }
-    else if token == "FF_COLOR_FG_BRIGHT_BLUE" { "\u{1b}[94m" }
-    else if token == "FF_COLOR_FG_BRIGHT_MAGENTA" { "\u{1b}[95m" }
-    else if token == "FF_COLOR_FG_BRIGHT_CYAN" { "\u{1b}[96m" }
-    else if token == "FF_COLOR_FG_BRIGHT_WHITE" { "\u{1b}[97m" }
-    else { "" }
+    match token {
+        "FF_COLOR_FG_DEFAULT" => "",
+        "FF_COLOR_FG_BLACK" => "\u{1b}[30m",
+        "FF_COLOR_FG_RED" => "\u{1b}[31m",
+        "FF_COLOR_FG_GREEN" => "\u{1b}[32m",
+        "FF_COLOR_FG_YELLOW" => "\u{1b}[33m",
+        "FF_COLOR_FG_BLUE" => "\u{1b}[34m",
+        "FF_COLOR_FG_MAGENTA" => "\u{1b}[35m",
+        "FF_COLOR_FG_PURPLE" => "\u{1b}[35m",
+        "FF_COLOR_FG_CYAN" => "\u{1b}[36m",
+        "FF_COLOR_FG_WHITE" => "\u{1b}[37m",
+        "FF_COLOR_FG_BRIGHT_BLACK" => "\u{1b}[90m",
+        "FF_COLOR_FG_BRIGHT_RED" => "\u{1b}[91m",
+        "FF_COLOR_FG_BRIGHT_GREEN" => "\u{1b}[92m",
+        "FF_COLOR_FG_BRIGHT_YELLOW" => "\u{1b}[93m",
+        "FF_COLOR_FG_BRIGHT_BLUE" => "\u{1b}[94m",
+        "FF_COLOR_FG_BRIGHT_MAGENTA" => "\u{1b}[95m",
+        "FF_COLOR_FG_BRIGHT_CYAN" => "\u{1b}[96m",
+        "FF_COLOR_FG_BRIGHT_WHITE" => "\u{1b}[97m",
+        _ => "",
+    }
 }
 
 /// Whether byte `b` can continue a macro name.
@@ -187,6 +189,54 @@ priv fn brace_span(block: str, marker: str) -> str {
     }
 }
 
+/// The quoted value at `at` in `text`: (value, next index).
+priv fn quoted_value_at(text: str, at: u64) -> Option<(str, u64)> {
+    let bs: [u8] = text
+    if at >= bs.len() || bs[at] != '"' { return .None }
+    let start: u64 = at + 1
+    let k: u64 = start
+    while k < bs.len() && bs[k] != '"' { k += 1 }
+    .Some((text[start..k].clone(), k + 1))
+}
+
+/// Handles a possible `FF_COLOR_FG_256` token at `i`:
+/// (next index, color when one was parsed).
+priv fn parse_color256_at(span: str, bs: [u8], i: u64) -> Option<(u64, Option<str>)> {
+    match find_from(span, "FF_COLOR_FG_256", i) {
+        .Some(at) => {
+            if at != i { return .Some((i + 1, .None)) }
+            let j: u64 = at + 15
+            while j < bs.len() && (bs[j] == ' ' || bs[j] == '\t') { j += 1 }
+            match quoted_value_at(span, j) {
+                .Some((num, ni)) => .Some((ni, .Some("\u{1b}[38;5;${num}m"))),
+                .None => .Some((at + 15, .None)),
+            }
+        }
+        .None => .None,
+    }
+}
+
+/// Handles a possible named `FF_COLOR_FG_` token at `i`.
+priv fn parse_named_color_at(span: str, bs: [u8], i: u64) -> Option<(u64, Option<str>)> {
+    match find_from(span, "FF_COLOR_FG_", i) {
+        .Some(at) => {
+            if at != i { return .Some((i + 1, .None)) }
+            let j: u64 = at + 14
+            while j < bs.len() && is_macro_byte(bs[j]) { j += 1 }
+            .Some((j, .Some(color_for(span[at..j].clone()))))
+        }
+        .None => .None,
+    }
+}
+
+/// Pushes `color` when present.
+priv fn push_opt_color(mut out: Vec<str>, color: Option<str>) {
+    match color {
+        .Some(c) => out.push(c),
+        .None => (),
+    }
+}
+
 /// Parses the `.colors` span: FF_COLOR_FG_256 "N" tokens and
 /// named FF_COLOR_FG_* tokens, in order.
 priv fn parse_colors(span: str) -> Vec<str> {
@@ -194,36 +244,16 @@ priv fn parse_colors(span: str) -> Vec<str> {
     let bs: [u8] = span
     let i: u64 = 0
     while i < bs.len() {
-        if bs[i] == 'F' && contains_from(span, "FF_COLOR_FG_256", i) {
-            match find_from(span, "FF_COLOR_FG_256", i) {
-                .Some(at) => {
-                    if at != i { i += 1; continue }
-                    let j: u64 = at + 15
-                    while j < bs.len() && (bs[j] == ' ' || bs[j] == '\t') { j += 1 }
-                    if j < bs.len() && bs[j] == '"' {
-                        let start: u64 = j + 1
-                        let k: u64 = start
-                        while k < bs.len() && bs[k] != '"' { k += 1 }
-                        let num: str = span[start..k].clone()
-                        out.push("\u{1b}[38;5;${num}m")
-                        i = k + 1
-                        continue
-                    }
-                    i = at + 15
-                    continue
-                }
-                .None => break,
-            }
-        }
         if bs[i] == 'F' {
-            match find_from(span, "FF_COLOR_FG_", i) {
-                .Some(at) => {
-                    if at != i { i += 1; continue }
-                    let j: u64 = at + 14
-                    while j < bs.len() && is_macro_byte(bs[j]) { j += 1 }
-                    let token: str = span[at..j].clone()
-                    out.push(color_for(token))
-                    i = j
+            let step: Option<(u64, Option<str>)> = if contains_from(span, "FF_COLOR_FG_256", i) {
+                parse_color256_at(span, bs, i)
+            } else {
+                parse_named_color_at(span, bs, i)
+            }
+            match step {
+                .Some((ni, color)) => {
+                    push_opt_color(mut out, color)
+                    i = ni
                     continue
                 }
                 .None => break,
@@ -272,15 +302,19 @@ priv fn find_entry(text: str, key: str) -> Option<IncEntry> {
 
 /// Lowercases ASCII letters.
 priv fn lower_ascii(s: str) -> str {
-    let out: str = ""
-    for c in s.chars() {
-        if c >= 65 && c <= 90 {
-            std.text.push_char(mut out, std.text.Char(c + 32))
+    let bs: [u8] = s
+    let out_b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        if b >= 65u8 && b <= 90u8 {
+            out_b.push_byte(b + 32u8)
         } else {
-            std.text.push_char(mut out, c)
+            out_b.push_byte(b)
         }
+        i += 1
     }
-    out
+    std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move out_b).view_of())
 }
 
 /// Finds the art file for `key`: exact `<lower>.txt` first
@@ -347,13 +381,74 @@ priv fn expand_home(path: str) -> str needs { std.sys.Env } {
 
 /// Writes `text` to stdout (best effort).
 priv fn print_out(text: str) -> u8 needs { std.sys.Stdio } {
-    let r: Option<u8> = try {
+    let attempt: Option<u8> = try {
         std.sys.Stdio.write_out(std.bytes.of_str(text))?
         .Some(0u8)
     } catch {
         std.sys.IoError { .. } => .Some(1u8),
     }
-    r ?? 1
+    match attempt {
+        .Some(c) => c,
+        .None => 1u8,
+    }
+}
+
+/// The generated file header lines (through the Vec open).
+priv fn generated_header() -> Vec<str> {
+    [
+        "// Generated by scripts/gen_logos.blood from the fastfetch",
+        "// builtin logos (MIT, fastfetch-cli/fastfetch). Do not",
+        "// edit by hand; regenerate with `task logos:sync`.",
+        "namespace bfetch",
+        "",
+        "/// A builtin logo: its names, the ANSI color for each",
+        "/// `$$N` placeholder slot, and the art text.",
+        "pub struct Logo {",
+        "    pub names: Vec<str>,",
+        "    pub colors: Vec<str>,",
+        "    pub art: str,",
+        "}",
+        "",
+        "/// The builtin logos bfetch ships.",
+        "pub fn builtin_logos() -> Vec<Logo> {",
+        "    let out: Vec<Logo> = [",
+    ]
+}
+
+/// The generated `Logo {...}` line for one entry.
+priv fn logo_entry_line(ap: str, en: IncEntry) -> str {
+    let art: str = read_or_empty(ap)
+    let names_lit: Vec<str> = []
+    for n in en.names {
+        names_lit.push("\"${esc(n)}\"")
+    }
+    let colors_lit: Vec<str> = []
+    for c in en.colors {
+        colors_lit.push("\"${esc(c)}\"")
+    }
+    "        Logo { names: [${join_with(names_lit, ", ")}], colors: [${join_with(colors_lit, ", ")}], art: \"${esc(art)}\" },"
+}
+
+/// Writes logos.blood and reports; 0 on success.
+priv fn write_generated(text: str, ok_count: u64, total: u64, missing: Vec<str>) -> u8
+needs { std.sys.Stdio } {
+    let wr: Option<()> = try { std.sys.write_text("logos.blood", text)?; .Some(()) } catch {
+        std.sys.IoError { kind, path: p } => {
+            let m: str = std.sys.IoKind.message(kind)
+            let _ = print_out("gen_logos: $p: $m\n")
+            .None
+        }
+    }
+    match wr {
+        .Some(_) => {
+            let _ = print_out("wrote logos.blood ($ok_count/$total logos)\n")
+            if !missing.is_empty() {
+                let _ = print_out("missing: ${join_with(missing, ", ")}\n")
+            }
+            0u8
+        }
+        .None => 1u8,
+    }
 }
 
 /// The generator body.
@@ -378,39 +473,13 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     let total: u64 = keys.len()
     let missing: Vec<str> = []
     let ok_count: u64 = 0
-    let lines_out: Vec<str> = [
-        "// Generated by scripts/gen_logos.blood from the fastfetch",
-        "// builtin logos (MIT, fastfetch-cli/fastfetch). Do not",
-        "// edit by hand; regenerate with `task logos:sync`.",
-        "namespace bfetch",
-        "",
-        "/// A builtin logo: its names, the ANSI color for each",
-        "/// `$$N` placeholder slot, and the art text.",
-        "pub struct Logo {",
-        "    pub names: Vec<str>,",
-        "    pub colors: Vec<str>,",
-        "    pub art: str,",
-        "}",
-        "",
-        "/// The builtin logos bfetch ships.",
-        "pub fn builtin_logos() -> Vec<Logo> {",
-        "    let out: Vec<Logo> = [",
-    ]
+    let lines_out: Vec<str> = generated_header()
     for key in keys {
         let art_path: Option<str> = find_art(ascii_dir, key)
         let entry: Option<IncEntry> = find_entry(inc_text, key)
         match (art_path, entry) {
             (.Some(ap), .Some(en)) => {
-                let art: str = read_or_empty(ap)
-                let names_lit: Vec<str> = []
-                for n in en.names {
-                    names_lit.push("\"${esc(n)}\"")
-                }
-                let colors_lit: Vec<str> = []
-                for c in en.colors {
-                    colors_lit.push("\"${esc(c)}\"")
-                }
-                lines_out.push("        Logo { names: [${join_with(names_lit, ", ")}], colors: [${join_with(colors_lit, ", ")}], art: \"${esc(art)}\" },")
+                lines_out.push(logo_entry_line(ap, en))
                 ok_count += 1
             }
             _ => missing.push(key.clone()),
@@ -420,23 +489,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     lines_out.push("    out")
     lines_out.push("}")
     let text: str = "${join_with(lines_out, "\n")}\n"
-    let wr: Option<()> = try { std.sys.write_text("logos.blood", text)?; .Some(()) } catch {
-        std.sys.IoError { kind, path: p } => {
-            let m: str = std.sys.IoKind.message(kind)
-            let _ = print_out("gen_logos: $p: $m\n")
-            .None
-        }
-    }
-    match wr {
-        .Some(_) => {
-            let _ = print_out("wrote logos.blood ($ok_count/$total logos)\n")
-            if !missing.is_empty() {
-                let _ = print_out("missing: ${join_with(missing, ", ")}\n")
-            }
-            0u8
-        }
-        .None => 1u8,
-    }
+    write_generated(text, ok_count, total, missing)
 }
 
 /// The program entry.
