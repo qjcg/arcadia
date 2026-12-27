@@ -594,6 +594,10 @@ priv fn sh_parse_andor(
     let cur: u64 = first.1
     let done: bool = false
     while !done {
+        if cur >= tokens.len() {
+            done = true
+            continue
+        }
         match tokens[cur].clone() {
             .AndAnd => {
                 let rhs: (ShCmd, u64) = match sh_parse_not(tokens, cur + 1u64) {
