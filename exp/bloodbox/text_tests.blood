@@ -141,6 +141,11 @@ test "sort_keys.Main.Keyed -k -t -h -M -o" {
             .Some(std.bytes.of_str("x Mar\ny Jan\n")),
         )
         assert out_text(month_key) == "y Jan\nx Mar\n"
+        // Global -b ignores leading blanks in comparisons
+        let blanks = applet_sort(
+            ["-b"], .Some(std.bytes.of_str(" b\na\n")),
+        )
+        assert out_text(blanks) == "a\n b\n"
         // -u dedups by key equality, not whole line
         let uniq = applet_sort(
             ["-k2", "-u"],
@@ -194,7 +199,10 @@ test "sort_keyspec.Main.Parse numeric human month" {
         assert parse_sort_key("0") == .Err("invalid key '0'")
         assert parse_sort_key("1.0") == .Err("invalid key '1.0'")
         assert parse_sort_key("1.2.3") == .Err("invalid key '1.2.3'")
-        assert parse_sort_key("3,2") == .Err("invalid key '3,2'")
+        let backwards: SortKey = parse_sort_key("3,2")?
+        assert backwards.f1 == 3u64
+        assert backwards.f2 == 2u64
+        assert backwards.have_end == true
         assert parse_sort_key("2q") == .Err("invalid key '2q'")
         assert parse_sort_key("") == .Err("invalid key ''")
         // GNU-style numeric compare

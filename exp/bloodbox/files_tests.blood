@@ -306,13 +306,20 @@ test "find.Main.Fidelity batch -exec -perm -mtime -newer -empty -print0 operator
         )
         assert out_text(embedded) == "pre/t/a.txtpost\n"
         // A failed -exec makes the primary false (no -print)
-        // and the whole find exit nonzero (per issue #42).
+        // but find still exits 0 (BusyBox rule; #42's text
+        // said nonzero — corrected to match the reference).
         let failed = applet_find(
             ["/t", "-name", "a.txt", "-exec", "false", ";", "-print"],
             .None,
         )
-        assert failed.code == 1u8
+        assert failed.code == 0u8
         assert out_text(failed) == ""
+        let missing_cmd = applet_find(
+            ["/t", "-name", "a.txt", "-exec", "nosuchcmd123", "{}", ";"],
+            .None,
+        )
+        assert missing_cmd.code == 0u8
+        assert missing_cmd.err.contains("applet not found")
         // -empty: zero-size files and entry-less dirs
         let empty = applet_find(["/t", "-empty"], .None)
         assert out_text(empty) == "/t/empty.txt\n/t/emptydir\n"

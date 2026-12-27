@@ -532,6 +532,7 @@ priv struct SortOpts {
     pub global_type: str,
     pub fold: bool,
     pub stable: bool,
+    pub ignore_blanks: bool,
     pub unique: bool,
 }
 
@@ -600,7 +601,14 @@ priv fn sort_key_range(
     data: Vec<u8>, lo: u64, hi: u64, key: SortKey, sep: u8,
     have_sep: bool,
 ) -> (u64, u64) {
-    if key.whole_line { return (lo, hi) }
+    if key.whole_line {
+        if key.ignore_blanks {
+            let p: u64 = lo
+            while p < hi && sort_is_blank(data[p]) { p += 1u64 }
+            return (p, hi)
+        }
+        return (lo, hi)
+    }
     let start: u64 = sort_field_start(
         data, lo, hi, sep, have_sep, key.f1,
     )
@@ -828,11 +836,13 @@ priv fn sort_key_cmp(
     data: Vec<u8>, a: (u64, u64), b: (u64, u64), key: SortKey,
     opts: SortOpts,
 ) -> Ordering {
+    let eff_key: SortKey = key
+    if opts.ignore_blanks { eff_key.ignore_blanks = true }
     let ra: (u64, u64) = sort_key_range(
-        data, a.0, a.1, key, opts.sep, opts.have_sep,
+        data, a.0, a.1, eff_key, opts.sep, opts.have_sep,
     )
     let rb: (u64, u64) = sort_key_range(
-        data, b.0, b.1, key, opts.sep, opts.have_sep,
+        data, b.0, b.1, eff_key, opts.sep, opts.have_sep,
     )
     let sa: [u8] = data[ra.0..ra.1]
     let sb: [u8] = data[rb.0..rb.1]
@@ -1064,7 +1074,6 @@ priv fn parse_sort_key(spec: str) -> Result<SortKey, str> {
         .Ok(p) => p,
         .Err(e) => return .Err(e),
     }
-    if ep.0 < sp.0 { return .Err("invalid key '$spec'") }
     let key2: SortKey = sort_key_flags(key1, ep.3, false)
     key2.f2 = ep.0
     key2.c2 = if ep.2 { ep.1 } else { 0u64 }
@@ -2976,6 +2985,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
     let unique: bool = false
     let fold: bool = false
     let stable: bool = false
+    let ignore_blanks: bool = false
     let human: bool = false
     let month: bool = false
     let global_type: str = ""
@@ -3007,6 +3017,8 @@ needs { std.sys.Fs, std.sys.Stdio } {
                     fold = true
                 } else if f == 's' {
                     stable = true
+                } else if f == 'b' {
+                    ignore_blanks = true
                 } else if f == 'h' {
                     human = true
                     global_type = "h"
@@ -3068,14 +3080,15 @@ needs { std.sys.Fs, std.sys.Stdio } {
     }
     match slurp_input(files, supplied) {
         .Ok(data) => {
-            let keyed: bool = !keys.is_empty() || human || month
+            let keyed: bool = !keys.is_empty() || human || month ||
+                ignore_blanks
             let result: Vec<u8> = if keyed {
                 sort_bytes_keyed(
                     data,
                     SortOpts {
                         keys, sep, have_sep,
                         global_reverse: reverse, global_type,
-                        fold, stable, unique,
+                        fold, stable, ignore_blanks, unique,
                     },
                 )
             } else {

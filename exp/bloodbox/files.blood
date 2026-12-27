@@ -358,6 +358,16 @@ priv fn find_parse_exec(mut p: FindParse) -> Result<FindExpr, str> {
     .Ok(FindExpr.FExec(argv, false, 0u64))
 }
 
+/// Metadata of a `-newer` reference file: following
+/// symlinks (the BusyBox `stat` rule), lstat as fallback.
+priv fn find_ref_stat(path: str) -> Result<std.sys.Stat, str>
+needs { std.sys.Fs } {
+    match follow_stat(path) {
+        .Some(st) => .Ok(st),
+        .None => stat_or(path),
+    }
+}
+
 /// Parses one primary (`-name`, `-print`, ...).
 priv fn find_parse_primary(mut p: FindParse) -> Result<FindExpr, str>
 needs { std.sys.Fs } {
@@ -408,7 +418,7 @@ needs { std.sys.Fs } {
             .Ok(a) => a,
             .Err(e) => return .Err(e),
         }
-        return match stat_or(arg) {
+        return match find_ref_stat(arg) {
             .Ok(st) => .Ok(FindExpr.FNewer(st.modified.ns)),
             .Err(e) => .Err(e),
         }
@@ -573,19 +583,16 @@ priv fn find_subst(arg: str, path: str) -> str {
     out
 }
 
-/// Runs one `-exec` command, appending its output to `run`
-/// and flagging any failure; true iff it exited 0.
+/// Runs one `-exec` command, appending its output to `run`;
+/// true iff it exited 0. A failed command fails only its
+/// own action — find's exit status stays 0 (BusyBox rule).
 priv fn find_run_child(argv: Vec<str>, mut run: FindRun) -> bool
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
-    if argv.is_empty() {
-        run.failed = true
-        return false
-    }
+    if argv.is_empty() { return false }
     let outcome: Outcome = run_applet(
         argv[0].clone(), argv.slice(1u64, argv.len()), .None,
     )
     let ok: bool = outcome.code == 0u8
-    if !ok { run.failed = true }
     run.out.append_move(outcome.out)
     run.err.push(outcome.err)
     ok
@@ -1870,7 +1877,8 @@ priv fn applet_dirname(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
 /// `( )`, global `-maxdepth N`, and the actions `-print`,
 /// `-print0`, `-exec CMD ;` and `-exec CMD {} +` (run via
 /// `run_applet`). Without any action, matches print.
-/// Exit status is nonzero on any error or failed `-exec`.
+/// Exit status is nonzero on any error; a failed `-exec`
+/// fails only that action, as in BusyBox.
 priv fn applet_find(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     let paths: Vec<str> = []
