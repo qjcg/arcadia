@@ -111,7 +111,9 @@ test "getopt.Main.Short long quoting errors and passthrough" {
         )
         assert out_text(optional) == " -a '' -a 'x' --\n"
         let longs = run_applet(
-            "getopt", ["-l", "foo,bar:", "--", "--foo", "--bar", "val", "rest"], .None,
+            "getopt",
+            ["-l", "foo,bar:", "--", "a:", "--foo", "--bar", "val", "rest"],
+            .None,
         )
         assert out_text(longs) == " --foo --bar 'val' -- 'rest'\n"
         let attached = run_applet("getopt", ["-o", "a:", "--", "-aval"], .None)
@@ -132,13 +134,13 @@ test "getopt.Main.Short long quoting errors and passthrough" {
 test "split.Main.Lines bytes prefixes and default" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         std.sys.write_text("/in.txt", "l1\nl2\nl3\nl4\nl5\n")?
-        let by_lines = run_applet("split", ["-l", "2", "/in.txt", "out"], .None)
+        let by_lines = run_applet("split", ["-l", "2", "/in.txt", "/out"], .None)
         assert by_lines.code == 0u8
         assert std.sys.Fs.read_text("/outaa")? == "l1\nl2\n"
         assert std.sys.Fs.read_text("/outab")? == "l3\nl4\n"
         assert std.sys.Fs.read_text("/outac")? == "l5\n"
         let by_bytes = run_applet(
-            "split", ["-b", "2", "-", "p"], .Some(std.bytes.of_str("abcdef")),
+            "split", ["-b", "2", "-", "/p"], .Some(std.bytes.of_str("abcdef")),
         )
         assert by_bytes.code == 0u8
         assert std.sys.Fs.read_text("/paa")? == "ab"
@@ -146,7 +148,7 @@ test "split.Main.Lines bytes prefixes and default" {
         assert std.sys.Fs.read_text("/pac")? == "ef"
         let defaulted = run_applet("split", [], .Some(std.bytes.of_str("only\n")))
         assert defaulted.code == 0u8
-        assert std.sys.Fs.read_text("/xaa")? == "only\n"
+        assert std.sys.Fs.read_text("xaa")? == "only\n"
         let bad_num = run_applet("split", ["-l", "zz"], .None)
         assert bad_num.code == 1u8
     }

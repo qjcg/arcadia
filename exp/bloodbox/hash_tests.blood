@@ -55,6 +55,7 @@ test "crc32.Main.IEEE vectors and formats" {
 
 test "hash_check.Main.Ok failed silent warn and cksum" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/d")?
         std.sys.write_text("/d/f.txt", "abc")?
         let sums: str = "900150983cd24fb0d6963f7d28e17f72  /d/f.txt\n"
         let ok = applet_md5sum(["-c"], .Some(std.bytes.of_str(sums)))
