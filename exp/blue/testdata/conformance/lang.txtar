@@ -1,7 +1,6 @@
 -- lang-arith/case.json --
 {"args": ["eval", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-arith"}
 -- lang-arith/input/main.cue --
-
 a: 1 + 2 * 3
 b: 4 / 2
 c: 7 / 2
@@ -10,14 +9,12 @@ e: "x" + "y"
 -- lang-basic/case.json --
 {"args": ["eval", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-basic"}
 -- lang-basic/input/main.cue --
-
 a: 1
 b: [1, 2, 3]
 c: {d: "x", e: true}
 -- lang-closed-def-ok/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-closed-def-ok"}
 -- lang-closed-def-ok/input/main.cue --
-
 #Svc: {
 	name: string
 	port: int & >0
@@ -26,19 +23,16 @@ svc: #Svc & {name: "web", port: 8080}
 -- lang-dir-input/case.json --
 {"args": ["eval", "./sub"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-dir-input"}
 -- lang-dir-input/input/sub/a.cue --
-
 package p
 
 x: 1
 -- lang-dir-input/input/sub/b.cue --
-
 package p
 
 y: x + 1
 -- lang-disj-default/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-disj-default"}
 -- lang-disj-default/input/main.cue --
-
 env: *"dev" | "prod"
 replicas: *1 | int
 narrow: ("a" | "b") & "b"
@@ -46,33 +40,28 @@ arith: (*1 | 2) + 10
 -- lang-e-flag/case.json --
 {"args": ["eval", "-e", "a[1]", "-e", "b", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-e-flag"}
 -- lang-e-flag/input/main.cue --
-
 a: [10, 20]
 b: 3
 -- lang-export-cue/case.json --
 {"args": ["export", "--out=cue", "main.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "lang", "source": "seed:lang-export-cue"}
 -- lang-export-cue/input/main.cue --
-
 a: 1
 b: [2]
 -- lang-export-yaml/case.json --
 {"args": ["export", "--out=yaml", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-export-yaml"}
 -- lang-export-yaml/input/main.cue --
-
 a: 1
 b: [1, 2]
 c: {d: "x"}
 l: [{n: "a"}, {n: "b"}]
 -- lang-fmt-file/case.json --
-{"args": ["fmt", "main.cue"], "check_files": true, "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-fmt-file"}
+{"args": ["fmt", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-fmt-file", "check_files": true}
 -- lang-fmt-file/input/main.cue --
-
 a:1
 b:  [1,2]
 -- lang-fmt-imports/case.json --
-{"args": ["fmt"], "stdin": true, "mode": "equal", "known": true, "phase": "3.2", "tag": "lang", "source": "seed:lang-fmt-imports"}
+{"args": ["fmt"], "mode": "equal", "known": true, "phase": "3.2", "tag": "lang", "source": "seed:lang-fmt-imports", "stdin": true}
 -- lang-fmt-imports/stdin --
-
 package foo
 
 import (
@@ -82,15 +71,13 @@ import (
 
 a: 1
 -- lang-fmt-stdin/case.json --
-{"args": ["fmt", "-"], "stdin": true, "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-fmt-stdin"}
+{"args": ["fmt", "-"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-fmt-stdin", "stdin": true}
 -- lang-fmt-stdin/stdin --
-
 a:1
 b:  [1,2]
 -- lang-hidden-def-use/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-hidden-def-use"}
 -- lang-hidden-def-use/input/main.cue --
-
 _h: 5
 #D: {v: _h}
 x: #D
@@ -98,7 +85,6 @@ y: _h
 -- lang-interp/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-interp"}
 -- lang-interp/input/main.cue --
-
 who: "world"
 msg: "hello \(who)!"
 n: len("abcd")
@@ -106,7 +92,6 @@ s: "len is \(n)"
 -- lang-len-index-get/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-len-index-get"}
 -- lang-len-index-get/input/main.cue --
-
 l: [10, 20, 30]
 a: len(l)
 b: l[1]
@@ -116,7 +101,6 @@ d: cfg["name"]
 -- lang-let-embed/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-let-embed"}
 -- lang-let-embed/input/main.cue --
-
 #Base: {kind: "Service"}
 let t = 5
 svc: {
@@ -126,7 +110,6 @@ num: t + 1
 -- lang-numbers/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": true, "phase": "1.2", "tag": "lang", "source": "seed:lang-numbers"}
 -- lang-numbers/input/main.cue --
-
 hex: 0xFF
 big: 1_000_000
 f: 2.0
@@ -134,27 +117,23 @@ e: 1e3
 -- lang-open-list/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-open-list"}
 -- lang-open-list/input/main.cue --
-
 l: [1, 2, ...int]
 m: l & [1, 2, 3]
 -- lang-optional-present/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-optional-present"}
 -- lang-optional-present/input/main.cue --
-
 a?: int
 a: 5
 b?: 2
 -- lang-pattern-ok/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-pattern-ok"}
 -- lang-pattern-ok/input/main.cue --
-
 [string]: int
 values: {a: 1, b: 2}
 top: 3
 -- lang-refs-forward/case.json --
 {"args": ["eval", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-refs-forward"}
 -- lang-refs-forward/input/main.cue --
-
 b: a + 1
 a: 41
 c: b
@@ -166,13 +145,11 @@ d: s.y
 -- lang-regex-valid/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-regex-valid"}
 -- lang-regex-valid/input/main.cue --
-
 s: "a42" & =~"^a[0-9]+$"
 t: "xyz" & =~"x.*z"
 -- lang-triple-string/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-triple-string"}
 -- lang-triple-string/input/main.cue --
-
 s: """
 	hello
 	  world
@@ -180,31 +157,26 @@ s: """
 -- lang-two-files/case.json --
 {"args": ["eval", "a.cue", "b.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-two-files"}
 -- lang-two-files/input/a.cue --
-
 package p
 
 x: 1
 y: x + 1
 -- lang-two-files/input/b.cue --
-
 package p
 
 z: y + 1
 -- lang-unify-bounds/case.json --
 {"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-unify-bounds"}
 -- lang-unify-bounds/input/main.cue --
-
 a: int & >0 & 5
 b: "s" & string
 c: number & 1.5
 -- lang-vet-incomplete/case.json --
 {"args": ["vet", "main.cue"], "mode": "equal", "known": true, "phase": "2.5", "tag": "lang", "source": "seed:lang-vet-incomplete"}
 -- lang-vet-incomplete/input/main.cue --
-
 a: int & >0
 -- lang-vet-ok/case.json --
 {"args": ["vet", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "lang", "source": "seed:lang-vet-ok"}
 -- lang-vet-ok/input/main.cue --
-
 a: 1
 b: "x"

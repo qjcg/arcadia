@@ -1,0 +1,1098 @@
+// Differential conformance runner for blue (parity Phase 0).
+// Runs every case in testdata/conformance/<tag>.txtar under
+// both the `cue` oracle and `blue` in twin sandboxes,
+// comparing exit status, stdout, normalised stderr (when a
+// golden is recorded), and — for check_files cases — the
+// resulting file trees. Run from exp/blue:
+//
+//   blood run scripts/conformance.blood -- [--strict]
+//       [--filter SUBSTR] [--blue PATH] [--cue PATH]
+//       [--timeout SECS] [--corpus DIR] [--list]
+//
+// Modes: equal (success-ness + stdout), both-fail (both
+// non-zero + stdout), error-shape (stderr vs golden).
+// Cases flagged known+phase in their manifest are expected
+// to diverge today and never fail --strict; a known case
+// that starts passing is reported as unexpected-pass.
+// Exit: 0, or 1 with --strict on unexpected failures, or 2
+// when an oracle binary cannot be spawned.
+namespace conformance
+
+/// One captured subprocess run.
+struct RunOut {
+    pub rc: i64,
+    pub out: str,
+    pub err: str,
+}
+
+/// One txtar section.
+struct Section {
+    pub name: str,
+    pub body: str,
+}
+
+/// One corpus case.
+struct Case {
+    pub name: str,
+    pub tag: str,
+    pub args: Vec<str>,
+    pub mode: str,
+    pub known: bool,
+    pub phase: str,
+    pub check_files: bool,
+    pub stdin_text: Option<str>,
+    pub expect_stderr: Option<str>,
+    pub inputs: Vec<(str, str)>,
+}
+
+/// Reads a file as text, or empty when unreadable.
+priv fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
+    let r: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => .None,
+    }
+    r ?? ""
+}
+
+/// Writes text, reporting success.
+priv fn write_ok(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let ok: bool = try {
+        std.sys.write_text(path, text)?;
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+/// Creates the parent directory chain of `path`.
+priv fn make_parent(path: str) -> bool needs { std.sys.Fs } {
+    let slash: i64 = -1i64
+    let bs: [u8] = path
+    let i: u64 = 0
+    while i < bs.len() {
+        if bs[i] == 47u8 { slash = i.to_i64() }
+        i += 1u64
+    }
+    if slash <= 0i64 {
+        return true
+    }
+    let parent: str = path[0..slash.to_u64()].clone()
+    let ok: bool = try {
+        std.sys.Fs.make_dir_all(parent)?;
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+/// Removes a tree (or file), ignoring errors.
+priv fn remove_quiet(path: str) needs { std.sys.Fs } {
+    let r: Option<()> = try {
+        std.sys.Fs.remove_tree(path)?;
+        .Some(())
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let _r: Option<()> = r
+}
+
+/// Sorted entry names of a directory, empty when unreadable.
+priv fn list_names(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let r: Option<Vec<str>> = try {
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(path)?
+        let names: Vec<str> = []
+        for e in entries { names.push(e.name.clone()) }
+        names.sort()
+        .Some(names)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match r {
+        .Some(n) => n,
+        .None => out,
+    }
+}
+
+/// Whether anything exists at `path`.
+priv fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    let ex: bool = try { std.sys.Fs.exists(path)? } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ex
+}
+
+/// Absolute form of a path (via resolve("."), else $PWD).
+priv fn abs_path(path: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if path.starts_with("/") {
+        return path.clone()
+    }
+    let base: str = try { std.sys.Fs.resolve(".")? } catch {
+        std.sys.IoError { .. } => std.sys.Env.var("PWD") ?? ".",
+    }
+    std.path.join(base, path)
+}
+
+/// Single-quote shell quoting for one token.
+priv fn shell_quote(s: str) -> str {
+    let bs: [u8] = s
+    let out: Vec<u8> = []
+    out.push(39u8)
+    let i: u64 = 0
+    while i < bs.len() {
+        if bs[i] == 39u8 {
+            out.push(39u8)
+            out.push(92u8)
+            out.push(39u8)
+            out.push(39u8)
+        } else {
+            out.push(bs[i])
+        }
+        i += 1u64
+    }
+    out.push(39u8)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Runs a program capturing stdout/stderr/exit status.
+/// With stdin text, a `.blue-stdin` file in `cwd` is fed
+/// via sh redirection (Blood's Command has no stdin slot).
+priv fn run_capture(
+    program: str, args: Vec<str>, cwd: str,
+    use_stdin: bool, timeout_secs: u64,
+) -> RunOut needs { std.sys.Process } {
+    let cmd = if use_stdin {
+        let line: str = "exec ${shell_quote(program)}"
+        let ai: u64 = 0
+        while ai < args.len() {
+            line = "$line ${shell_quote(args[ai].clone())}"
+            ai += 1u64
+        }
+        let shell_line: str = "$line < .blue-stdin"
+        let c = std.sys.command("sh")
+        std.sys.arg(mut c, "-c")
+        std.sys.arg(mut c, shell_line)
+        c
+    } else {
+        let c = std.sys.command(program)
+        for a in args { std.sys.arg(mut c, a) }
+        c
+    }
+    std.sys.in_dir(mut cmd, cwd)
+    std.sys.timeout(mut cmd, timeout_secs * 1000000000u64)
+    let r: Option<RunOut> = try {
+        let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+        let rc: i64 = if out.timed_out {
+            -2i64
+        } else {
+            match out.status {
+                .Code { code } => code.to_i64(),
+                .Signal { number } => 128i64 + number.to_i64(),
+                .Unknown => -1i64,
+            }
+        }
+        .Some(RunOut {
+            rc, out: out.stdout.clone(), err: out.stderr.clone(),
+        })
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match r {
+        .Some(o) => o,
+        .None => RunOut { rc: -2i64, out: "", err: "spawn failed" },
+    }
+}
+
+/// Parses a u64, or `.None` when malformed.
+priv fn parse_u64_opt(s: str) -> Option<u64> {
+    let v: Option<u64> = try { .Some(std.num.parse_u64(s)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+    v
+}
+
+/// Splits txtar text into sections. Bodies are rebuilt
+/// line-wise with a trailing newline (inputs are text
+/// configs; a missing final newline is immaterial here).
+priv fn split_txtar(text: str) -> Vec<Section> {
+    let sections: Vec<Section> = []
+    let cur_name: Option<str> = .None
+    let cur_lines: Vec<str> = []
+    for line in text.lines() {
+        let t: str = line.trim()
+        let is_header: bool = t.starts_with("-- ")
+            && t.ends_with(" --") && t.len() > 7u64
+        if is_header {
+            match cur_name.clone() {
+                .Some(n) => {
+                    let body: str = join_lines(cur_lines)
+                    sections.push(Section { name: n, body })
+                    cur_lines = []
+                }
+                .None => {}
+            }
+            cur_name = .Some(t[3..t.len() - 3u64].trim().clone())
+        } else {
+            match cur_name.clone() {
+                .Some(_) => cur_lines.push(line.clone()),
+                .None => {}
+            }
+        }
+    }
+    match cur_name.clone() {
+        .Some(n) => {
+            let body: str = join_lines(cur_lines)
+            sections.push(Section { name: n, body })
+        }
+        .None => {}
+    }
+    sections
+}
+
+/// Joins lines each followed by a newline ("" when empty).
+priv fn join_lines(lines: Vec<str>) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < lines.len() {
+        out.push(lines[i].clone())
+        out.push("\n")
+        i += 1u64
+    }
+    out
+}
+
+/// Joins strings with `sep`.
+priv fn join_with(parts: Vec<str>, sep: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < parts.len() {
+        if i > 0u64 { out.push(sep) }
+        out.push(parts[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+/// Byte index of `needle` in `text` at or after `from`.
+priv fn find_from(text: str, needle: str, from: u64) -> Option<u64> {
+    let bs: [u8] = text
+    let nb: [u8] = needle
+    if nb.is_empty() || bs.len() < nb.len() {
+        return .None
+    }
+    let i: u64 = from
+    while i + nb.len() <= bs.len() {
+        let ok: bool = true
+        let j: u64 = 0
+        while j < nb.len() {
+            if bs[i + j] != nb[j] {
+                ok = false
+                break
+            }
+            j += 1u64
+        }
+        if ok { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Appends the UTF-8 encoding of code point `cp` to `out`.
+priv fn push_cp(mut out: Vec<u8>, cp: u64) {
+    if cp < 128u64 {
+        out.push(cp.to_u8())
+    } else if cp < 2048u64 {
+        out.push((192u64 + cp / 64u64).to_u8())
+        out.push((128u64 + cp % 64u64).to_u8())
+    } else if cp < 65536u64 {
+        out.push((224u64 + cp / 4096u64).to_u8())
+        out.push((128u64 + (cp / 64u64) % 64u64).to_u8())
+        out.push((128u64 + cp % 64u64).to_u8())
+    } else {
+        out.push((240u64 + cp / 262144u64).to_u8())
+        out.push((128u64 + (cp / 4096u64) % 64u64).to_u8())
+        out.push((128u64 + (cp / 64u64) % 64u64).to_u8())
+        out.push((128u64 + cp % 64u64).to_u8())
+    }
+}
+
+/// Parses a JSON string starting at or after `pos`
+/// (skipping whitespace); returns (decoded, end index).
+priv fn parse_json_string(
+    text: str, pos: u64,
+) -> Option<(str, u64)> {
+    let bs: [u8] = text
+    let n: u64 = bs.len()
+    let i: u64 = pos
+    while i < n && (bs[i] == 32u8 || bs[i] == 9u8
+        || bs[i] == 10u8 || bs[i] == 13u8) {
+        i += 1u64
+    }
+    if i >= n || bs[i] != 34u8 {
+        return .None
+    }
+    i += 1u64
+    let out: Vec<u8> = []
+    while i < n {
+        let b: u8 = bs[i]
+        if b == 34u8 {
+            return .Some((
+                std.text.from_utf8_lossy(out.view_of()), i + 1u64,
+            ))
+        }
+        if b == 92u8 {
+            i += 1u64
+            if i >= n { return .None }
+            let e: u8 = bs[i]
+            if e == 110u8 {
+                out.push(10u8)
+                i += 1u64
+            } else if e == 114u8 {
+                out.push(13u8)
+                i += 1u64
+            } else if e == 116u8 {
+                out.push(9u8)
+                i += 1u64
+            } else if e == 98u8 {
+                out.push(8u8)
+                i += 1u64
+            } else if e == 102u8 {
+                out.push(12u8)
+                i += 1u64
+            } else if e == 117u8 {
+                i += 1u64
+                let val: u64 = 0
+                let k: u64 = 0
+                while k < 4u64 {
+                    if i >= n { return .None }
+                    let d: u8 = bs[i]
+                    let dv: u64 = if d >= 48u8 && d <= 57u8 {
+                        (d - 48u8).to_u64()
+                    } else if d >= 97u8 && d <= 102u8 {
+                        (d - 87u8).to_u64()
+                    } else if d >= 65u8 && d <= 70u8 {
+                        (d - 55u8).to_u64()
+                    } else {
+                        return .None
+                    }
+                    val = val * 16u64 + dv
+                    i += 1u64
+                    k += 1u64
+                }
+                push_cp(mut out, val)
+            } else {
+                out.push(e)
+                i += 1u64
+            }
+        } else {
+            out.push(b)
+            i += 1u64
+        }
+    }
+    .None
+}
+
+/// Index just past `"key"` and its colon, or `.None`.
+priv fn json_key_end(text: str, key: str) -> Option<u64> {
+    let quoted: str = "\"$key\""
+    let at: u64 = match find_from(text, quoted, 0u64) {
+        .Some(i) => i,
+        .None => return .None,
+    }
+    let bs: [u8] = text
+    let i: u64 = at + quoted.len()
+    let j: u64 = i
+    while j < bs.len() && bs[j] != 58u8 {
+        if bs[j] != 32u8 && bs[j] != 9u8 {
+            return .None
+        }
+        j += 1u64
+    }
+    if j >= bs.len() { return .None }
+    .Some(j + 1u64)
+}
+
+/// A string field of a flat JSON manifest, or `.None`.
+priv fn json_str_field(text: str, key: str) -> Option<str> {
+    let pos: u64 = match json_key_end(text, key) {
+        .Some(p) => p,
+        .None => return .None,
+    }
+    match parse_json_string(text, pos) {
+        .Some(pair) => .Some(pair.0),
+        .None => .None,
+    }
+}
+
+/// A boolean field of a flat JSON manifest.
+priv fn json_bool_field(text: str, key: str, dflt: bool) -> bool {
+    let pos: u64 = match json_key_end(text, key) {
+        .Some(p) => p,
+        .None => return dflt,
+    }
+    let rest: str = text[pos..].trim_start().clone()
+    if rest.starts_with("true") {
+        true
+    } else if rest.starts_with("false") {
+        false
+    } else {
+        dflt
+    }
+}
+
+/// The `"args"` string array of a manifest.
+priv fn json_args(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let pos: u64 = match json_key_end(text, "args") {
+        .Some(p) => p,
+        .None => return out,
+    }
+    let bs: [u8] = text
+    let i: u64 = pos
+    while i < bs.len() && bs[i] != 91u8 {
+        i += 1u64
+    }
+    if i >= bs.len() {
+        return out
+    }
+    i += 1u64
+    loop {
+        while i < bs.len() && (bs[i] == 32u8 || bs[i] == 9u8
+            || bs[i] == 10u8 || bs[i] == 44u8) {
+            i += 1u64
+        }
+        if i >= bs.len() || bs[i] == 93u8 {
+            break
+        }
+        match parse_json_string(text, i) {
+            .Some(pair) => {
+                out.push(pair.0)
+                i = pair.1
+            }
+            .None => break,
+        }
+    }
+    out
+}
+
+/// Normalises output text: sandbox path becomes ".",
+/// trailing whitespace is stripped per line.
+priv fn normalize(text: str, box: str) -> str {
+    let replaced: str = std.text.replace(text, box, ".")
+    let has_final_nl: bool = replaced.ends_with("\n")
+        && !replaced.is_empty()
+    let lines: Vec<str> = []
+    for line in replaced.lines() {
+        lines.push(line.trim_end().clone())
+    }
+    let joined: str = join_with(lines, "\n")
+    if has_final_nl && !joined.is_empty() {
+        "$joined\n"
+    } else {
+        joined
+    }
+}
+
+/// First differing line between `a` and `b`, for reports.
+priv fn first_diff(a: str, b: str, what: str) -> str {
+    let al: Vec<str> = a.lines().clone()
+    let bl: Vec<str> = b.lines().clone()
+    let i: u64 = 0
+    let n: u64 = if al.len() > bl.len() { al.len() } else { bl.len() }
+    while i < n {
+        let x: str = if i < al.len() {
+            al[i].clone()
+        } else {
+            "<missing>"
+        }
+        let y: str = if i < bl.len() {
+            bl[i].clone()
+        } else {
+            "<missing>"
+        }
+        if x != y {
+            let ln: u64 = i + 1u64
+            return "$what line $ln: cue='$x' blue='$y'"
+        }
+        i += 1u64
+    }
+    "$what differs"
+}
+
+/// Builds one case from its sections: `case/<rest>`.
+priv fn build_case(
+    name: str, tag: str, sections: Vec<Section>,
+) -> Option<Case> {
+    let prefix: str = "$name/"
+    let manifest_text: str = ""
+    let found_manifest: bool = false
+    let inputs: Vec<(str, str)> = []
+    let stdin_text: Option<str> = .None
+    let expect_stderr: Option<str> = .None
+    let i: u64 = 0
+    while i < sections.len() {
+        let sec: Section = sections[i].clone()
+        if sec.name.starts_with(prefix) {
+            let rest: str = sec.name[prefix.len()..].clone()
+            if rest == "case.json" {
+                manifest_text = sec.body.clone()
+                found_manifest = true
+            } else if rest.starts_with("input/") {
+                inputs.push((rest[6..].clone(), sec.body.clone()))
+            } else if rest == "stdin" {
+                stdin_text = .Some(sec.body.clone())
+            } else if rest == "expect-stderr" {
+                expect_stderr = .Some(sec.body.clone())
+            }
+        }
+        i += 1u64
+    }
+    if !found_manifest {
+        return .None
+    }
+    .Some(Case {
+        name: name.clone(),
+        tag: tag.clone(),
+        args: json_args(manifest_text),
+        mode: json_str_field(manifest_text, "mode") ?? "equal",
+        known: json_bool_field(manifest_text, "known", false),
+        phase: json_str_field(manifest_text, "phase") ?? "",
+        check_files: json_bool_field(
+            manifest_text, "check_files", false,
+        ),
+        stdin_text,
+        expect_stderr,
+        inputs,
+    })
+}
+
+/// Loads every case from `<corpus>/<tag>.txtar` archives.
+priv fn load_cases(corpus: str) -> Vec<Case> needs { std.sys.Fs } {
+    let cases: Vec<Case> = []
+    let archives: Vec<str> = list_names(corpus)
+    let ai: u64 = 0
+    while ai < archives.len() {
+        let fname: str = archives[ai].clone()
+        ai += 1u64
+        if !fname.ends_with(".txtar") {
+            continue
+        }
+        let tag: str = fname[0..fname.len() - 6u64].clone()
+        let text: str = read_or_empty(
+            std.path.join(corpus, fname),
+        )
+        let sections: Vec<Section> = split_txtar(text)
+        let names: Vec<str> = []
+        let si: u64 = 0
+        while si < sections.len() {
+            let cname: str = sections[si].name.clone()
+            let slash: u64 = cname.len()
+            let bi: u64 = 0
+            let bs: [u8] = cname
+            while bi < bs.len() {
+                if bs[bi] == 47u8 {
+                    slash = bi
+                    break
+                }
+                bi += 1u64
+            }
+            let case_name: str = cname[0..slash].clone()
+            let seen: bool = names.contains(case_name.clone())
+            if !seen {
+                names.push(case_name)
+            }
+            si += 1u64
+        }
+        let ni: u64 = 0
+        while ni < names.len() {
+            match build_case(
+                names[ni].clone(), tag, sections,
+            ) {
+                .Some(c) => cases.push(c),
+                .None => {}
+            }
+            ni += 1u64
+        }
+    }
+    cases
+}
+
+/// Recursively collects (relpath, text) of a sandbox tree,
+/// skipping the runner's own stdin file.
+priv fn collect_tree(
+    box: str, rel: str, mut acc: Vec<(str, str)>,
+) needs { std.sys.Fs } {
+    let dir: str = if rel.is_empty() {
+        box.clone()
+    } else {
+        std.path.join(box, rel)
+    }
+    let listed: Option<Vec<std.sys.DirEntry>> = try {
+        .Some(std.sys.Fs.list(dir)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let valid: Vec<std.sys.DirEntry> = listed ?? []
+    let i: u64 = 0
+    while i < valid.len() {
+        let e: std.sys.DirEntry = valid[i].clone()
+        let child: str = if rel.is_empty() {
+            e.name.clone()
+        } else {
+            "$rel/${e.name}"
+        }
+        if e.kind == std.sys.FileKind.Dir {
+            collect_tree(box, child, mut acc)
+        } else if child != ".blue-stdin" {
+            let content: str = read_or_empty(
+                std.path.join(box, child),
+            )
+            acc.push((child, content))
+        }
+        i += 1u64
+    }
+}
+
+/// Sorts (name, body) pairs by name (insertion sort).
+priv fn sort_pairs(move pairs: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = pairs
+    let i: u64 = 0
+    while i < out.len() {
+        let j: u64 = i
+        while j > 0u64
+            && out[j - 1u64].0.clone() > out[j].0.clone() {
+            let tmp: (str, str) = out[j - 1u64].clone()
+            out[j - 1u64] = out[j].clone()
+            out[j] = tmp
+            j -= 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Prepares a sandbox directory with the case inputs.
+priv fn prepare_box(
+    box: str, case: Case,
+) -> bool needs { std.sys.Fs } {
+    remove_quiet(box)
+    let made: bool = try {
+        std.sys.Fs.make_dir_all(box)?;
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !made {
+        return false
+    }
+    let ok: bool = true
+    let i: u64 = 0
+    while i < case.inputs.len() {
+        let dest: str = std.path.join(
+            box, case.inputs[i].0.clone(),
+        )
+        if !make_parent(dest) {
+            ok = false
+        }
+        if !write_ok(dest, case.inputs[i].1.clone()) {
+            ok = false
+        }
+        i += 1u64
+    }
+    match case.stdin_text.clone() {
+        .Some(t) => {
+            if !write_ok(
+                std.path.join(box, ".blue-stdin"), t,
+            ) {
+                ok = false
+            }
+        }
+        .None => {}
+    }
+    ok
+}
+
+/// Runs one case under one binary in its sandbox; returns
+/// the captured run and (for check_files) the final tree.
+priv fn run_side(
+    binary: str, box: str, case: Case, timeout_secs: u64,
+) -> (RunOut, Vec<(str, str)>) needs { std.sys.Fs, std.sys.Process } {
+    let prepared: bool = prepare_box(box, case)
+    let empty: Vec<(str, str)> = []
+    if !prepared {
+        return (
+            RunOut { rc: -2i64, out: "", err: "sandbox setup failed" },
+            empty,
+        )
+    }
+    let use_stdin: bool = case.stdin_text.is_some()
+    let got: RunOut = run_capture(
+        binary, case.args, box,
+        use_stdin, timeout_secs,
+    )
+    if !case.check_files {
+        return (got, empty)
+    }
+    let tree: Vec<(str, str)> = []
+    collect_tree(box, "", mut tree)
+    (got, sort_pairs(tree))
+}
+
+/// Compares one case's two runs; returns (status, detail).
+priv fn verdict(
+    case: Case, cue: RunOut, blue: RunOut,
+    cue_tree: Vec<(str, str)>, blue_tree: Vec<(str, str)>,
+    cue_box: str, blue_box: str,
+) -> (str, str) {
+    let problems: Vec<str> = []
+    let cue_out: str = normalize(cue.out, cue_box)
+    let blue_out: str = normalize(blue.out, blue_box)
+    if case.mode == "both-fail" {
+        if cue.rc == 0i64 {
+            problems.push("cue unexpectedly succeeded (rc=0)")
+        }
+        if blue.rc == 0i64 {
+            problems.push("blue unexpectedly succeeded (rc=0)")
+        }
+    } else if case.mode == "error-shape" {
+        if cue.rc == 0i64 {
+            problems.push("cue unexpectedly succeeded (rc=0)")
+        }
+        if blue.rc == 0i64 {
+            problems.push("blue unexpectedly succeeded (rc=0)")
+        }
+        match case.expect_stderr.clone() {
+            .Some(golden) => {
+                let want: str = normalize(golden, ".")
+                let got_err: str =
+                    normalize(blue.err, blue_box)
+                if got_err != want {
+                    problems.push(first_diff(want, got_err, "stderr"))
+                }
+            }
+            .None => {}
+        }
+    } else {
+        if (cue.rc == 0i64) != (blue.rc == 0i64) {
+            problems.push(
+                "exit: cue=${cue.rc} blue=${blue.rc}",
+            )
+        }
+    }
+    if case.mode != "error-shape" && cue_out != blue_out {
+        problems.push(first_diff(cue_out, blue_out, "stdout"))
+    }
+    if case.check_files && cue_tree.len() == blue_tree.len() {
+        let i: u64 = 0
+        while i < cue_tree.len() {
+            if cue_tree[i].0 != blue_tree[i].0
+                || cue_tree[i].1 != blue_tree[i].1 {
+                problems.push("file trees differ after run")
+                break
+            }
+            i += 1u64
+        }
+    } else if case.check_files {
+        problems.push("file trees differ after run")
+    }
+    if problems.is_empty() {
+        if case.known {
+            ("PASS-UNEXPECTED", "")
+        } else {
+            ("PASS", "")
+        }
+    } else if case.known {
+        ("KNOWN", problems[0].clone())
+    } else {
+        ("FAIL", problems[0].clone())
+    }
+}
+
+/// Adds one to a (tag, status) tally kept as triples.
+priv fn bump_counts(
+    move counts: Vec<(str, str, u64)>, tag: str, status: str,
+) -> Vec<(str, str, u64)> {
+    let out: Vec<(str, str, u64)> = counts
+    let i: u64 = 0
+    while i < out.len() {
+        if out[i].0.clone() == tag && out[i].1.clone() == status {
+            let n: u64 = out[i].2
+            let t: str = out[i].0.clone()
+            let st: str = out[i].1.clone()
+            out[i] = (t, st, n + 1u64)
+            return out
+        }
+        i += 1u64
+    }
+    out.push((tag.clone(), status.clone(), 1u64))
+    out
+}
+
+/// The tally for (tag, status), or 0.
+priv fn count_of(
+    counts: Vec<(str, str, u64)>, tag: str, status: str,
+) -> u64 {
+    let i: u64 = 0
+    while i < counts.len() {
+        if counts[i].0.clone() == tag
+            && counts[i].1.clone() == status {
+            return counts[i].2
+        }
+        i += 1u64
+    }
+    0u64
+}
+
+/// The distinct tags present in the tally, in order seen.
+priv fn tags_of(counts: Vec<(str, str, u64)>) -> Vec<str> {
+    let tags: Vec<str> = []
+    let i: u64 = 0
+    while i < counts.len() {
+        let t: str = counts[i].0.clone()
+        if !tags.contains(t.clone()) {
+            tags.push(t)
+        }
+        i += 1u64
+    }
+    tags
+}
+
+/// Prints text to stdout, ignoring write failures.
+priv fn print_out(text: str) -> bool needs { std.sys.Stdio } {
+    let ok: bool = try {
+        std.sys.Stdio.write_out(std.bytes.of_str(text))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+/// The program body.
+priv fn run() -> u8
+needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process,
+} {
+    let strict: bool = false
+    let list_only: bool = false
+    let filter: str = ""
+    let blue_opt: str = ""
+    let cue_opt: str = ""
+    let corpus: str = "testdata/conformance"
+    let timeout_secs: u64 = 20u64
+    let args: Vec<str> = std.os.args()
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--strict" {
+            strict = true
+        } else if a == "--list" {
+            list_only = true
+        } else if a == "--filter" && i + 1u64 < args.len() {
+            filter = args[i + 1u64].clone()
+            i += 1u64
+        } else if a.starts_with("--filter=") {
+            filter = a["--filter=".len()..].clone()
+        } else if a == "--blue" && i + 1u64 < args.len() {
+            blue_opt = args[i + 1u64].clone()
+            i += 1u64
+        } else if a.starts_with("--blue=") {
+            blue_opt = a["--blue=".len()..].clone()
+        } else if a == "--cue" && i + 1u64 < args.len() {
+            cue_opt = args[i + 1u64].clone()
+            i += 1u64
+        } else if a.starts_with("--cue=") {
+            cue_opt = a["--cue=".len()..].clone()
+        } else if a == "--corpus" && i + 1u64 < args.len() {
+            corpus = args[i + 1u64].clone()
+            i += 1u64
+        } else if a.starts_with("--corpus=") {
+            corpus = a["--corpus=".len()..].clone()
+        } else if a == "--timeout" && i + 1u64 < args.len() {
+            match parse_u64_opt(args[i + 1u64].clone()) {
+                .Some(v) => {
+                    if v > 0u64 && v <= 3600u64 {
+                        timeout_secs = v
+                    }
+                }
+                .None => {}
+            }
+            i += 1u64
+        } else if a.starts_with("--timeout=") {
+            let raw: str = a["--timeout=".len()..].clone()
+            match parse_u64_opt(raw) {
+                .Some(v) => {
+                    if v > 0u64 && v <= 3600u64 {
+                        timeout_secs = v
+                    }
+                }
+                .None => {}
+            }
+        }
+        i += 1u64
+    }
+    let cue_prog: str = if cue_opt.is_empty() {
+        std.sys.Env.var("CUE_BIN") ?? "cue"
+    } else {
+        cue_opt.clone()
+    }
+    let blue_prog: str = if blue_opt.is_empty() {
+        std.sys.Env.var("BLUE_BIN") ?? "bin/blue"
+    } else {
+        blue_opt.clone()
+    }
+    let cue_bin: str = if cue_prog.contains("/") {
+        abs_path(cue_prog)
+    } else {
+        cue_prog.clone()
+    }
+    let blue_bin: str = if blue_prog.contains("/") {
+        abs_path(blue_prog)
+    } else {
+        blue_prog.clone()
+    }
+    if blue_bin.contains("/") && !path_exists(blue_bin) {
+        print_out(
+            "error: blue binary not found at $blue_bin; run `task build` first\n",
+        )
+        return 2u8
+    }
+    let probe: RunOut = run_capture(
+        cue_bin, ["version"], ".", false, 10u64,
+    )
+    if probe.rc == -2i64 {
+        print_out(
+            "error: cue oracle not found at $cue_bin; install cue or set CUE_BIN\n",
+        )
+        return 2u8
+    }
+    let all_cases: Vec<Case> = load_cases(corpus)
+    let cases: Vec<Case> = []
+    let ci: u64 = 0
+    while ci < all_cases.len() {
+        if filter.is_empty()
+            || all_cases[ci].name.contains(filter) {
+            cases.push(all_cases[ci].clone())
+        }
+        ci += 1u64
+    }
+    if list_only {
+        let li: u64 = 0
+        while li < cases.len() {
+            let c: Case = cases[li].clone()
+            let flag: str = if c.known {
+                "known:${c.phase}"
+            } else {
+                "-"
+            }
+            print_out("${c.tag}/${c.name} [${c.mode}] $flag\n")
+            li += 1u64
+        }
+        print_out("${cases.len()} cases\n")
+        return 0u8
+    }
+    let base: str = "${std.sys.temp_dir()}/blue-conformance"
+    let cue_box: str = "$base/cue"
+    let blue_box: str = "$base/blue"
+    let counts: Vec<(str, str, u64)> = []
+    let failures: Vec<str> = []
+    let unexpected: Vec<str> = []
+    let fail_count: u64 = 0
+    let ki: u64 = 0
+    while ki < cases.len() {
+        let case: Case = cases[ki].clone()
+        ki += 1u64
+        let (cue_run, cue_tree): (RunOut, Vec<(str, str)>) =
+            run_side(
+                cue_bin, cue_box,
+                case, timeout_secs,
+            )
+        let (blue_run, blue_tree): (RunOut, Vec<(str, str)>) =
+            run_side(
+                blue_bin, blue_box,
+                case, timeout_secs,
+            )
+        let (status, detail): (str, str) = verdict(
+            case, cue_run, blue_run,
+            cue_tree, blue_tree, cue_box, blue_box,
+        )
+        counts = bump_counts(move counts, case.tag, status)
+        if status == "FAIL" {
+            failures.push(
+                "FAIL ${case.tag}/${case.name}: $detail",
+            )
+            fail_count += 1u64
+        } else if status == "PASS-UNEXPECTED" {
+            let note: str = if case.mode == "equal" {
+                "(known flag can be removed)"
+            } else {
+                "(passes; may be vacuous in both-fail mode)"
+            }
+            unexpected.push(
+                "UNEXPECTED-PASS ${case.tag}/${case.name} $note",
+            )
+        }
+    }
+    let _clean1: bool = prepared_cleanup(cue_box)
+    let _clean2: bool = prepared_cleanup(blue_box)
+    let report: str = ""
+    let tags: Vec<str> = tags_of(counts)
+    let ti: u64 = 0
+    let total: u64 = 0
+    while ti < tags.len() {
+        let tag: str = tags[ti].clone()
+        let p: u64 = count_of(counts, tag, "PASS")
+        let k: u64 = count_of(counts, tag, "KNOWN")
+        let f: u64 = count_of(counts, tag, "FAIL")
+        let u: u64 =
+            count_of(counts, tag, "PASS-UNEXPECTED")
+        total += p + k + f + u
+        report.push("$tag:")
+        if p > 0u64 { report.push(" PASS=$p") }
+        if k > 0u64 { report.push(" KNOWN=$k") }
+        if f > 0u64 { report.push(" FAIL=$f") }
+        if u > 0u64 { report.push(" PASS-UNEXPECTED=$u") }
+        report.push("\n")
+        ti += 1u64
+    }
+    report.push("total: $total cases\n")
+    let ui: u64 = 0
+    while ui < unexpected.len() {
+        report.push("${unexpected[ui]}\n")
+        ui += 1u64
+    }
+    let shown: u64 = if failures.len() > 40u64 {
+        40u64
+    } else {
+        failures.len()
+    }
+    let fi: u64 = 0
+    while fi < shown {
+        report.push("${failures[fi]}\n")
+        fi += 1u64
+    }
+    if failures.len() > 40u64 {
+        let extra: u64 = failures.len() - 40u64
+        report.push("... and $extra more failures\n")
+    }
+    print_out(report)
+    if strict && fail_count > 0u64 {
+        1u8
+    } else {
+        0u8
+    }
+}
+
+/// Removes a sandbox tree and reports it existed.
+priv fn prepared_cleanup(box: str) -> bool needs { std.sys.Fs } {
+    remove_quiet(box)
+    true
+}
+
+/// The program entry.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run()
+    }
+}

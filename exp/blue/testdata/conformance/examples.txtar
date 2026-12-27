@@ -1,5 +1,5 @@
 -- examples-manifest-eval/case.json --
-{"args": ["eval", "main.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "examples", "source": "repo:examples/cue/03-import-yaml/manifest.cue"}
+{"args": ["eval", "main.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "examples", "source": "repo:../../examples/cue/03-import-yaml/manifest.cue"}
 -- examples-manifest-eval/input/main.cue --
 package podinfo
 
@@ -24,7 +24,7 @@ KubernetesResources: service: podinfo: deploymentEnv: common: {
 	}
 }
 -- examples-manifest1-export/case.json --
-{"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "examples", "source": "repo:examples/cue/03-import-yaml/manifest-1.cue"}
+{"args": ["export", "main.cue"], "mode": "equal", "known": false, "phase": null, "tag": "examples", "source": "repo:../../examples/cue/03-import-yaml/manifest-1.cue"}
 -- examples-manifest1-export/input/main.cue --
 package podinfo
 
@@ -115,13 +115,13 @@ KubernetesResources: deployment: podinfo: deploymentEnv: common: {
 	}
 }
 -- examples-vet-json/case.json --
-{"args": ["vet", "data.json", "data-schema.cue"], "mode": "equal", "known": true, "phase": "2.5", "tag": "examples", "source": "repo:examples/cue/01-validate-json/data.json"}
+{"args": ["vet", "data.json", "data-schema.cue"], "mode": "equal", "known": true, "phase": "2.5", "tag": "examples", "source": "repo:../../examples/cue/01-validate-json/data.json"}
 -- examples-vet-json/input/data-schema.cue --
 answer: >0 & <50
 -- examples-vet-json/input/data.json --
 {"answer": 42}
 -- examples-vet-yaml-fail/case.json --
-{"args": ["vet", "data.yml", "data-schema.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "examples", "source": "repo:examples/cue/02-validate-yaml/data.yml"}
+{"args": ["vet", "data.yml", "data-schema.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "examples", "source": "repo:../../examples/cue/02-validate-yaml/data.yml"}
 -- examples-vet-yaml-fail/input/data-schema.cue --
 answer: >0 & <40
 -- examples-vet-yaml-fail/input/data.yml --

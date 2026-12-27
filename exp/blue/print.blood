@@ -344,14 +344,39 @@ priv fn base64_of(s: str) -> str {
     str_of(out)
 }
 
-/// Renders a finalized value as JSON (two-space indent).
+/// Quotes a string for JSON output, additionally escaping
+/// `<`, `>`, `&` as Go's encoding/json does by default
+/// (cue export inherits this; --escape=false is Phase 3.1).
+priv fn json_quote(s: str) -> str {
+    let q: str = cue_quote(s)
+    let bs: [u8] = q
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        if b == 38u8 || b == 60u8 || b == 62u8 {
+            out.push(92u8)
+            out.push(117u8)
+            out.push(48u8)
+            out.push(48u8)
+            out.push(hex_digit(b.to_u64() / 16u64))
+            out.push(hex_digit(b.to_u64() % 16u64))
+        } else {
+            out.push(b)
+        }
+        i += 1u64
+    }
+    str_of(out)
+}
+
+/// Renders a finalized value as JSON (four-space indent).
 priv fn json_str_value(v: Value, indent: u64) -> str {
     match v {
         .Null => "null",
         .Bool(b) => if b { "true" } else { "false" },
         .Int(x) => "$x",
         .Float(x) => fmt_float(x),
-        .Str(x) => cue_quote(x),
+        .Str(x) => json_quote(x),
         .Bytes(x) => cue_quote(base64_of(x)),
         .List(xs, _) => {
             if xs.is_empty() {
@@ -391,7 +416,7 @@ priv fn json_str_value(v: Value, indent: u64) -> str {
                 let j: u64 = 0
                 while j < shown.len() {
                     let f: FieldVal = shown[j].clone()
-                    let key: str = cue_quote(f.name)
+                    let key: str = json_quote(f.name)
                     let val: str = json_str_value(
                         f.val, indent + 1u64,
                     )

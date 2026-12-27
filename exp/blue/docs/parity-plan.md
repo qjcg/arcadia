@@ -99,11 +99,11 @@ fixpoint evaluator must be replaced against evidence.
   cycles) recording upstream's `path:line:col` format.
   Acceptance: feeds 1.1 and 1.3 acceptance tests.
 
-Phase 0 status — done: runner at `scripts/conformance.py`,
+Phase 0 status — done: runner at `scripts/conformance.blood`,
 corpus at `testdata/conformance/` (296 cases: 41 seeds,
 15 error-shape goldens captured from live cue, 4 repo
 example cases, and the rest harvested from 94 upstream
-testscript files by `scripts/harvest.py`). First run
+testscript files by `scripts/harvest.blood`). First run
 found and fixed small divergences (JSON indent, eval
 display layout, triple-string trailing newline, `-e`
 comments, `fmt --check` stdout); every remaining mismatch

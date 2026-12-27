@@ -1,7 +1,6 @@
 -- export_compact-1/case.json --
-{"args": ["export", "--out", "json", "in.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_compact.txtar#1"}
+{"args": ["export", "--out", "json", "in.cue"], "mode": "equal", "known": false, "phase": null, "tag": "export", "source": "upstream:export_compact.txtar#1"}
 -- export_compact-1/input/expect-cue --
-
 // the a field
 a: 1
 b: {
@@ -16,10 +15,8 @@ big: {
 	field3: "yet another fairly long string value here"
 }
 -- export_compact-1/input/expect-cue-compact --
-
 a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long string value here", field2: "another fairly long string value here", field3: "yet another fairly long string value here"}
 -- export_compact-1/input/expect-json --
-
 {
     "a": 1,
     "b": {
@@ -39,10 +36,8 @@ a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long stri
     }
 }
 -- export_compact-1/input/expect-json-compact --
-
 {"a":1,"b":{"x":1,"y":2,"zw":3},"list":[1,2,3],"big":{"field1":"a fairly long string value here","field2":"another fairly long string value here","field3":"yet another fairly long string value here"}}
 -- export_compact-1/input/in.cue --
-
 // the a field
 a: 1
 b: {x: 1, y: 2, zw: 3}
@@ -51,7 +46,6 @@ big: {field1: "a fairly long string value here", field2: "another fairly long st
 -- export_compact-2/case.json --
 {"args": ["export", "--out", "json+compact", "in.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_compact.txtar#2"}
 -- export_compact-2/input/expect-cue --
-
 // the a field
 a: 1
 b: {
@@ -66,10 +60,8 @@ big: {
 	field3: "yet another fairly long string value here"
 }
 -- export_compact-2/input/expect-cue-compact --
-
 a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long string value here", field2: "another fairly long string value here", field3: "yet another fairly long string value here"}
 -- export_compact-2/input/expect-json --
-
 {
     "a": 1,
     "b": {
@@ -89,10 +81,8 @@ a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long stri
     }
 }
 -- export_compact-2/input/expect-json-compact --
-
 {"a":1,"b":{"x":1,"y":2,"zw":3},"list":[1,2,3],"big":{"field1":"a fairly long string value here","field2":"another fairly long string value here","field3":"yet another fairly long string value here"}}
 -- export_compact-2/input/in.cue --
-
 // the a field
 a: 1
 b: {x: 1, y: 2, zw: 3}
@@ -101,7 +91,6 @@ big: {field1: "a fairly long string value here", field2: "another fairly long st
 -- export_compact-3/case.json --
 {"args": ["def", "--out", "cue", "in.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_compact.txtar#3"}
 -- export_compact-3/input/expect-cue --
-
 // the a field
 a: 1
 b: {
@@ -116,10 +105,8 @@ big: {
 	field3: "yet another fairly long string value here"
 }
 -- export_compact-3/input/expect-cue-compact --
-
 a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long string value here", field2: "another fairly long string value here", field3: "yet another fairly long string value here"}
 -- export_compact-3/input/expect-json --
-
 {
     "a": 1,
     "b": {
@@ -139,10 +126,8 @@ a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long stri
     }
 }
 -- export_compact-3/input/expect-json-compact --
-
 {"a":1,"b":{"x":1,"y":2,"zw":3},"list":[1,2,3],"big":{"field1":"a fairly long string value here","field2":"another fairly long string value here","field3":"yet another fairly long string value here"}}
 -- export_compact-3/input/in.cue --
-
 // the a field
 a: 1
 b: {x: 1, y: 2, zw: 3}
@@ -151,7 +136,6 @@ big: {field1: "a fairly long string value here", field2: "another fairly long st
 -- export_compact-4/case.json --
 {"args": ["def", "--out", "cue+compact", "in.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_compact.txtar#4"}
 -- export_compact-4/input/expect-cue --
-
 // the a field
 a: 1
 b: {
@@ -166,10 +150,8 @@ big: {
 	field3: "yet another fairly long string value here"
 }
 -- export_compact-4/input/expect-cue-compact --
-
 a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long string value here", field2: "another fairly long string value here", field3: "yet another fairly long string value here"}
 -- export_compact-4/input/expect-json --
-
 {
     "a": 1,
     "b": {
@@ -189,10 +171,8 @@ a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long stri
     }
 }
 -- export_compact-4/input/expect-json-compact --
-
 {"a":1,"b":{"x":1,"y":2,"zw":3},"list":[1,2,3],"big":{"field1":"a fairly long string value here","field2":"another fairly long string value here","field3":"yet another fairly long string value here"}}
 -- export_compact-4/input/in.cue --
-
 // the a field
 a: 1
 b: {x: 1, y: 2, zw: 3}
@@ -201,7 +181,6 @@ big: {field1: "a fairly long string value here", field2: "another fairly long st
 -- export_compact-5/case.json --
 {"args": ["export", "--out", "json+compact=false", "in.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_compact.txtar#5"}
 -- export_compact-5/input/expect-cue --
-
 // the a field
 a: 1
 b: {
@@ -216,10 +195,8 @@ big: {
 	field3: "yet another fairly long string value here"
 }
 -- export_compact-5/input/expect-cue-compact --
-
 a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long string value here", field2: "another fairly long string value here", field3: "yet another fairly long string value here"}
 -- export_compact-5/input/expect-json --
-
 {
     "a": 1,
     "b": {
@@ -239,10 +216,8 @@ a: 1, b: {x: 1, y: 2, zw: 3}, list: [1, 2, 3], big: {field1: "a fairly long stri
     }
 }
 -- export_compact-5/input/expect-json-compact --
-
 {"a":1,"b":{"x":1,"y":2,"zw":3},"list":[1,2,3],"big":{"field1":"a fairly long string value here","field2":"another fairly long string value here","field3":"yet another fairly long string value here"}}
 -- export_compact-5/input/in.cue --
-
 // the a field
 a: 1
 b: {x: 1, y: 2, zw: 3}
@@ -251,17 +226,14 @@ big: {field1: "a fairly long string value here", field2: "another fairly long st
 -- export_cue-1/case.json --
 {"args": ["export", "--out", "cue", "-p", "blah", "x.json", "y.json"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_cue.txtar#1"}
 -- export_cue-1/input/diffpkg.cue --
-
 package other
 
 x: 5
 y: 4
 -- export_cue-1/input/nopkg.cue --
-
 x: 5
 y: 4
 -- export_cue-1/input/path.golden --
-
 package after
 
 newpath: foo: {
@@ -269,27 +241,22 @@ newpath: foo: {
 	b: 1
 }
 -- export_cue-1/input/pkg.cue --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-1/input/sep.golden --
-
 5
 // ---
 4
 -- export_cue-1/input/stderr.golden --
-
 "package" flag clashes with existing package name (blah vs other)
 -- export_cue-1/input/stdout.golden --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-1/input/sub/path.cue --
-
 package before
 
 #X: string | int
@@ -299,29 +266,24 @@ foo: [string]: #X
 foo: a: "a"
 foo: b: 1
 -- export_cue-1/input/x.json --
-
 {
     "x": 5
 }
 -- export_cue-1/input/y.json --
-
 {
     "y": 4
 }
 -- export_cue-2/case.json --
 {"args": ["export", "--out", "cue", "-p", "blah", "nopkg.cue", "x.json", "y.json"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_cue.txtar#2"}
 -- export_cue-2/input/diffpkg.cue --
-
 package other
 
 x: 5
 y: 4
 -- export_cue-2/input/nopkg.cue --
-
 x: 5
 y: 4
 -- export_cue-2/input/path.golden --
-
 package after
 
 newpath: foo: {
@@ -329,27 +291,22 @@ newpath: foo: {
 	b: 1
 }
 -- export_cue-2/input/pkg.cue --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-2/input/sep.golden --
-
 5
 // ---
 4
 -- export_cue-2/input/stderr.golden --
-
 "package" flag clashes with existing package name (blah vs other)
 -- export_cue-2/input/stdout.golden --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-2/input/sub/path.cue --
-
 package before
 
 #X: string | int
@@ -359,29 +316,24 @@ foo: [string]: #X
 foo: a: "a"
 foo: b: 1
 -- export_cue-2/input/x.json --
-
 {
     "x": 5
 }
 -- export_cue-2/input/y.json --
-
 {
     "y": 4
 }
 -- export_cue-3/case.json --
 {"args": ["export", "--out", "cue", "-p", "blah", "pkg.cue", "x.json", "y.json"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_cue.txtar#3"}
 -- export_cue-3/input/diffpkg.cue --
-
 package other
 
 x: 5
 y: 4
 -- export_cue-3/input/nopkg.cue --
-
 x: 5
 y: 4
 -- export_cue-3/input/path.golden --
-
 package after
 
 newpath: foo: {
@@ -389,27 +341,22 @@ newpath: foo: {
 	b: 1
 }
 -- export_cue-3/input/pkg.cue --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-3/input/sep.golden --
-
 5
 // ---
 4
 -- export_cue-3/input/stderr.golden --
-
 "package" flag clashes with existing package name (blah vs other)
 -- export_cue-3/input/stdout.golden --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-3/input/sub/path.cue --
-
 package before
 
 #X: string | int
@@ -419,32 +366,26 @@ foo: [string]: #X
 foo: a: "a"
 foo: b: 1
 -- export_cue-3/input/x.json --
-
 {
     "x": 5
 }
 -- export_cue-3/input/y.json --
-
 {
     "y": 4
 }
 -- export_cue-4/case.json --
 {"args": ["export", "--out", "cue", "-p", "blah", "diffpkg.cue", "x.json", "y.json"], "mode": "both-fail", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_cue.txtar#4"}
 -- export_cue-4/expect-stderr --
-
 "package" flag clashes with existing package name (blah vs other)
 -- export_cue-4/input/diffpkg.cue --
-
 package other
 
 x: 5
 y: 4
 -- export_cue-4/input/nopkg.cue --
-
 x: 5
 y: 4
 -- export_cue-4/input/path.golden --
-
 package after
 
 newpath: foo: {
@@ -452,27 +393,22 @@ newpath: foo: {
 	b: 1
 }
 -- export_cue-4/input/pkg.cue --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-4/input/sep.golden --
-
 5
 // ---
 4
 -- export_cue-4/input/stderr.golden --
-
 "package" flag clashes with existing package name (blah vs other)
 -- export_cue-4/input/stdout.golden --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-4/input/sub/path.cue --
-
 package before
 
 #X: string | int
@@ -482,29 +418,24 @@ foo: [string]: #X
 foo: a: "a"
 foo: b: 1
 -- export_cue-4/input/x.json --
-
 {
     "x": 5
 }
 -- export_cue-4/input/y.json --
-
 {
     "y": 4
 }
 -- export_cue-5/case.json --
 {"args": ["export", "--out", "cue", "-p", "blah", "diffpkg.cue", "x.json", "y.json", "--force"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_cue.txtar#5"}
 -- export_cue-5/input/diffpkg.cue --
-
 package other
 
 x: 5
 y: 4
 -- export_cue-5/input/nopkg.cue --
-
 x: 5
 y: 4
 -- export_cue-5/input/path.golden --
-
 package after
 
 newpath: foo: {
@@ -512,27 +443,22 @@ newpath: foo: {
 	b: 1
 }
 -- export_cue-5/input/pkg.cue --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-5/input/sep.golden --
-
 5
 // ---
 4
 -- export_cue-5/input/stderr.golden --
-
 "package" flag clashes with existing package name (blah vs other)
 -- export_cue-5/input/stdout.golden --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-5/input/sub/path.cue --
-
 package before
 
 #X: string | int
@@ -542,29 +468,24 @@ foo: [string]: #X
 foo: a: "a"
 foo: b: 1
 -- export_cue-5/input/x.json --
-
 {
     "x": 5
 }
 -- export_cue-5/input/y.json --
-
 {
     "y": 4
 }
 -- export_cue-6/case.json --
 {"args": ["export", "--out", "cue", "-p", "after", "-l", "newpath:", "./sub"], "mode": "equal", "known": true, "phase": "2.5", "tag": "export", "source": "upstream:export_cue.txtar#6"}
 -- export_cue-6/input/diffpkg.cue --
-
 package other
 
 x: 5
 y: 4
 -- export_cue-6/input/nopkg.cue --
-
 x: 5
 y: 4
 -- export_cue-6/input/path.golden --
-
 package after
 
 newpath: foo: {
@@ -572,27 +493,22 @@ newpath: foo: {
 	b: 1
 }
 -- export_cue-6/input/pkg.cue --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-6/input/sep.golden --
-
 5
 // ---
 4
 -- export_cue-6/input/stderr.golden --
-
 "package" flag clashes with existing package name (blah vs other)
 -- export_cue-6/input/stdout.golden --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-6/input/sub/path.cue --
-
 package before
 
 #X: string | int
@@ -602,29 +518,24 @@ foo: [string]: #X
 foo: a: "a"
 foo: b: 1
 -- export_cue-6/input/x.json --
-
 {
     "x": 5
 }
 -- export_cue-6/input/y.json --
-
 {
     "y": 4
 }
 -- export_cue-7/case.json --
 {"args": ["export", "--out", "cue", "-p", "blah", "pkg.cue"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_cue.txtar#7"}
 -- export_cue-7/input/diffpkg.cue --
-
 package other
 
 x: 5
 y: 4
 -- export_cue-7/input/nopkg.cue --
-
 x: 5
 y: 4
 -- export_cue-7/input/path.golden --
-
 package after
 
 newpath: foo: {
@@ -632,27 +543,22 @@ newpath: foo: {
 	b: 1
 }
 -- export_cue-7/input/pkg.cue --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-7/input/sep.golden --
-
 5
 // ---
 4
 -- export_cue-7/input/stderr.golden --
-
 "package" flag clashes with existing package name (blah vs other)
 -- export_cue-7/input/stdout.golden --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-7/input/sub/path.cue --
-
 package before
 
 #X: string | int
@@ -662,29 +568,24 @@ foo: [string]: #X
 foo: a: "a"
 foo: b: 1
 -- export_cue-7/input/x.json --
-
 {
     "x": 5
 }
 -- export_cue-7/input/y.json --
-
 {
     "y": 4
 }
 -- export_cue-8/case.json --
 {"args": ["export", "--out", "cue", "-p", "blah", "diffpkg.cue"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_cue.txtar#8"}
 -- export_cue-8/input/diffpkg.cue --
-
 package other
 
 x: 5
 y: 4
 -- export_cue-8/input/nopkg.cue --
-
 x: 5
 y: 4
 -- export_cue-8/input/path.golden --
-
 package after
 
 newpath: foo: {
@@ -692,27 +593,22 @@ newpath: foo: {
 	b: 1
 }
 -- export_cue-8/input/pkg.cue --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-8/input/sep.golden --
-
 5
 // ---
 4
 -- export_cue-8/input/stderr.golden --
-
 "package" flag clashes with existing package name (blah vs other)
 -- export_cue-8/input/stdout.golden --
-
 package blah
 
 x: 5
 y: 4
 -- export_cue-8/input/sub/path.cue --
-
 package before
 
 #X: string | int
@@ -722,103 +618,76 @@ foo: [string]: #X
 foo: a: "a"
 foo: b: 1
 -- export_cue-8/input/x.json --
-
 {
     "x": 5
 }
 -- export_cue-8/input/y.json --
-
 {
     "y": 4
 }
 -- export_defaulterr-1/case.json --
-{"args": ["export", "--out", "json", "x.cue"], "mode": "both-fail", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_defaulterr.txtar#1"}
+{"args": ["export", "--out", "json", "x.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_defaulterr.txtar#1"}
 -- export_defaulterr-1/expect-stderr --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-1/input/expect_stderr_cue --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-1/input/expect_stderr_json --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-1/input/expect_stderr_yaml --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-1/input/expect_stdout_cue --
-
 -- export_defaulterr-1/input/expect_stdout_json --
-
 -- export_defaulterr-1/input/expect_stdout_yaml --
-
 -- export_defaulterr-1/input/x.cue --
-
 toto: value: *_|_ | (*"toto" | string)
 
 -- export_defaulterr-2/case.json --
-{"args": ["export", "--out", "cue", "x.cue"], "mode": "both-fail", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_defaulterr.txtar#2"}
+{"args": ["export", "--out", "cue", "x.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_defaulterr.txtar#2"}
 -- export_defaulterr-2/expect-stderr --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-2/input/expect_stderr_cue --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-2/input/expect_stderr_json --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-2/input/expect_stderr_yaml --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-2/input/expect_stdout_cue --
-
 -- export_defaulterr-2/input/expect_stdout_json --
-
 -- export_defaulterr-2/input/expect_stdout_yaml --
-
 -- export_defaulterr-2/input/x.cue --
-
 toto: value: *_|_ | (*"toto" | string)
 
 -- export_defaulterr-3/case.json --
-{"args": ["export", "--out", "yaml", "x.cue"], "mode": "both-fail", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_defaulterr.txtar#3"}
+{"args": ["export", "--out", "yaml", "x.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_defaulterr.txtar#3"}
 -- export_defaulterr-3/expect-stderr --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-3/input/expect_stderr_cue --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-3/input/expect_stderr_json --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-3/input/expect_stderr_yaml --
-
 toto.value: incomplete value "toto" | string:
     ./x.cue:1:14
 -- export_defaulterr-3/input/expect_stdout_cue --
-
 -- export_defaulterr-3/input/expect_stdout_json --
-
 -- export_defaulterr-3/input/expect_stdout_yaml --
-
 -- export_defaulterr-3/input/x.cue --
-
 toto: value: *_|_ | (*"toto" | string)
 
 -- export_err-1/case.json --
-{"args": ["eval", "./exporterr", "--out", "json"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_err.txtar#1"}
+{"args": ["eval", "./exporterr", "--out", "json"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_err.txtar#1"}
 -- export_err-1/expect-stderr --
-
 a.b.2.c: incomplete value int:
     ./exporterr/export_err.cue:3:18
 out: invalid interpolation: undefined field: d:
@@ -826,7 +695,6 @@ out: invalid interpolation: undefined field: d:
     ./exporterr/export_err.cue:6:1
     ./exporterr/export_err.cue:7:16
 -- export_err-1/input/expect-stderr --
-
 a.b.2.c: incomplete value int:
     ./exporterr/export_err.cue:3:18
 out: invalid interpolation: undefined field: d:
@@ -834,16 +702,12 @@ out: invalid interpolation: undefined field: d:
     ./exporterr/export_err.cue:6:1
     ./exporterr/export_err.cue:7:16
 -- export_err-1/input/expect-stderr-openapi --
-
 info.title: conflicting values "test title 2" and "test title":
     ./repeated.cue:2:12
     ./repeated.cue:6:12
 -- export_err-1/input/expect-stdout --
-
 -- export_err-1/input/exporterr/cue.mod/module.cue --
-
 -- export_err-1/input/exporterr/export_err.cue --
-
 package exporterr
 
 a: b: [0, 1, {c: int}, 3]
@@ -852,7 +716,6 @@ a: b: [0, 1, {c: int}, 3]
 b: c: "hello"
 out: "d is \(b.d)"
 -- export_err-1/input/repeated.cue --
-
 info: {
     title: "test title"
 }
@@ -863,7 +726,6 @@ info: {
 -- export_err-2/case.json --
 {"args": ["eval", "./exporterr", "-c"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_err.txtar#2"}
 -- export_err-2/expect-stderr --
-
 a.b.2.c: incomplete value int:
     ./exporterr/export_err.cue:3:18
 out: invalid interpolation: undefined field: d:
@@ -871,7 +733,6 @@ out: invalid interpolation: undefined field: d:
     ./exporterr/export_err.cue:6:1
     ./exporterr/export_err.cue:7:16
 -- export_err-2/input/expect-stderr --
-
 a.b.2.c: incomplete value int:
     ./exporterr/export_err.cue:3:18
 out: invalid interpolation: undefined field: d:
@@ -879,16 +740,12 @@ out: invalid interpolation: undefined field: d:
     ./exporterr/export_err.cue:6:1
     ./exporterr/export_err.cue:7:16
 -- export_err-2/input/expect-stderr-openapi --
-
 info.title: conflicting values "test title 2" and "test title":
     ./repeated.cue:2:12
     ./repeated.cue:6:12
 -- export_err-2/input/expect-stdout --
-
 -- export_err-2/input/exporterr/cue.mod/module.cue --
-
 -- export_err-2/input/exporterr/export_err.cue --
-
 package exporterr
 
 a: b: [0, 1, {c: int}, 3]
@@ -897,7 +754,6 @@ a: b: [0, 1, {c: int}, 3]
 b: c: "hello"
 out: "d is \(b.d)"
 -- export_err-2/input/repeated.cue --
-
 info: {
     title: "test title"
 }
@@ -908,7 +764,6 @@ info: {
 -- export_err-3/case.json --
 {"args": ["export", "./exporterr"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_err.txtar#3"}
 -- export_err-3/expect-stderr --
-
 a.b.2.c: incomplete value int:
     ./exporterr/export_err.cue:3:18
 out: invalid interpolation: undefined field: d:
@@ -916,7 +771,6 @@ out: invalid interpolation: undefined field: d:
     ./exporterr/export_err.cue:6:1
     ./exporterr/export_err.cue:7:16
 -- export_err-3/input/expect-stderr --
-
 a.b.2.c: incomplete value int:
     ./exporterr/export_err.cue:3:18
 out: invalid interpolation: undefined field: d:
@@ -924,16 +778,12 @@ out: invalid interpolation: undefined field: d:
     ./exporterr/export_err.cue:6:1
     ./exporterr/export_err.cue:7:16
 -- export_err-3/input/expect-stderr-openapi --
-
 info.title: conflicting values "test title 2" and "test title":
     ./repeated.cue:2:12
     ./repeated.cue:6:12
 -- export_err-3/input/expect-stdout --
-
 -- export_err-3/input/exporterr/cue.mod/module.cue --
-
 -- export_err-3/input/exporterr/export_err.cue --
-
 package exporterr
 
 a: b: [0, 1, {c: int}, 3]
@@ -942,7 +792,6 @@ a: b: [0, 1, {c: int}, 3]
 b: c: "hello"
 out: "d is \(b.d)"
 -- export_err-3/input/repeated.cue --
-
 info: {
     title: "test title"
 }
@@ -953,7 +802,6 @@ info: {
 -- export_err-4/case.json --
 {"args": ["export", "repeated.cue", "-o", "openapi:export.json"], "mode": "both-fail", "known": true, "phase": "2.5", "tag": "export", "source": "upstream:export_err.txtar#4", "check_files": true}
 -- export_err-4/input/expect-stderr --
-
 a.b.2.c: incomplete value int:
     ./exporterr/export_err.cue:3:18
 out: invalid interpolation: undefined field: d:
@@ -961,16 +809,12 @@ out: invalid interpolation: undefined field: d:
     ./exporterr/export_err.cue:6:1
     ./exporterr/export_err.cue:7:16
 -- export_err-4/input/expect-stderr-openapi --
-
 info.title: conflicting values "test title 2" and "test title":
     ./repeated.cue:2:12
     ./repeated.cue:6:12
 -- export_err-4/input/expect-stdout --
-
 -- export_err-4/input/exporterr/cue.mod/module.cue --
-
 -- export_err-4/input/exporterr/export_err.cue --
-
 package exporterr
 
 a: b: [0, 1, {c: int}, 3]
@@ -979,7 +823,6 @@ a: b: [0, 1, {c: int}, 3]
 b: c: "hello"
 out: "d is \(b.d)"
 -- export_err-4/input/repeated.cue --
-
 info: {
     title: "test title"
 }
@@ -988,46 +831,40 @@ info: {
     title: "test title 2"
 }
 -- export_escape-1/case.json --
-{"args": ["export", "--out", "json", "file.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_escape.txtar#1"}
+{"args": ["export", "--out", "json", "file.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "export", "source": "upstream:export_escape.txtar#1"}
 -- export_escape-1/input/file.cue --
-
 package hello
 
 simple: "hello"
 specialJSON: #"\ ""#
 specialHTML: "& < >"
 -- export_escape-1/input/stdout-escape.golden --
-
 {
     "simple": "hello",
     "specialJSON": "\\ \"",
     "specialHTML": "\u0026 \u003c \u003e"
 }
 -- export_escape-1/input/stdout.golden --
-
 {
     "simple": "hello",
     "specialJSON": "\\ \"",
     "specialHTML": "& < >"
 }
 -- export_escape-2/case.json --
-{"args": ["export", "--out", "json", "--escape", "file.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_escape.txtar#2"}
+{"args": ["export", "--out", "json", "--escape", "file.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_escape.txtar#2"}
 -- export_escape-2/input/file.cue --
-
 package hello
 
 simple: "hello"
 specialJSON: #"\ ""#
 specialHTML: "& < >"
 -- export_escape-2/input/stdout-escape.golden --
-
 {
     "simple": "hello",
     "specialJSON": "\\ \"",
     "specialHTML": "\u0026 \u003c \u003e"
 }
 -- export_escape-2/input/stdout.golden --
-
 {
     "simple": "hello",
     "specialJSON": "\\ \"",
@@ -1036,11 +873,9 @@ specialHTML: "& < >"
 -- export_incomplete-1/case.json --
 {"args": ["export", "x.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_incomplete.txtar#1"}
 -- export_incomplete-1/expect-stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-1/input/expect-cue --
-
 #SomeBaseType: {
     "a"
     #AUTO: "z"
@@ -1051,11 +886,9 @@ V2: incomplete value "x" | "y":
 V1: "z"
 V2: "x" | "y"
 -- export_incomplete-1/input/out/stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-1/input/x.cue --
-
 package foo
 
 #SomeBaseType: {
@@ -1067,13 +900,11 @@ V1: ("x" | "y") | *"z"
 V2: ("x" | "y") | *#SomeBaseType.#AUTO
 
 -- export_incomplete-2/case.json --
-{"args": ["export", "--out", "json", "x.cue"], "mode": "both-fail", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_incomplete.txtar#2"}
+{"args": ["export", "--out", "json", "x.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_incomplete.txtar#2"}
 -- export_incomplete-2/expect-stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-2/input/expect-cue --
-
 #SomeBaseType: {
     "a"
     #AUTO: "z"
@@ -1084,11 +915,9 @@ V2: incomplete value "x" | "y":
 V1: "z"
 V2: "x" | "y"
 -- export_incomplete-2/input/out/stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-2/input/x.cue --
-
 package foo
 
 #SomeBaseType: {
@@ -1100,13 +929,11 @@ V1: ("x" | "y") | *"z"
 V2: ("x" | "y") | *#SomeBaseType.#AUTO
 
 -- export_incomplete-3/case.json --
-{"args": ["export", "--out", "yaml", "x.cue"], "mode": "both-fail", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_incomplete.txtar#3"}
+{"args": ["export", "--out", "yaml", "x.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_incomplete.txtar#3"}
 -- export_incomplete-3/expect-stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-3/input/expect-cue --
-
 #SomeBaseType: {
     "a"
     #AUTO: "z"
@@ -1117,11 +944,9 @@ V2: incomplete value "x" | "y":
 V1: "z"
 V2: "x" | "y"
 -- export_incomplete-3/input/out/stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-3/input/x.cue --
-
 package foo
 
 #SomeBaseType: {
@@ -1133,13 +958,11 @@ V1: ("x" | "y") | *"z"
 V2: ("x" | "y") | *#SomeBaseType.#AUTO
 
 -- export_incomplete-4/case.json --
-{"args": ["export", "--out", "cue", "x.cue"], "mode": "both-fail", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_incomplete.txtar#4"}
+{"args": ["export", "--out", "cue", "x.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_incomplete.txtar#4"}
 -- export_incomplete-4/expect-stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-4/input/expect-cue --
-
 #SomeBaseType: {
     "a"
     #AUTO: "z"
@@ -1150,11 +973,9 @@ V2: incomplete value "x" | "y":
 V1: "z"
 V2: "x" | "y"
 -- export_incomplete-4/input/out/stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-4/input/x.cue --
-
 package foo
 
 #SomeBaseType: {
@@ -1168,11 +989,9 @@ V2: ("x" | "y") | *#SomeBaseType.#AUTO
 -- export_incomplete-5/case.json --
 {"args": ["eval", "-c", "x.cue"], "mode": "both-fail", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_incomplete.txtar#5"}
 -- export_incomplete-5/expect-stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-5/input/expect-cue --
-
 #SomeBaseType: {
     "a"
     #AUTO: "z"
@@ -1183,11 +1002,9 @@ V2: incomplete value "x" | "y":
 V1: "z"
 V2: "x" | "y"
 -- export_incomplete-5/input/out/stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-5/input/x.cue --
-
 package foo
 
 #SomeBaseType: {
@@ -1199,9 +1016,8 @@ V1: ("x" | "y") | *"z"
 V2: ("x" | "y") | *#SomeBaseType.#AUTO
 
 -- export_incomplete-6/case.json --
-{"args": ["eval", "--out", "cue", "x.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_incomplete.txtar#6"}
+{"args": ["eval", "--out", "cue", "x.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_incomplete.txtar#6"}
 -- export_incomplete-6/input/expect-cue --
-
 #SomeBaseType: {
     "a"
     #AUTO: "z"
@@ -1212,11 +1028,9 @@ V2: ("x" | "y") | *#SomeBaseType.#AUTO
 V1: "z"
 V2: "x" | "y"
 -- export_incomplete-6/input/out/stderr --
-
 V2: incomplete value "x" | "y":
     ./x.cue:9:5
 -- export_incomplete-6/input/x.cue --
-
 package foo
 
 #SomeBaseType: {
@@ -1230,7 +1044,6 @@ V2: ("x" | "y") | *#SomeBaseType.#AUTO
 -- export_issue2354-1/case.json --
 {"args": ["export", "foo_then_bar.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "export", "source": "upstream:export_issue2354.txtar#1"}
 -- export_issue2354-1/input/bar_then_foo.cue --
-
 type: _
 *{type: "bar"} | {type: "foo"}
 
@@ -1241,7 +1054,6 @@ if type == "bar" {
 	bar: true
 }
 -- export_issue2354-1/input/foo_then_bar.cue --
-
 type: _
 {type: "foo"} | *{type: "bar"}
 
@@ -1252,7 +1064,6 @@ if type == "bar" {
 	bar: true
 }
 -- export_issue2354-1/input/stdout.golden --
-
 {
     "type": "bar",
     "bar": true
@@ -1260,7 +1071,6 @@ if type == "bar" {
 -- export_issue2354-2/case.json --
 {"args": ["export", "bar_then_foo.cue"], "mode": "equal", "known": true, "phase": "1.4", "tag": "export", "source": "upstream:export_issue2354.txtar#2"}
 -- export_issue2354-2/input/bar_then_foo.cue --
-
 type: _
 *{type: "bar"} | {type: "foo"}
 
@@ -1271,7 +1081,6 @@ if type == "bar" {
 	bar: true
 }
 -- export_issue2354-2/input/foo_then_bar.cue --
-
 type: _
 {type: "foo"} | *{type: "bar"}
 
@@ -1282,7 +1091,6 @@ if type == "bar" {
 	bar: true
 }
 -- export_issue2354-2/input/stdout.golden --
-
 {
     "type": "bar",
     "bar": true
@@ -1290,111 +1098,86 @@ if type == "bar" {
 -- export_issue3341-1/case.json --
 {"args": ["export", ".:a"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_issue3341.txtar#1"}
 -- export_issue3341-1/input/cue.mod/module.cue --
-
 module: "mod.example"
 language: version: "v0.9.0"
 -- export_issue3341-1/input/data-bad.yml --
-
 x: "bar"
 -- export_issue3341-1/input/data.yml --
-
 x: "foo"
 -- export_issue3341-1/input/gold --
-
 {
     "x": "foo"
 }
 -- export_issue3341-1/input/package.cue --
-
 package a
 
 x: "foo"
 -- export_issue3341-1/input/schema.json --
-
 { "$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
   "properties": { "x": { "type": "string", "minLength": 1 } } }
 -- export_issue3341-2/case.json --
 {"args": ["export", ".:a", "schema.json"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_issue3341.txtar#2"}
 -- export_issue3341-2/input/cue.mod/module.cue --
-
 module: "mod.example"
 language: version: "v0.9.0"
 -- export_issue3341-2/input/data-bad.yml --
-
 x: "bar"
 -- export_issue3341-2/input/data.yml --
-
 x: "foo"
 -- export_issue3341-2/input/gold --
-
 {
     "x": "foo"
 }
 -- export_issue3341-2/input/package.cue --
-
 package a
 
 x: "foo"
 -- export_issue3341-2/input/schema.json --
-
 { "$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
   "properties": { "x": { "type": "string", "minLength": 1 } } }
 -- export_issue3341-3/case.json --
 {"args": ["export", "package.cue", "schema.json", "data.yml"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_issue3341.txtar#3"}
 -- export_issue3341-3/input/cue.mod/module.cue --
-
 module: "mod.example"
 language: version: "v0.9.0"
 -- export_issue3341-3/input/data-bad.yml --
-
 x: "bar"
 -- export_issue3341-3/input/data.yml --
-
 x: "foo"
 -- export_issue3341-3/input/gold --
-
 {
     "x": "foo"
 }
 -- export_issue3341-3/input/package.cue --
-
 package a
 
 x: "foo"
 -- export_issue3341-3/input/schema.json --
-
 { "$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
   "properties": { "x": { "type": "string", "minLength": 1 } } }
 -- export_issue3341-5/case.json --
 {"args": ["export", ".:a", "schema.json", "data.yml"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_issue3341.txtar#5"}
 -- export_issue3341-5/input/cue.mod/module.cue --
-
 module: "mod.example"
 language: version: "v0.9.0"
 -- export_issue3341-5/input/data-bad.yml --
-
 x: "bar"
 -- export_issue3341-5/input/data.yml --
-
 x: "foo"
 -- export_issue3341-5/input/gold --
-
 {
     "x": "foo"
 }
 -- export_issue3341-5/input/package.cue --
-
 package a
 
 x: "foo"
 -- export_issue3341-5/input/schema.json --
-
 { "$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
   "properties": { "x": { "type": "string", "minLength": 1 } } }
 -- export_issue3368-3/case.json --
 {"args": ["export", "f.yml", "--path", "foo:bar:baz:"], "mode": "equal", "known": true, "phase": "2.5", "tag": "export", "source": "upstream:export_issue3368.txtar#3"}
 -- export_issue3368-3/input/expect-colon --
-
 {
     "foo": {
         "bar": {
@@ -1405,24 +1188,19 @@ x: "foo"
     }
 }
 -- export_issue3368-3/input/f.yml --
-
 data: true
 -- export_issue3371-1/case.json --
 {"args": ["export", "no-package.cue", "-e", "foo"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_issue3371.txtar#1"}
 -- export_issue3371-1/input/cue.mod/module.cue --
-
 module: "mod.example"
 language: version: "v0.9.0"
 -- export_issue3371-1/input/gold --
-
 true
 -- export_issue3371-1/input/no-package.cue --
-
 foo: true
 bar: false
 bar: true
 -- export_issue3371-1/input/package-p.cue --
-
 package p
 
 foo: true
@@ -1431,19 +1209,15 @@ bar: true
 -- export_issue3371-2/case.json --
 {"args": ["eval", "no-package.cue", "-e", "foo"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_issue3371.txtar#2"}
 -- export_issue3371-2/input/cue.mod/module.cue --
-
 module: "mod.example"
 language: version: "v0.9.0"
 -- export_issue3371-2/input/gold --
-
 true
 -- export_issue3371-2/input/no-package.cue --
-
 foo: true
 bar: false
 bar: true
 -- export_issue3371-2/input/package-p.cue --
-
 package p
 
 foo: true
@@ -1452,19 +1226,15 @@ bar: true
 -- export_issue3371-3/case.json --
 {"args": ["export", "package-p.cue", "-e", "foo"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_issue3371.txtar#3"}
 -- export_issue3371-3/input/cue.mod/module.cue --
-
 module: "mod.example"
 language: version: "v0.9.0"
 -- export_issue3371-3/input/gold --
-
 true
 -- export_issue3371-3/input/no-package.cue --
-
 foo: true
 bar: false
 bar: true
 -- export_issue3371-3/input/package-p.cue --
-
 package p
 
 foo: true
@@ -1473,19 +1243,15 @@ bar: true
 -- export_issue3371-4/case.json --
 {"args": ["export", ".:p", "-e", "foo"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_issue3371.txtar#4"}
 -- export_issue3371-4/input/cue.mod/module.cue --
-
 module: "mod.example"
 language: version: "v0.9.0"
 -- export_issue3371-4/input/gold --
-
 true
 -- export_issue3371-4/input/no-package.cue --
-
 foo: true
 bar: false
 bar: true
 -- export_issue3371-4/input/package-p.cue --
-
 package p
 
 foo: true
@@ -1494,19 +1260,15 @@ bar: true
 -- export_issue3371-5/case.json --
 {"args": ["eval", ".:p", "-e", "foo"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_issue3371.txtar#5"}
 -- export_issue3371-5/input/cue.mod/module.cue --
-
 module: "mod.example"
 language: version: "v0.9.0"
 -- export_issue3371-5/input/gold --
-
 true
 -- export_issue3371-5/input/no-package.cue --
-
 foo: true
 bar: false
 bar: true
 -- export_issue3371-5/input/package-p.cue --
-
 package p
 
 foo: true
@@ -1515,12 +1277,10 @@ bar: true
 -- export_issue3511-1/case.json --
 {"args": ["export"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_issue3511.txtar#1"}
 -- export_issue3511-1/input/cue.mod/module.cue --
-
 module: "module.test/foo"
 language: version: "v0.9.0"
 
 -- export_issue3511-1/input/imported/imported.cue --
-
 package imported
 
 Namespace: "default"
@@ -1529,14 +1289,12 @@ List: [...{namespace: Namespace}]
 
 List: [{name: "kube-api-server"}]
 -- export_issue3511-1/input/main.cue --
-
 package p
 
 import "module.test/foo/imported@v0"
 
 items: [imported.List]
 -- export_issue3511-1/input/out/stdout --
-
 {
     "items": [
         [
@@ -1550,14 +1308,12 @@ items: [imported.List]
 -- export_issue3986-1/case.json --
 {"args": ["export", "in.cue"], "mode": "both-fail", "known": true, "phase": "2.3", "tag": "export", "source": "upstream:export_issue3986.txtar#1"}
 -- export_issue3986-1/expect-stderr --
-
 out: error in call to encoding/yaml.Marshal: invalid value {foo:_|_(foo: undefined field: #Foo_typo)} (does not satisfy matchN): 0 matched, expected 1:
     ./in.cue:10:6
     ./in.cue:3:9
     ./in.cue:3:16
     ./in.cue:10:19
 -- export_issue3986-1/input/in.cue --
-
 import "encoding/yaml"
 
 #OneOf: matchN(1, [#Foo, #Bar])
@@ -1571,22 +1327,19 @@ out: yaml.Marshal(#OneOf & {
 	foo: _templates.#Foo_typo
 })
 -- export_issue3986-1/input/stderr.golden --
-
 out: error in call to encoding/yaml.Marshal: invalid value {foo:_|_(foo: undefined field: #Foo_typo)} (does not satisfy matchN): 0 matched, expected 1:
     ./in.cue:10:6
     ./in.cue:3:9
     ./in.cue:3:16
     ./in.cue:10:19
 -- export_let_nested-1/case.json --
-{"args": ["export", "--out", "yaml", "-e", "file", "repro.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_let_nested.txtar#1"}
+{"args": ["export", "--out", "yaml", "-e", "file", "repro.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_let_nested.txtar#1"}
 -- export_let_nested-1/input/expect-stdout --
-
 vc1:
   name: prefix-project-y
 vc2:
   let2: let3
 -- export_let_nested-1/input/repro.cue --
-
 file: _out.file
 _out: (_gen & {}).out
 _gen: {
@@ -1608,11 +1361,9 @@ _gen: {
 -- export_list-1/case.json --
 {"args": ["export", "-l", "\\(strings.ToLower(kind))", "--list", "import/services.jsonl"], "mode": "equal", "known": true, "phase": "2.5", "tag": "export", "source": "upstream:export_list.txtar#1"}
 -- export_list-1/input/cue.mod/module.cue --
-
 module: "test.example"
 language: version: "v0.9.0"
 -- export_list-1/input/expect-stdout --
-
 {
     "service": [
         {
@@ -1634,7 +1385,6 @@ language: version: "v0.9.0"
     ]
 }
 -- export_list-1/input/import/services.jsonl --
-
 {
     "kind": "Service",
     "name": "booster"
@@ -1650,9 +1400,8 @@ language: version: "v0.9.0"
     "json": "[1, 2]"
 }
 -- export_out-1/case.json --
-{"args": ["export", "-e", "out", "--out", "yaml", "in.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_out.txtar#1"}
+{"args": ["export", "-e", "out", "--out", "yaml", "in.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_out.txtar#1"}
 -- export_out-1/input/in.cue --
-
 _byKind: [string]: _
 for obj in (#JobBranch & {_in: image: "foo"}).out {
 	_byKind: (obj.kind): obj
@@ -1672,30 +1421,25 @@ out: [for obj in _byKind {obj}]
 	}
 }
 -- export_out-1/input/stdout_evalv3 --
-
 - kind: Job
   spec:
     image: foo
 -- export_required-1/case.json --
 {"args": ["export", "x.cue"], "mode": "equal", "known": false, "phase": null, "tag": "export", "source": "upstream:export_required.txtar#1"}
 -- export_required-1/input/stderr.golden --
-
 a.x: field is required but not present:
     ./y.cue:1:4
 b.x: field is required but not present:
     ./y.cue:5:2
     ./y.cue:8:4
 -- export_required-1/input/stdout.golden --
-
 {}
 -- export_required-1/input/x.cue --
-
 #Person: {
 	name!: string
 	age?:  int
 }
 -- export_required-1/input/y.cue --
-
 a: x!: 5
 a: x?: int // do not include this position
 
@@ -1707,30 +1451,25 @@ b: #Def
 -- export_required-2/case.json --
 {"args": ["export", "y.cue"], "mode": "both-fail", "known": false, "phase": null, "tag": "export", "source": "upstream:export_required.txtar#2"}
 -- export_required-2/expect-stderr --
-
 a.x: field is required but not present:
     ./y.cue:1:4
 b.x: field is required but not present:
     ./y.cue:5:2
     ./y.cue:8:4
 -- export_required-2/input/stderr.golden --
-
 a.x: field is required but not present:
     ./y.cue:1:4
 b.x: field is required but not present:
     ./y.cue:5:2
     ./y.cue:8:4
 -- export_required-2/input/stdout.golden --
-
 {}
 -- export_required-2/input/x.cue --
-
 #Person: {
 	name!: string
 	age?:  int
 }
 -- export_required-2/input/y.cue --
-
 a: x!: 5
 a: x?: int // do not include this position
 
@@ -1742,22 +1481,18 @@ b: #Def
 -- export_select-1/case.json --
 {"args": ["export", ".:foo", "mod.test/bar:baz"], "mode": "equal", "known": true, "phase": "2.1", "tag": "export", "source": "upstream:export_select.txtar#1"}
 -- export_select-1/input/bar.cue --
-
 package bar
 
 b: 1
 
 -- export_select-1/input/cue.mod/gen/mod.test/bar/bar.cue --
-
 package baz
 
 c:1
 -- export_select-1/input/cue.mod/module.cue --
-
 module: "test.example"
 language: version: "v0.9.0"
 -- export_select-1/input/expect-stdout --
-
 {
     "a": 1
 }
@@ -1765,32 +1500,25 @@ language: version: "v0.9.0"
     "c": 1
 }
 -- export_select-1/input/foo.cue --
-
 package foo
 
 a: 1
 
 -- export_yaml-1/case.json --
-{"args": ["export", "--out", "yaml", "./hello"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_yaml.txtar#1"}
+{"args": ["export", "--out", "yaml", "./hello"], "mode": "equal", "known": true, "phase": "1.4", "tag": "export", "source": "upstream:export_yaml.txtar#1"}
 -- export_yaml-1/input/expect-stdout --
-
 message: Hello World!
 test: {}
 -- export_yaml-1/input/expect-tag-decl --
-
 !Decl x
 -- export_yaml-1/input/expect-tag-field --
-
 x
 -- export_yaml-1/input/hello/cue.mod/module.cue --
-
 -- export_yaml-1/input/hello/data.cue --
-
 package hello
 
 _who: "World"
 -- export_yaml-1/input/hello/hello.cue --
-
 package hello
 
 message: "Hello \(_who)!" // who declared in data.cue
@@ -1802,30 +1530,23 @@ test: {
 	}
 }
 -- export_yaml-1/input/tags.cue --
-
 f: "x" @yaml(,tag="!Field")
 d: {"x", @yaml(,tag="!Decl")}
 -- export_yaml-2/case.json --
-{"args": ["export", "--out", "yaml", "-e", "f", "tags.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_yaml.txtar#2"}
+{"args": ["export", "--out", "yaml", "-e", "f", "tags.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_yaml.txtar#2"}
 -- export_yaml-2/input/expect-stdout --
-
 message: Hello World!
 test: {}
 -- export_yaml-2/input/expect-tag-decl --
-
 !Decl x
 -- export_yaml-2/input/expect-tag-field --
-
 x
 -- export_yaml-2/input/hello/cue.mod/module.cue --
-
 -- export_yaml-2/input/hello/data.cue --
-
 package hello
 
 _who: "World"
 -- export_yaml-2/input/hello/hello.cue --
-
 package hello
 
 message: "Hello \(_who)!" // who declared in data.cue
@@ -1837,30 +1558,23 @@ test: {
 	}
 }
 -- export_yaml-2/input/tags.cue --
-
 f: "x" @yaml(,tag="!Field")
 d: {"x", @yaml(,tag="!Decl")}
 -- export_yaml-3/case.json --
-{"args": ["export", "--out", "yaml", "-e", "d", "tags.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_yaml.txtar#3"}
+{"args": ["export", "--out", "yaml", "-e", "d", "tags.cue"], "mode": "equal", "known": true, "phase": "3.1", "tag": "export", "source": "upstream:export_yaml.txtar#3"}
 -- export_yaml-3/input/expect-stdout --
-
 message: Hello World!
 test: {}
 -- export_yaml-3/input/expect-tag-decl --
-
 !Decl x
 -- export_yaml-3/input/expect-tag-field --
-
 x
 -- export_yaml-3/input/hello/cue.mod/module.cue --
-
 -- export_yaml-3/input/hello/data.cue --
-
 package hello
 
 _who: "World"
 -- export_yaml-3/input/hello/hello.cue --
-
 package hello
 
 message: "Hello \(_who)!" // who declared in data.cue
@@ -1872,13 +1586,11 @@ test: {
 	}
 }
 -- export_yaml-3/input/tags.cue --
-
 f: "x" @yaml(,tag="!Field")
 d: {"x", @yaml(,tag="!Decl")}
 -- export_yaml_indentseq-1/case.json --
-{"args": ["export", "--out", "yaml", "in.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_yaml_indentseq.txtar#1"}
+{"args": ["export", "--out", "yaml", "in.cue"], "mode": "equal", "known": false, "phase": null, "tag": "export", "source": "upstream:export_yaml_indentseq.txtar#1"}
 -- export_yaml_indentseq-1/input/expect-indentseq --
-
 seq:
   - 1
   - 2
@@ -1888,7 +1600,6 @@ nested:
     - a: 1
     - b: 2
 -- export_yaml_indentseq-1/input/expect-noindentseq --
-
 seq:
 - 1
 - 2
@@ -1898,13 +1609,11 @@ nested:
   - a: 1
   - b: 2
 -- export_yaml_indentseq-1/input/in.cue --
-
 seq: [1, 2, 3]
 nested: list: [{a: 1}, {b: 2}]
 -- export_yaml_indentseq-2/case.json --
 {"args": ["export", "--out", "yaml+indentSequences", "in.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_yaml_indentseq.txtar#2"}
 -- export_yaml_indentseq-2/input/expect-indentseq --
-
 seq:
   - 1
   - 2
@@ -1914,7 +1623,6 @@ nested:
     - a: 1
     - b: 2
 -- export_yaml_indentseq-2/input/expect-noindentseq --
-
 seq:
 - 1
 - 2
@@ -1924,13 +1632,11 @@ nested:
   - a: 1
   - b: 2
 -- export_yaml_indentseq-2/input/in.cue --
-
 seq: [1, 2, 3]
 nested: list: [{a: 1}, {b: 2}]
 -- export_yaml_indentseq-3/case.json --
 {"args": ["export", "--out", "yaml+indentSequences=false", "in.cue"], "mode": "equal", "known": true, "phase": "3.5", "tag": "export", "source": "upstream:export_yaml_indentseq.txtar#3"}
 -- export_yaml_indentseq-3/input/expect-indentseq --
-
 seq:
   - 1
   - 2
@@ -1940,7 +1646,6 @@ nested:
     - a: 1
     - b: 2
 -- export_yaml_indentseq-3/input/expect-noindentseq --
-
 seq:
 - 1
 - 2
@@ -1950,6 +1655,5 @@ nested:
   - a: 1
   - b: 2
 -- export_yaml_indentseq-3/input/in.cue --
-
 seq: [1, 2, 3]
 nested: list: [{a: 1}, {b: 2}]

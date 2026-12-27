@@ -44,18 +44,18 @@ tasks:
     desc: Run the differential corpus against cue (report only)
     deps: [build]
     cmds:
-      - python3 scripts/conformance.py
+      - blood run scripts/conformance.blood
 
   conformance:strict:
     desc: Conformance corpus, failing on unexpected divergences
     deps: [build]
     cmds:
-      - python3 scripts/conformance.py --strict
+      - blood run scripts/conformance.blood -- --strict
 
   harvest:
     desc: Regenerate testdata/conformance from upstream cue testdata
     cmds:
-      - python3 scripts/harvest.py
+      - blood run scripts/harvest.blood
 
   run:
     desc: Run blue (args after -- pass through)

@@ -39,6 +39,11 @@ test "print.Main.JSON rendering" {
     assert j == "{\n    \"a\": 1,\n    \"b\": [\n        true,\n        \"x\"\n    ],\n    \"c\": {\n        \"d\": 2.5\n    }\n}"
 }
 
+test "print.Main.JSON HTML escaping" {
+    assert json_quote("& < >") == "\"\\u0026 \\u003c \\u003e\""
+    assert json_quote("plain") == "\"plain\""
+}
+
 test "print.Main.YAML rendering" {
     let v: Value = match finalize_value(
         eval_text("a: 1\nb: [1, 2]\nc: {d: \"x\"}\nl: [{n: \"a\"}, {n: \"b\"}]\n"),
