@@ -7,6 +7,10 @@ shopt: [globstar]
 vars:
   V_GOLANGCILINT: v2.16.0
   V_BETTERLEAKS: v2.0.3
+  V_BLOODGATES: v0.1.0
+  # Commit the V_BLOODGATES tag must point at; the install task
+  # refuses to build a moved tag (see docs/agents/bloodgates.md).
+  V_BLOODGATES_COMMIT: 3e4524975edeb9f5b4a093866414390f7c3c286e
   # Module subtree sv must never version, tag, changelog, or release
   # (see .svignore, which newer sv binaries also honour directly).
   # Passed as --exclude at every sv release call site below; keep them
@@ -135,6 +139,49 @@ tasks:
       - go tool goimports -w .
       - go tool gofumpt -w .
       - typstyle -i .
+
+
+  ######################################################################
+  # bloodgates (external tool, not vendored; see docs/agents/bloodgates.md)
+
+  install:bloodgates:
+    desc: Build bloodgates from source at the pinned tag and install it (needs blood + network).
+    cmds:
+      - |
+        set -eu
+        install_dir="${BLOODGATES_INSTALL_DIR:-$HOME/.local/bin}"
+        blood_bin="${BLOOD_BIN:-blood}"
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        echo "Cloning bloodgates {{.V_BLOODGATES}} from source..."
+        git clone --depth 1 --branch '{{.V_BLOODGATES}}' \
+          https://github.com/johnsonav1992/bloodgates.git "$tmp/bloodgates-src"
+        actual="$(git -C "$tmp/bloodgates-src" rev-parse HEAD)"
+        if [ "$actual" != '{{.V_BLOODGATES_COMMIT}}' ]; then
+          echo "bloodgates: tag {{.V_BLOODGATES}} points at $actual, expected {{.V_BLOODGATES_COMMIT}}; refusing to build an unpinned tree" >&2
+          exit 1
+        fi
+        (cd "$tmp/bloodgates-src" && "$blood_bin" check . && "$blood_bin" test . && "$blood_bin" build -o bloodgates .)
+        mkdir -p "$install_dir"
+        install -m 0755 "$tmp/bloodgates-src/bloodgates" "$install_dir/bloodgates"
+        echo "Installed bloodgates {{.V_BLOODGATES}} to $install_dir/bloodgates"
+
+  gate:bloodgates:
+    desc: Run the external bloodgates gate (args after -- pass through).
+    cmd: |
+      set -eu
+      bin="${BLOODGATES_BIN:-}"
+      if [ -z "$bin" ]; then
+        if command -v bloodgates >/dev/null 2>&1; then
+          bin="bloodgates"
+        elif [ -x "$HOME/.local/bin/bloodgates" ]; then
+          bin="$HOME/.local/bin/bloodgates"
+        else
+          echo "bloodgates: binary not found; run 'go tool task install:bloodgates' first" >&2
+          exit 1
+        fi
+      fi
+      exec "$bin" --no-mutate {{.CLI_ARGS}}
 
 
   ######################################################################
