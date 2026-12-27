@@ -181,10 +181,10 @@ priv fn version_cut_at(tok: str) -> u64 {
 
 /// `raw` trimmed to its version-looking core.
 priv fn version_token(raw: str) -> str {
-    let start: u64 = leading_digit_at(raw.clone())
-    let end: u64 = trailing_trim_at(raw.clone(), start)
+    let start: u64 = leading_digit_at(raw)
+    let end: u64 = trailing_trim_at(raw, start)
     let tok: str = raw[start..end].clone()
-    let cut: u64 = version_cut_at(tok.clone())
+    let cut: u64 = version_cut_at(tok)
     if cut < tok.len() { tok = tok[0..cut].clone() }
     tok
 }
@@ -195,8 +195,8 @@ priv fn extract_version(text: str) -> str {
         let f: Vec<str> = fields_of(line)
         let i: u64 = 0
         while i < f.len() {
-            let tok: str = version_token(f[i].clone())
-            if looks_version(tok.clone()) { return tok }
+            let tok: str = version_token(f[i])
+            if looks_version(tok) { return tok }
             i += 1
         }
         // only the first line carries the banner
@@ -580,8 +580,8 @@ priv fn detect_de_wm() -> (str, str, str, str) needs { std.sys.Env } {
     if de.contains(":") {
         de = before_char(de, ':')
     }
-    let (pretty, wm) = de_wm_pair(de.clone())
-    let (pretty2, wm2) = de_wm_env_fallback(move pretty, de.clone(), move wm)
+    let (pretty, wm) = de_wm_pair(de)
+    let (pretty2, wm2) = de_wm_env_fallback(move pretty, de, move wm)
     let proto: str = if !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() {
         "Wayland"
     } else if !(std.sys.Env.var("DISPLAY") ?? "").is_empty() {
@@ -676,7 +676,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
 priv fn fill_session(mut info: SysInfo)
 needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let ancestors: Vec<str> = ancestor_names()
-    let (sname, sexe) = detect_shell(ancestors.clone())
+    let (sname, sexe) = detect_shell(ancestors)
     info.shell_name = sname
     info.shell_exe = sexe.clone()
     info.shell_version = probe_version(sexe)
@@ -709,7 +709,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
 /// Packages, disks, and local IP fields.
 priv fn fill_network(mut info: SysInfo)
 needs { std.sys.Fs, std.sys.Process } {
-    info.packages = detect_packages(info.home.clone())
+    info.packages = detect_packages(info.home)
     info.disks = detect_disks()
     let ips: Vec<IpInfo> = parse_ip_addr(run_capture("ip", ["-o", "-4", "addr", "show"]), false)
     let ips6: Vec<IpInfo> = parse_ip_addr(run_capture("ip", ["-o", "-6", "addr", "show"]), true)
