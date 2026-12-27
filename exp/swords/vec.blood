@@ -1,0 +1,151 @@
+// Float 3D vector math for the software renderer: the one
+// frame every spatial decision derives from. World axes:
+// x right, y up, z toward the viewer; the camera basis is
+// built once per frame in render.blood from these helpers
+// (right = forward x up, true up = right x forward) and
+// picking unprojects through the same basis, so what is
+// drawn, what is picked and what the model twists are the
+// same geometry by construction.
+namespace swords
+
+/// A 3D vector or point in world space.
+@derive(Copy)
+pub struct V3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+/// Builds a vector.
+pub fn v3(x: f32, y: f32, z: f32) -> V3 {
+    V3 { x, y, z }
+}
+
+/// Component-wise sum.
+pub fn vadd(a: V3, b: V3) -> V3 {
+    V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+/// Component-wise difference.
+pub fn vsub(a: V3, b: V3) -> V3 {
+    V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+/// Scales every component.
+pub fn vscale(a: V3, s: f32) -> V3 {
+    V3 { x: a.x * s, y: a.y * s, z: a.z * s }
+}
+
+/// Dot product.
+pub fn vdot(a: V3, b: V3) -> f32 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+/// Cross product a x b (right-handed).
+pub fn vcross(a: V3, b: V3) -> V3 {
+    V3 {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+
+/// Euclidean length.
+pub fn vlen(a: V3) -> f32 {
+    vdot(a, a).sqrt()
+}
+
+/// Unit vector in the direction of `a`; the zero vector when
+/// `a` is (near-)zero, so callers never divide by zero.
+pub fn vnorm(a: V3) -> V3 {
+    let l: f32 = vlen(a)
+    if l < 0.0000001f32 {
+        V3 { x: 0.0, y: 0.0, z: 0.0 }
+    } else {
+        vscale(a, 1.0 / l)
+    }
+}
+
+/// The axis component of `v` (0 = x, 1 = y, 2 = z).
+pub fn vcoord(v: V3, axis: u64) -> f32 {
+    if axis == 0u64 {
+        v.x
+    } else if axis == 1u64 {
+        v.y
+    } else {
+        v.z
+    }
+}
+
+/// A unit vector along `axis` with the given sign.
+pub fn vaxis(axis: u64, sign: f32) -> V3 {
+    if axis == 0u64 {
+        V3 { x: sign, y: 0.0, z: 0.0 }
+    } else if axis == 1u64 {
+        V3 { x: 0.0, y: sign, z: 0.0 }
+    } else {
+        V3 { x: 0.0, y: 0.0, z: sign }
+    }
+}
+
+/// Rotates `v` about the unit axis `axis` by `ang` radians
+/// (Rodrigues' formula; right-hand rule).
+pub fn rot_axis(v: V3, axis: V3, ang: f32) -> V3 {
+    let (s, c): (f32, f32) = ang.sin_cos()
+    let term1: V3 = vscale(v, c)
+    let term2: V3 = vscale(vcross(axis, v), s)
+    let term3: V3 = vscale(axis, vdot(axis, v) * (1.0 - c))
+    vadd(vadd(term1, term2), term3)
+}
+
+/// Rotates `v` by `ang` about the world axis `axis` (+90
+/// degrees follows the model's `rot_quarter` convention).
+pub fn rot_world_axis(v: V3, axis: u64, ang: f32) -> V3 {
+    rot_axis(v, vaxis(axis, 1.0), ang)
+}
+
+/// Builds a basis triad from exact cubie columns.
+pub fn basis_f(c: Cubie) -> (V3, V3, V3) {
+    (
+        V3 { x: c.ex.x.to_f32(), y: c.ex.y.to_f32(), z: c.ex.z.to_f32() },
+        V3 { x: c.ey.x.to_f32(), y: c.ey.y.to_f32(), z: c.ey.z.to_f32() },
+        V3 { x: c.ez.x.to_f32(), y: c.ez.y.to_f32(), z: c.ez.z.to_f32() },
+    )
+}
+
+/// Applies basis columns (ex, ey, ez) to a local vector.
+pub fn apply3(ex: V3, ey: V3, ez: V3, v: V3) -> V3 {
+    let t1: V3 = vscale(ex, v.x)
+    let t2: V3 = vscale(ey, v.y)
+    let t3: V3 = vscale(ez, v.z)
+    vadd(vadd(t1, t2), t3)
+}
+
+/// Cubie world position (before bob/extra rotation): doubled
+/// grid coordinates halved, pitch 1.0 per cubie.
+pub fn cubie_pos_f(c: Cubie) -> V3 {
+    V3 {
+        x: c.pos.x.to_f32() * 0.5,
+        y: c.pos.y.to_f32() * 0.5,
+        z: c.pos.z.to_f32() * 0.5,
+    }
+}
+
+/// Clamps `x` into [lo, hi].
+pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+/// Deterministic 0..1 hash from an integer seed (visual
+/// variety only: stars, embers, per-cubie tints).
+pub fn hash01(seed: u64) -> f32 {
+    let x: f32 = (seed % 100000u64).to_f32() * 0.1031
+    let y: f32 = x.fract() * 43758.5453
+    y - y.floor()
+}

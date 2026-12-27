@@ -1,0 +1,258 @@
+// Renderer seams: the frame conventions are pinned with
+// concrete oracles independent of the painting code —
+// camera basis at canonical yaw/pitch, project/unproject
+// round-trips, picking against the solved cube, drag-axis
+// signs, Rodrigues vs the model's exact quarter turns —
+// plus a headless Surface smoke test (open/step/paint)
+// modelled on exp/bmacs-web's web_tests.
+namespace swords
+
+/// Float equality within `eps`.
+priv fn approx(a: f32, b: f32, eps: f32) -> bool {
+    let d: f32 = a - b
+    let ad: f32 = if d < 0.0f32 { -d } else { d }
+    ad < eps
+}
+
+/// A unit-v3 equality within `eps` per component.
+priv fn vapprox(a: V3, b: V3, eps: f32) -> bool {
+    approx(a.x, b.x, eps) && approx(a.y, b.y, eps) && approx(a.z, b.z, eps)
+}
+
+test "vec basics" {
+    let z: V3 = vnorm(V3 { x: 0.0, y: 0.0, z: 0.0 })
+    assert z.x == 0.0f32 && z.y == 0.0f32 && z.z == 0.0f32
+    let a: V3 = V3 { x: 1.0, y: 2.0, z: 3.0 }
+    let b: V3 = V3 { x: -2.0, y: 1.0, z: 0.5 }
+    // right = forward x up at the canonical camera:
+    // fwd (0,0,-1) x up (0,1,0) = (1,0,0).
+    let fwd: V3 = V3 { x: 0.0, y: 0.0, z: -1.0 }
+    let up: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    assert vapprox(vcross(fwd, up), V3 { x: 1.0, y: 0.0, z: 0.0 }, 0.00001)
+    assert approx(vdot(a, b), 1.5, 0.00001)
+    assert approx(vlen(V3 { x: 3.0, y: 4.0, z: 0.0 }), 5.0, 0.0001)
+}
+
+test "rot_axis matches model quarter turns" {
+    let half_pi: f32 = 1.5707963
+    let axis: u64 = 0
+    while axis < 3u64 {
+        let vi: V3i = V3i { x: 2, y: -3, z: 5 }
+        let vf: V3 = v3f(vi)
+        let expected: V3 = v3f(rot_quarter(vi, axis, 1i64))
+        let got: V3 = rot_world_axis(vf, axis, half_pi)
+        assert vapprox(got, expected, 0.00001)
+        let back: V3 = rot_world_axis(vf, axis, -half_pi)
+        let expected_back: V3 = v3f(rot_quarter(vi, axis, -1i64))
+        assert vapprox(back, expected_back, 0.00001)
+        axis += 1u64
+    }
+}
+
+test "frame basis at yaw zero" {
+    let cam: Cam = Cam { yaw: 0.0, pitch: 0.0, dist: 10.0 }
+    let origin: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+    let f: Frame = make_frame(cam, origin, 800.0, 800.0)
+    assert vapprox(f.pos, V3 { x: 0.0, y: 0.0, z: 10.0 }, 0.0001)
+    assert vapprox(f.right, V3 { x: 1.0, y: 0.0, z: 0.0 }, 0.0001)
+    assert vapprox(f.up, V3 { x: 0.0, y: 1.0, z: 0.0 }, 0.0001)
+    assert vapprox(f.fwd, V3 { x: 0.0, y: 0.0, z: -1.0 }, 0.0001)
+    // World +x projects right of centre, +y above centre.
+    let px: Proj = project(f, V3 { x: 1.0, y: 0.0, z: 0.0 })
+    assert px.ok && px.pt.x > 400.0
+    let py: Proj = project(f, V3 { x: 0.0, y: 1.0, z: 0.0 })
+    assert py.ok && py.pt.y < 400.0
+    let pc: Proj = project(f, origin)
+    assert pc.ok && approx(pc.pt.x, 400.0, 0.001) && approx(pc.pt.y, 400.0, 0.001)
+}
+
+test "project and ray_for are inverses" {
+    let cam: Cam = Cam { yaw: 0.62, pitch: 0.45, dist: 10.0 }
+    let origin: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+    let f: Frame = make_frame(cam, origin, 900.0, 700.0)
+    let p: V3 = V3 { x: 1.3, y: -0.7, z: 2.1 }
+    let pr: Proj = project(f, p)
+    assert pr.ok
+    let (o, d): (V3, V3) = ray_for(f, pr.pt.x, pr.pt.y)
+    assert vapprox(o, f.pos, 0.0001)
+    let expect_dir: V3 = vnorm(vsub(p, f.pos))
+    assert vdot(d, expect_dir) > 0.99999
+}
+
+test "orbit drag right moves a front point right" {
+    // Convention: dragging right decreases yaw (camera
+    // orbits left), so a fixed front point travels right
+    // on screen — grab-the-world.
+    let origin: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+    let p: V3 = V3 { x: 0.0, y: 0.0, z: 1.5 }
+    let f0: Frame = make_frame(Cam { yaw: 0.0, pitch: 0.3, dist: 10.0 }, origin, 800.0, 800.0)
+    let f1: Frame = make_frame(Cam { yaw: -0.28, pitch: 0.3, dist: 10.0 }, origin, 800.0, 800.0)
+    let x0: Proj = project(f0, p)
+    let x1: Proj = project(f1, p)
+    assert x0.ok && x1.ok
+    assert x1.pt.x > x0.pt.x
+}
+
+test "pick centre hits front-centre cubie" {
+    let m: Model = new_model(3)
+    let origin: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+    let f: Frame = make_frame(Cam { yaw: 0.0, pitch: 0.0, dist: 10.0 }, origin, 800.0, 800.0)
+    let found: bool = false
+    match pick(m, f, 400.0, 400.0, origin) {
+        .Some(hit) => {
+            found = true
+            assert hit.id == 22u64
+            assert hit.n_world.z > 0.99
+            assert hit.n_local.z > 0.99
+            assert hit.point.z > 1.0 && hit.point.z < 1.6
+        }
+        .None => {}
+    }
+    assert found
+    // A corner of the viewport misses the cube entirely.
+    assert pick(m, f, 2.0, 2.0, origin) is .None
+}
+
+test "drag axis signs" {
+    // Dragging right on the front face twists about +y;
+    // dragging down twists about +x.
+    let n: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }
+    assert drag_twist_axis(n, V3 { x: 1.0, y: 0.1, z: 0.0 }) == 1u64
+    assert drag_twist_axis(n, V3 { x: 0.1, y: -1.0, z: 0.0 }) == 0u64
+    // Signed angle: z-axis from +x to +y is +90 degrees;
+    // y-axis from +z to +x is +90 degrees.
+    let origin: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+    let az: f32 = signed_angle_about(
+        2u64, origin,
+        V3 { x: 1.0, y: 0.0, z: 0.0 }, V3 { x: 0.0, y: 1.0, z: 0.0 },
+    )
+    assert az > 1.57 && az < 1.58
+    let ay: f32 = signed_angle_about(
+        1u64, origin,
+        V3 { x: 0.0, y: 0.0, z: 1.0 }, V3 { x: 1.0, y: 0.0, z: 0.0 },
+    )
+    assert ay > 1.57 && ay < 1.58
+    let azn: f32 = signed_angle_about(
+        2u64, origin,
+        V3 { x: 0.0, y: 1.0, z: 0.0 }, V3 { x: 1.0, y: 0.0, z: 0.0 },
+    )
+    assert azn < -1.57 && azn > -1.58
+}
+
+test "glyph frames agree with model directions" {
+    // right = up x normal for every face, and the solved
+    // cube's swords all point at their crown targets.
+    let face: u64 = 0
+    while face < 6u64 {
+        let (ni, ri): (V3i, V3i) = face_frame(face)
+        let up: V3i = glyph_local_dir(ni)
+        assert cross3i(up, ni) == ri
+        face += 1u64
+    }
+    let m: Model = new_model(3)
+    assert errors(m) == 0u64
+}
+
+test "cubie tris honour grid position" {
+    // Regression: cubie-local geometry must be offset by the
+    // cubie's grid position (all cubies once stacked at the
+    // centre). Corner cubies' triangles stay on their side.
+    let m: Model = new_model(3)
+    let origin: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+    let f: Frame = make_frame(Cam { yaw: 0.0, pitch: 0.0, dist: 10.0 }, origin, 800.0, 800.0)
+    let template: Vec<BoxTri> = box_template()
+    let corner: Cubie = m.cubies[26]
+    assert corner.id == 26u64
+    let tris: Vec<RTri> = cubie_tris(3, corner, f, origin, 0u64, 0u64, 0.0, template, 0.0)
+    assert !tris.is_empty()
+    let all_right: bool = true
+    let i: u64 = 0
+    while i < tris.len() {
+        let t: RTri = tris[i]
+        let cx: f32 = (t.a.x + t.b.x + t.c.x) * 0.33333334
+        if cx < 0.4f32 {
+            all_right = false
+        }
+        i += 1u64
+    }
+    assert all_right
+    assert part_count(2) == 20u64
+    assert part_count(3) == 35u64
+    assert part_count(4) == 66u64
+}
+
+/// One Surface step with an explicit clock and event.
+priv fn step_ev(
+    mut surf: ui.web.Surface<Msg>,
+    mut game: Game, t: u64, kind: u32, a: i32, b: i32,
+) {
+    let _ = surf.step_with(
+        mut game, t, kind, 0u32, a, b, draw_game, on_game,
+    )
+}
+
+test "drag on the cube twists a layer; drag on space orbits" {
+    let game: Game = new_game(1)
+    let surf = ui.web.Surface.open<Msg>(900.0, 700.0, false)
+    let start_pos: Vec<V3i> = []
+    let spi: u64 = 0
+    while spi < game.model.cubies.len() {
+        start_pos.push(game.model.cubies[spi].pos)
+        spi += 1u64
+    }
+    // Step times are nanoseconds; keep gestures >1s apart so
+    // twist animations (<=320ms) have fully elapsed between them.
+    step_ev(mut surf, mut game, 1000000000u64, 0u32, 0, 0)
+    // Press at the centre (on the cube), drag right+down,
+    // release: the twist should commit exactly once.
+    // Event coords are 1/16-point fixed (host readPoint x16).
+    step_ev(mut surf, mut game, 2000000000u64, ui.engine.EV_DOWN, 7200, 5600)
+    assert game.drag.mode == 2u64
+    step_ev(mut surf, mut game, 2100000000u64, ui.engine.EV_MOVE, 13600, 10400)
+    assert game.drag.locked
+    assert game.drag.ang > 0.61f32 || game.drag.ang < -0.61f32
+    step_ev(mut surf, mut game, 2200000000u64, ui.engine.EV_UP, 13600, 10400)
+    assert game.moves == 1u64
+    // The committed twist visibly displaced some cubies.
+    let moved: bool = false
+    let mpi: u64 = 0
+    while mpi < game.model.cubies.len() {
+        if game.model.cubies[mpi].pos != start_pos[mpi] {
+            moved = true
+        }
+        mpi += 1u64
+    }
+    assert moved
+    // Press on empty space (mid-left, off the cube), drag
+    // right: orbit only, no twist recorded.
+    let yaw_before: f32 = game.cam_yaw
+    step_ev(mut surf, mut game, 4000000000u64, ui.engine.EV_DOWN, 960, 5600)
+    assert game.drag.mode == 1u64
+    step_ev(mut surf, mut game, 4100000000u64, ui.engine.EV_MOVE, 4160, 5600)
+    step_ev(mut surf, mut game, 4200000000u64, ui.engine.EV_UP, 4160, 5600)
+    assert game.moves == 1u64
+    assert game.cam_yaw != yaw_before
+}
+
+test "surface smoke: open, step, paint" {
+    let h: u64 = open_surface(900.0, 700.0, false)
+    assert h != 0u64
+    let header: [u32; 32] = [0; 32]
+    let ok: u32 = step_surface(h, 1000u64, 0u32, 0u32, 0, 0, mut header)
+    assert ok == 1u32
+    // Centre tap (1/16-point coords), like the host nudge.
+    let _d1: u32 = step_surface(
+        h, 2000u64, ui.engine.EV_DOWN, 0u32, 7200, 5600, mut header,
+    )
+    let _d2: u32 = step_surface(
+        h, 2100u64, ui.engine.EV_UP, 0u32, 7200, 5600, mut header,
+    )
+    let _t1: u32 = step_surface(h, 3000u64, 0u32, 0u32, 0, 0, mut header)
+    let _t2: u32 = step_surface(h, 16000u64, 0u32, 0u32, 0, 0, mut header)
+    // The canvas painter must have emitted triangles.
+    let buf: Vec<ui.engine.TriInst> = Vec.filled(8192u64, ui.engine.tri_zero())
+    let count: u32 = read_surface_tris(h, mut buf)
+    assert count > 0u32
+    assert close_surface(h)
+    assert !close_surface(h)
+}

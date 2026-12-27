@@ -1,0 +1,366 @@
+// Software 3D renderer core: camera frame, projection,
+// picking, cubie geometry and shading. One frame everywhere
+// (see vec.blood): the camera basis built here drives both
+// painting and pointer picking, and glyph frames derive
+// from the model's own `glyph_local_dir`, so the swords the
+// player sees pointing somewhere are the swords the model
+// believes point there. Vertices are pure function outputs
+// of (model, camera, time) — no hidden render state.
+namespace swords
+
+/// Cubie edge length in world units (grid pitch is 1.0).
+pub const CUBIE_SCALE: f32 = 0.94
+
+/// Half vertical field of view, radians (40 degrees total).
+pub const FOV_HALF: f32 = 0.34906585
+
+/// Orbit camera: yaw about +y, pitch above the horizon,
+/// distance from the cube center.
+@derive(Copy)
+pub struct Cam {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub dist: f32,
+}
+
+/// A camera frame: position plus orthonormal screen basis
+/// and the focal length for the current viewport.
+@derive(Copy)
+pub struct Frame {
+    pub pos: V3,
+    pub right: V3,
+    pub up: V3,
+    pub fwd: V3,
+    pub w: f32,
+    pub h: f32,
+    pub focal: f32,
+}
+
+/// Builds the frame for `cam` looking at `center` in a
+/// `w` x `h` viewport. Right-handed: right = forward x up,
+/// so at yaw 0 (camera on +z) screen-right is world +x and
+/// screen-up is world +y.
+pub fn make_frame(cam: Cam, center: V3, w: f32, h: f32) -> Frame {
+    let (sp, cp): (f32, f32) = cam.pitch.sin_cos()
+    let (sy, cy): (f32, f32) = cam.yaw.sin_cos()
+    let offset: V3 = V3 {
+        x: cam.dist * cp * sy,
+        y: cam.dist * sp,
+        z: cam.dist * cp * cy,
+    }
+    let pos: V3 = vadd(center, offset)
+    let fwd: V3 = vnorm(vsub(center, pos))
+    let world_up: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    let right: V3 = vnorm(vcross(fwd, world_up))
+    let up: V3 = vcross(right, fwd)
+    let focal: f32 = (h * 0.5) / FOV_HALF.tan()
+    Frame { pos, right, up, fwd, w, h, focal }
+}
+
+/// A projected point: canvas coordinates, view depth, and
+/// whether it is in front of the near plane.
+@derive(Copy)
+pub struct Proj {
+    pub pt: ui.canvas.Pt,
+    pub depth: f32,
+    pub ok: bool,
+}
+
+/// Projects a world point to canvas points (origin top-left,
+/// y down — the `ui.canvas` convention).
+pub fn project(f: Frame, p: V3) -> Proj {
+    let rel: V3 = vsub(p, f.pos)
+    let zc: f32 = vdot(rel, f.fwd)
+    if zc < 0.05f32 {
+        return Proj { pt: ui.canvas.Pt { x: 0.0, y: 0.0 }, depth: zc, ok: false }
+    }
+    let x: f32 = f.w * 0.5 + vdot(rel, f.right) * f.focal / zc
+    let y: f32 = f.h * 0.5 - vdot(rel, f.up) * f.focal / zc
+    Proj { pt: ui.canvas.Pt { x, y }, depth: zc, ok: true }
+}
+
+/// The picking ray through canvas point `(sx, sy)`: origin
+/// is the camera position, direction is the frame basis
+/// combination — the exact inverse of `project`.
+pub fn ray_for(f: Frame, sx: f32, sy: f32) -> (V3, V3) {
+    let dx: f32 = (sx - f.w * 0.5) / f.focal
+    let dy: f32 = (f.h * 0.5 - sy) / f.focal
+    let dir: V3 = vnorm(vadd(vadd(f.fwd, vscale(f.right, dx)), vscale(f.up, dy)))
+    (f.pos, dir)
+}
+
+/// A picking result: which cubie, the local and world face
+/// normals, and the hit point in world space.
+@derive(Copy)
+pub struct Hit {
+    pub ix: u64,
+    pub id: u64,
+    pub n_local: V3,
+    pub n_world: V3,
+    pub point: V3,
+}
+
+/// Slab-tests `[o, o + t*d]` against one oriented box in
+/// cubie-local space; returns (t, entry normal) on a hit.
+priv fn slab_hit(o: V3, d: V3, half: f32) -> Option<(f32, V3)> {
+    let tmin: f32 = 0.0
+    let tmax: f32 = 1000000000.0
+    let axis_out: u64 = 0
+    let sign_out: f32 = 0.0
+    let axis: u64 = 0
+    while axis < 3u64 {
+        let oc: f32 = vcoord(o, axis)
+        let dc: f32 = vcoord(d, axis)
+        if dc > -0.0000001f32 && dc < 0.0000001f32 {
+            if oc < -half || oc > half {
+                return .None
+            }
+        } else {
+            let t1: f32 = (-half - oc) / dc
+            let t2: f32 = (half - oc) / dc
+            let lo: f32 = if t1 < t2 { t1 } else { t2 }
+            let hi: f32 = if t1 < t2 { t2 } else { t1 }
+            if lo > tmin {
+                tmin = lo
+                axis_out = axis
+                sign_out = if dc > 0.0f32 { -1.0 } else { 1.0 }
+            }
+            if hi < tmax {
+                tmax = hi
+            }
+            if tmin > tmax {
+                return .None
+            }
+        }
+        axis += 1u64
+    }
+    if tmax < 0.0f32 {
+        .None
+    } else {
+        .Some((tmin, vaxis(axis_out, sign_out)))
+    }
+}
+
+/// Casts the picking ray for canvas point `(sx, sy)` against
+/// every cubie (positions include the bob `center` offset)
+/// and returns the nearest hit, if any.
+pub fn pick(m: Model, f: Frame, sx: f32, sy: f32, center: V3) -> Option<Hit> {
+    let (o, d): (V3, V3) = ray_for(f, sx, sy)
+    let half: f32 = 0.5
+    let best_t: f32 = 1000000000.0
+    let best: Option<Hit> = .None
+    let i: u64 = 0
+    while i < m.cubies.len() {
+        let c: Cubie = m.cubies[i]
+        let (ex, ey, ez): (V3, V3, V3) = basis_f(c)
+        let cpos: V3 = vadd(center, cubie_pos_f(c))
+        let rel: V3 = vsub(o, cpos)
+        let lo: V3 = V3 {
+            x: vdot(rel, ex), y: vdot(rel, ey), z: vdot(rel, ez),
+        }
+        let ld: V3 = V3 {
+            x: vdot(d, ex), y: vdot(d, ey), z: vdot(d, ez),
+        }
+        match slab_hit(lo, ld, half) {
+            .Some(hit) => {
+                let (t, n_local): (f32, V3) = hit
+                if t > 0.0f32 && t < best_t {
+                    best_t = t
+                    best = .Some(Hit {
+                        ix: i,
+                        id: c.id,
+                        n_local,
+                        n_world: apply3(ex, ey, ez, n_local),
+                        point: vadd(o, vscale(d, t)),
+                    })
+                }
+            }
+            .None => {}
+        }
+        i += 1u64
+    }
+    best
+}
+
+/// The dominant twist axis for a face drag: the axis of
+/// `cross(n, delta)` with the largest component. Dragging
+/// right on the front face (+z) yields +y, as a hand on the
+/// front of a cube expects.
+pub fn drag_twist_axis(n: V3, delta: V3) -> u64 {
+    let a: V3 = vcross(n, delta)
+    let ax: f32 = a.x.abs()
+    let ay: f32 = a.y.abs()
+    let az: f32 = a.z.abs()
+    if ax >= ay && ax >= az {
+        0u64
+    } else if ay >= az {
+        1u64
+    } else {
+        2u64
+    }
+}
+
+/// Signed angle from `from_p` to `to_p` about `axis`
+/// through `center` (right-hand rule about +axis).
+pub fn signed_angle_about(axis: u64, center: V3, from_p: V3, to_p: V3) -> f32 {
+    let a: V3 = vsub(from_p, center)
+    let b: V3 = vsub(to_p, center)
+    let axv: V3 = vaxis(axis, 1.0)
+    let pa: V3 = vsub(a, vscale(axv, vdot(a, axv)))
+    let pb: V3 = vsub(b, vscale(axv, vdot(b, axv)))
+    let cross: V3 = vcross(pa, pb)
+    vdot(cross, axv).atan2(vdot(pa, pb))
+}
+
+/// Intersects ray `(o, d)` with the plane through `plane_p`
+/// with unit normal `n`; `None` when near-parallel.
+pub fn plane_hit(o: V3, d: V3, plane_p: V3, n: V3) -> Option<V3> {
+    let denom: f32 = vdot(d, n)
+    if denom > -0.0000001f32 && denom < 0.0000001f32 {
+        return .None
+    }
+    let t: f32 = vdot(vsub(plane_p, o), n) / denom
+    if t < 0.0f32 {
+        .None
+    } else {
+        .Some(vadd(o, vscale(d, t)))
+    }
+}
+
+/// One triangle of the beveled-cubie template in unit-cube
+/// space (half extent 0.5): corners, flat normal, kind
+/// (0 main face, 1 bevel edge, 2 corner, 3 gold trim).
+@derive(Copy)
+pub struct BoxTri {
+    pub a: V3,
+    pub b: V3,
+    pub c: V3,
+    pub n: V3,
+    pub kind: u64,
+}
+
+/// Pushes one template triangle.
+priv fn push_tri(mut tris: Vec<BoxTri>, a: V3, b: V3, c: V3, n: V3, kind: u64) {
+    tris.push(BoxTri { a, b, c, n, kind })
+}
+
+/// Pushes a quad (two triangles) given center, tangents and
+/// half extents; winding is counter-clockwise seen from the
+/// normal side (v = n x u makes cross(u, v) = n).
+priv fn push_quad(
+    mut tris: Vec<BoxTri>, center: V3, u: V3, v: V3,
+    hu: f32, hv: f32, n: V3, kind: u64,
+) {
+    let c0: V3 = vadd(center, vadd(vscale(u, -hu), vscale(v, -hv)))
+    let c1: V3 = vadd(center, vadd(vscale(u, hu), vscale(v, -hv)))
+    let c2: V3 = vadd(center, vadd(vscale(u, hu), vscale(v, hv)))
+    let c3: V3 = vadd(center, vadd(vscale(u, -hu), vscale(v, hv)))
+    push_tri(mut tris, c0, c1, c2, n, kind)
+    push_tri(mut tris, c0, c2, c3, n, kind)
+}
+
+/// The six main-face frames as (normal, right) integer axes
+/// indexed by face; up is `glyph_local_dir(normal)`.
+priv fn face_frame(face: u64) -> (V3i, V3i) {
+    if face == 0u64 {
+        (V3i { x: 1, y: 0, z: 0 }, V3i { x: 0, y: 0, z: -1 })
+    } else if face == 1u64 {
+        (V3i { x: -1, y: 0, z: 0 }, V3i { x: 0, y: 0, z: 1 })
+    } else if face == 2u64 {
+        (V3i { x: 0, y: 1, z: 0 }, V3i { x: 1, y: 0, z: 0 })
+    } else if face == 3u64 {
+        (V3i { x: 0, y: -1, z: 0 }, V3i { x: 1, y: 0, z: 0 })
+    } else if face == 4u64 {
+        (V3i { x: 0, y: 0, z: 1 }, V3i { x: 1, y: 0, z: 0 })
+    } else {
+        (V3i { x: 0, y: 0, z: -1 }, V3i { x: -1, y: 0, z: 0 })
+    }
+}
+
+/// Converts an exact vector to float space.
+pub fn v3f(v: V3i) -> V3 {
+    V3 { x: v.x.to_f32(), y: v.y.to_f32(), z: v.z.to_f32() }
+}
+
+/// The beveled unit cubie: 6 main faces (inset by the bevel),
+/// 12 edge bevels, 8 corner facets and a gold trim frame on
+/// each main face. Built fresh per frame (tiny: 92 tris).
+pub fn box_template() -> Vec<BoxTri> {
+    let tris: Vec<BoxTri> = []
+    let half: f32 = 0.5
+    let bevel: f32 = 0.11
+    let hs: f32 = half - bevel
+    // Main faces + trim frames.
+    let face: u64 = 0
+    while face < 6u64 {
+        let (ni, ui_): (V3i, V3i) = face_frame(face)
+        let n: V3 = v3f(ni)
+        let u: V3 = v3f(ui_)
+        let up_i: V3i = glyph_local_dir(ni)
+        let v: V3 = v3f(up_i)
+        let center: V3 = vscale(n, half)
+        push_quad(mut tris, center, u, v, hs, hs, n, 0u64)
+        // Trim: frame between hs and hs - 0.05, lifted a hair.
+        let tcenter: V3 = vscale(n, half + 0.004)
+        let tw: f32 = 0.028
+        let ths: f32 = hs - 0.045
+        push_quad(mut tris, vadd(tcenter, vscale(v, ths + tw * 0.5)), u, v, hs, tw, n, 3u64)
+        push_quad(mut tris, vadd(tcenter, vscale(v, -ths - tw * 0.5)), u, v, hs, tw, n, 3u64)
+        push_quad(mut tris, vadd(tcenter, vscale(u, ths + tw * 0.5)), u, v, tw, hs, n, 3u64)
+        push_quad(mut tris, vadd(tcenter, vscale(u, -ths - tw * 0.5)), u, v, tw, hs, n, 3u64)
+        face += 1u64
+    }
+    // Edge bevels: axis pair (a, b), signs (sa, sb); the quad
+    // runs along the third axis.
+    let pair: u64 = 0
+    while pair < 3u64 {
+        let a: u64 = pair
+        let b: u64 = if pair == 2u64 { 0u64 } else { pair + 1u64 }
+        let cyc: u64 = 3u64 - a - b
+        let sa_i: u64 = 0
+        while sa_i < 2u64 {
+            let sb_i: u64 = 0
+            while sb_i < 2u64 {
+                let sa: f32 = if sa_i == 0u64 { -1.0 } else { 1.0 }
+                let sb: f32 = if sb_i == 0u64 { -1.0 } else { 1.0 }
+                let na: V3 = vaxis(a, sa)
+                let nb: V3 = vaxis(b, sb)
+                let n: V3 = vnorm(vadd(na, nb))
+                let along: V3 = vaxis(cyc, 1.0)
+                let h1: V3 = vadd(vscale(na, half), vscale(nb, hs))
+                let h2: V3 = vadd(vscale(na, hs), vscale(nb, half))
+                let q0: V3 = vadd(h1, vscale(along, -hs))
+                let q1: V3 = vadd(h1, vscale(along, hs))
+                let q2: V3 = vadd(h2, vscale(along, hs))
+                let q3: V3 = vadd(h2, vscale(along, -hs))
+                push_tri(mut tris, q0, q1, q2, n, 1u64)
+                push_tri(mut tris, q0, q2, q3, n, 1u64)
+                sb_i += 1u64
+            }
+            sa_i += 1u64
+        }
+        pair += 1u64
+    }
+    // Corner facets.
+    let sx_i: u64 = 0
+    while sx_i < 2u64 {
+        let sy_i: u64 = 0
+        while sy_i < 2u64 {
+            let sz_i: u64 = 0
+            while sz_i < 2u64 {
+                let sx: f32 = if sx_i == 0u64 { -1.0 } else { 1.0 }
+                let sy: f32 = if sy_i == 0u64 { -1.0 } else { 1.0 }
+                let sz: f32 = if sz_i == 0u64 { -1.0 } else { 1.0 }
+                let p1: V3 = V3 { x: sx * half, y: sy * hs, z: sz * hs }
+                let p2: V3 = V3 { x: sx * hs, y: sy * half, z: sz * hs }
+                let p3: V3 = V3 { x: sx * hs, y: sy * hs, z: sz * half }
+                let n: V3 = vnorm(V3 { x: sx, y: sy, z: sz })
+                push_tri(mut tris, p1, p2, p3, n, 2u64)
+                sz_i += 1u64
+            }
+            sy_i += 1u64
+        }
+        sx_i += 1u64
+    }
+    tris
+}

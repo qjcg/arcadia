@@ -1,0 +1,647 @@
+// Game state, input handling and HUD drawing for the
+// ui.web Surface. The model (model.blood) is the law; this
+// layer owns the camera, drag/twist gestures, animation
+// bookkeeping, undo history, timer stamps from input
+// events, and the HUD. Twist commits from drags animate
+// from the pointer angle; button/key twists with no event
+// timestamp snap (the renderer's extra-rotation tail is
+// already at rest) — state is always exact either way.
+namespace swords
+
+/// Messages between the draw tree and `on_game`.
+@derive(Copy)
+pub enum Msg {
+    Start,
+    Tick,
+    PointerDown { x: f32, y: f32, w: f32, h: f32, t: u64 },
+    PointerMove { x: f32, y: f32, w: f32, h: f32, t: u64 },
+    PointerUp { x: f32, y: f32, w: f32, h: f32, t: u64 },
+    Wheel { dy: f32 },
+    Key { k: ui.KeyIn, t: u64 },
+    Undo,
+    Hint,
+    Reset,
+    NewSeal,
+    Next,
+    Level(u64),
+    ToggleHelp,
+}
+
+/// An in-flight pointer gesture: orbit (mode 1) or face
+/// twist (mode 2, axis/layer locked once the drag passes
+/// the dead-zone).
+pub struct DragState {
+    pub mode: u64,
+    pub last_x: f32,
+    pub last_y: f32,
+    pub hit_ix: u64,
+    pub hit_n: V3,
+    pub hit_point: V3,
+    pub axis: u64,
+    pub layer: u64,
+    pub locked: bool,
+    pub ang: f32,
+}
+
+/// No gesture.
+pub fn drag_none() -> DragState {
+    DragState {
+        mode: 0u64, last_x: 0.0, last_y: 0.0, hit_ix: 0u64,
+        hit_n: V3 { x: 0.0, y: 0.0, z: 1.0 },
+        hit_point: V3 { x: 0.0, y: 0.0, z: 0.0 },
+        axis: 0u64, layer: 0u64, locked: false, ang: 0.0,
+    }
+}
+
+/// A twist animation tail: the layer renders rotated by
+/// `from_extra` decaying to zero over `dur_ns`.
+@derive(Copy)
+pub struct AnimState {
+    pub active: bool,
+    pub axis: u64,
+    pub layer: u64,
+    pub from_extra: f32,
+    pub start_ns: u64,
+    pub dur_ns: u64,
+}
+
+/// No animation.
+pub fn anim_none() -> AnimState {
+    AnimState {
+        active: false, axis: 0u64, layer: 0u64,
+        from_extra: 0.0, start_ns: 0u64, dur_ns: 0u64,
+    }
+}
+
+/// The whole game state behind the Surface.
+pub struct Game {
+    pub model: Model,
+    pub level_ix: u64,
+    pub level_seed: u64,
+    pub level_name: str,
+    pub level_numeral: str,
+    pub level_par: u64,
+    pub cam_yaw: f32,
+    pub cam_pitch: f32,
+    pub cam_dist: f32,
+    pub drag: DragState,
+    pub anim: AnimState,
+    pub history: Vec<Move>,
+    pub moves: u64,
+    pub hints_used: u64,
+    pub started_ns: u64,
+    pub solved_ns: u64,
+    pub won: bool,
+    pub show_help: bool,
+    pub tick_armed: bool,
+    pub status: str,
+}
+
+/// Camera distance that frames a cube of `size`.
+pub fn default_dist(size: u64) -> f32 {
+    size.to_f32() * 2.6 + 2.4
+}
+
+/// The layer index of cubie `c` along `axis`.
+priv fn layer_of(size: u64, c: Cubie, axis: u64) -> u64 {
+    ((coord(c.pos, axis) + (size.to_i64() - 1i64)) / 2i64).to_u64()
+}
+
+/// Loads level `ix` (seed 0 = the level's own seed).
+pub fn load_level(mut s: Game, ix: u64, seed: u64) {
+    let levels: Vec<Level> = level_list()
+    let lv: Level = levels[ix].clone()
+    let use_seed: u64 = if seed == 0u64 { lv.seed } else { seed }
+    let (m, _mv): (Model, Vec<Move>) =
+        scrambled(lv.size, use_seed, lv.scramble_len)
+    s.model = m
+    s.level_ix = ix
+    s.level_seed = use_seed
+    s.level_name = lv.name.clone()
+    s.level_numeral = lv.numeral.clone()
+    s.level_par = lv.par
+    s.cam_yaw = 0.62
+    s.cam_pitch = 0.45
+    s.cam_dist = default_dist(lv.size)
+    s.drag = drag_none()
+    s.anim = anim_none()
+    s.history = []
+    s.moves = 0u64
+    s.hints_used = 0u64
+    s.started_ns = 0u64
+    s.solved_ns = 0u64
+    s.won = false
+    s.show_help = false
+    s.status = "Align every blade to the crown"
+}
+
+/// A fresh game on level `ix`.
+pub fn new_game(ix: u64) -> Game {
+    let g: Game = Game {
+        model: new_model(3),
+        level_ix: 0u64, level_seed: 0u64,
+        level_name: "", level_numeral: "", level_par: 0u64,
+        cam_yaw: 0.62, cam_pitch: 0.45, cam_dist: 10.0,
+        drag: drag_none(), anim: anim_none(),
+        history: [], moves: 0u64, hints_used: 0u64,
+        started_ns: 0u64, solved_ns: 0u64, won: false,
+        show_help: false, tick_armed: false, status: "",
+    }
+    load_level(mut g, ix, 0u64)
+    g
+}
+
+/// Whether a twist animation is still running at time `t`.
+/// A zero start means the committing event carried no
+/// timestamp (headless steps): never block input on it.
+priv fn anim_running(s: Game, t: u64) -> bool {
+    if !s.anim.active || s.anim.start_ns == 0u64 {
+        return false
+    }
+    if t <= s.anim.start_ns {
+        return true
+    }
+    (t - s.anim.start_ns) < s.anim.dur_ns
+}
+
+/// Applies a twist to the model, records history/timers,
+/// and starts the render tail from `from_extra`.
+priv fn commit_twist(mut s: Game, mv: Move, t: u64, from_extra: f32) {
+    twist(mut s.model, mv)
+    s.history.push(mv)
+    s.moves += 1u64
+    if s.started_ns == 0u64 && t > 0u64 {
+        s.started_ns = t
+    }
+    let frac: f32 = clampf(1.0 - from_extra.abs() / 1.5707963, 0.3, 1.0)
+    s.anim = AnimState {
+        active: true,
+        axis: mv.axis,
+        layer: mv.layer,
+        from_extra,
+        start_ns: t,
+        dur_ns: (320000000.0 * frac).to_u64(),
+    }
+    s.drag = drag_none()
+    if solved(s.model) {
+        if !s.won {
+            s.won = true
+            s.solved_ns = t
+            s.status = "The seal is broken!"
+        }
+    } else if s.won {
+        s.won = false
+        s.solved_ns = 0u64
+        s.status = "The seal reforms..."
+    }
+}
+
+// The 60 fps tick chain is armed inline at the end of
+// `on_game` (the framework wakes the surface at each armed
+// deadline; `Tick` re-arms): a helper taking `cmds` by
+// `mut` leaves the caller's place moved-out.
+
+/// Gives the greedy hint: applies the oracle's twist with
+/// a full sweep animation (or notes there is nothing to do).
+priv fn give_hint(mut s: Game) {
+    s.anim = anim_none()
+    match hint(s.model) {
+        .Some(mv) => {
+            s.hints_used += 1u64
+            let from_extra: f32 = 0.0 - mv.dir.to_f32() * 1.5707963
+            commit_twist(mut s, mv, 0u64, from_extra)
+            if !s.won {
+                s.status = "Oracle: ${move_code(mv)}"
+            }
+        }
+        .None => {
+            s.status = "Every blade already points true"
+        }
+    }
+}
+
+/// Undoes the last twist (interrupt­ing any animation).
+priv fn undo_twist(mut s: Game) {
+    s.anim = anim_none()
+    let n: u64 = s.history.len()
+    if n > 0u64 {
+        let mv: Move = s.history[n - 1u64]
+        twist(mut s.model, inverse(mv))
+        s.history = s.history.slice(0u64, n - 1u64)
+        if s.moves > 0u64 {
+            s.moves -= 1u64
+        }
+        if !solved(s.model) {
+            s.won = false
+            s.solved_ns = 0u64
+        }
+        s.status = "Undone"
+    }
+}
+
+/// The Surface update handler.
+pub fn on_game(
+    mut s: Game, move msg: Msg, move cmds: ui.Cmds<Msg>,
+) -> ui.Cmds<Msg> {
+    match move msg {
+        .Start => {}
+        .Tick => {
+            s.tick_armed = false
+        }
+        .PointerDown { x, y, w, h, t } => {
+            cmds.focus(ui.key("root").child("scene0"))
+            if !anim_running(s, t) {
+                s.anim = anim_none()
+                let center: V3 = V3 { x: 0.0, y: bob_y(t_sec(ui.Time { ns: t })), z: 0.0 }
+                let cam: Cam = Cam { yaw: s.cam_yaw, pitch: s.cam_pitch, dist: s.cam_dist }
+                let f: Frame = make_frame(cam, center, w, h)
+                match pick(s.model, f, x, y, center) {
+                    .Some(hit) => {
+                        s.drag = DragState {
+                            mode: 2u64, last_x: x, last_y: y,
+                            hit_ix: hit.ix, hit_n: hit.n_world,
+                            hit_point: hit.point,
+                            axis: 0u64, layer: 0u64,
+                            locked: false, ang: 0.0,
+                        }
+                    }
+                    .None => {
+                        s.drag = drag_none()
+                        s.drag.mode = 1u64
+                        s.drag.last_x = x
+                        s.drag.last_y = y
+                    }
+                }
+            }
+        }
+        .PointerMove { x, y, w, h, t } => {
+            if s.drag.mode == 1u64 {
+                let dx: f32 = x - s.drag.last_x
+                let dy: f32 = y - s.drag.last_y
+                s.cam_yaw -= dx * 0.0052
+                s.cam_pitch = clampf(s.cam_pitch + dy * 0.0052, -0.35, 1.25)
+                s.drag.last_x = x
+                s.drag.last_y = y
+            } else if s.drag.mode == 2u64 {
+                let center: V3 = V3 { x: 0.0, y: bob_y(t_sec(ui.Time { ns: t })), z: 0.0 }
+                let cam: Cam = Cam { yaw: s.cam_yaw, pitch: s.cam_pitch, dist: s.cam_dist }
+                let f: Frame = make_frame(cam, center, w, h)
+                let (o, d): (V3, V3) = ray_for(f, x, y)
+                match plane_hit(o, d, s.drag.hit_point, s.drag.hit_n) {
+                    .Some(p) => {
+                        if !s.drag.locked {
+                            let delta: V3 = vsub(p, s.drag.hit_point)
+                            if vlen(delta) > 0.14f32 {
+                                let axis: u64 = drag_twist_axis(s.drag.hit_n, delta)
+                                s.drag.axis = axis
+                                s.drag.layer = layer_of(
+                                    s.model.size,
+                                    s.model.cubies[s.drag.hit_ix],
+                                    axis,
+                                )
+                                s.drag.locked = true
+                            }
+                        }
+                        if s.drag.locked {
+                            s.drag.ang = clampf(
+                                signed_angle_about(
+                                    s.drag.axis, center, s.drag.hit_point, p,
+                                ),
+                                -1.85, 1.85,
+                            )
+                        }
+                    }
+                    .None => {}
+                }
+                s.drag.last_x = x
+                s.drag.last_y = y
+            }
+        }
+        .PointerUp { x: _, y: _, w: _, h: _, t } => {
+            if s.drag.mode == 2u64 && s.drag.locked {
+                if s.drag.ang > 0.61f32 || s.drag.ang < -0.61f32 {
+                    let dir: i64 = if s.drag.ang > 0.0f32 { 1i64 } else { -1i64 }
+                    let mv: Move = Move {
+                        axis: s.drag.axis, layer: s.drag.layer, dir,
+                    }
+                    let from_extra: f32 = s.drag.ang - dir.to_f32() * 1.5707963
+                    commit_twist(mut s, mv, t, from_extra)
+                } else {
+                    s.anim = AnimState {
+                        active: true,
+                        axis: s.drag.axis,
+                        layer: s.drag.layer,
+                        from_extra: s.drag.ang,
+                        start_ns: t,
+                        dur_ns: 160000000u64,
+                    }
+                    s.drag = drag_none()
+                }
+            } else {
+                s.drag = drag_none()
+            }
+        }
+        .Wheel { dy } => {
+            let min_d: f32 = s.model.size.to_f32() * 2.0 + 3.0
+            s.cam_dist = clampf(s.cam_dist * (dy * 0.0011).exp(), min_d, 30.0)
+        }
+        .Key { k, t: _t } => {
+            match k {
+                .Char { ch } => {
+                    if ch == 104u32 {
+                        give_hint(mut s)
+                    } else if ch == 117u32 {
+                        undo_twist(mut s)
+                    } else if ch == 114u32 {
+                        let ix: u64 = s.level_ix
+                        let sd: u64 = s.level_seed
+                        load_level(mut s, ix, sd)
+                        s.status = "Seal reset"
+                    } else if ch == 110u32 {
+                        let ix: u64 = (s.level_ix + 1u64) % 4u64
+                        load_level(mut s, ix, 0u64)
+                    } else if ch == 63u32 {
+                        s.show_help = !s.show_help
+                    } else if ch == 43u32 || ch == 61u32 {
+                        let min_d: f32 = s.model.size.to_f32() * 2.0 + 3.0
+                        let nd: f32 = s.cam_dist * 0.88
+                        s.cam_dist = if nd < min_d { min_d } else { nd }
+                    } else if ch == 45u32 {
+                        let nd2: f32 = s.cam_dist * 1.14
+                        s.cam_dist = if nd2 > 30.0f32 { 30.0 } else { nd2 }
+                    }
+                }
+                .Left => {
+                    s.cam_yaw += 0.28
+                }
+                .Right => {
+                    s.cam_yaw -= 0.28
+                }
+                .Up => {
+                    s.cam_pitch = clampf(s.cam_pitch + 0.18, -0.35, 1.25)
+                }
+                .Down => {
+                    s.cam_pitch = clampf(s.cam_pitch - 0.18, -0.35, 1.25)
+                }
+                .Escape => {
+                    s.show_help = false
+                }
+                .Enter => {
+                    if s.won {
+                        let ix: u64 = (s.level_ix + 1u64) % 4u64
+                        load_level(mut s, ix, 0u64)
+                    }
+                }
+                _ => {}
+            }
+        }
+        .Undo => {
+            undo_twist(mut s)
+        }
+        .Hint => {
+            give_hint(mut s)
+        }
+        .Reset => {
+            let ix: u64 = s.level_ix
+            let sd: u64 = s.level_seed
+            load_level(mut s, ix, sd)
+            s.status = "Seal reset"
+        }
+        .NewSeal => {
+            let ix: u64 = s.level_ix
+            let sd: u64 = s.level_seed + (s.moves + 1u64) * 7919u64
+                + s.hints_used * 131u64 + 17u64
+            load_level(mut s, ix, sd)
+            s.status = "A new seal is cast"
+        }
+        .Next => {
+            let ix: u64 = (s.level_ix + 1u64) % 4u64
+            load_level(mut s, ix, 0u64)
+        }
+        .Level(ix) => {
+            load_level(mut s, ix, 0u64)
+        }
+        .ToggleHelp => {
+            s.show_help = !s.show_help
+        }
+    }
+    if !s.tick_armed {
+        cmds.after(std.time.Duration { ns: 16000000i64 }, .Tick)
+        s.tick_armed = true
+    }
+    move cmds
+}
+
+/// Maps raw Surface input to game messages. Pointer motion
+/// always forwards (drag tracking lives in `on_game`);
+/// buttons claim their own presses before they reach here.
+priv fn input_to_reply(ev: ui.InputEvent) -> ui.Reply<Msg> {
+    match ev.kind {
+        .Down { button: _, clicks: _ } => .Send(.PointerDown {
+            x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, t: ev.time_ns,
+        }),
+        .Move => .Send(.PointerMove {
+            x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, t: ev.time_ns,
+        }),
+        .Up { button: _ } => .Send(.PointerUp {
+            x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, t: ev.time_ns,
+        }),
+        .Cancel => .Send(.PointerUp {
+            x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, t: ev.time_ns,
+        }),
+        .Wheel { dx: _, dy, precise: _ } => .Send(.Wheel { dy }),
+        .Key { key, repeat: _ } => .Send(.Key { k: key, t: ev.time_ns }),
+        _ => .Pass,
+    }
+}
+
+/// Formats an elapsed span as `M:SS`.
+priv fn fmt_time(from_ns: u64, to_ns: u64) -> str {
+    let total: u64 = elapsed_sec(from_ns, to_ns).to_u64()
+    let mins: u64 = total / 60u64
+    let secs: u64 = total % 60u64
+    if secs < 10u64 {
+        "${mins}:0${secs}"
+    } else {
+        "${mins}:${secs}"
+    }
+}
+
+/// One stacked scene leaf (slice `part` of the scene).
+priv fn scene_leaf(mut v: ui.View<Msg>, part: u64, s: Game, vp: ui.Size) {
+    v.canvas("scene${part}", vp, { mut c, t => paint_part(s, mut c, t, vp.w, vp.h, part) })
+}
+
+/// The top-level draw: full-window canvas scene under a
+/// HUD column (title/stats, level chips, action buttons),
+/// with win and help panels as stack overlays. Input is
+/// claimed at the root like bmacs-gui's draw.
+pub fn draw_game(s: Game, mut v: ui.View<Msg>) {
+    let vp: ui.Size = v.vp()
+    let gold: ui.Color = ui.Color.srgb(232u8, 196u8, 110u8, 1.0)
+    let bone: ui.Color = ui.Color.srgb(226u8, 226u8, 220u8, 1.0)
+    let muted: ui.Color = ui.Color.srgb(148u8, 158u8, 176u8, 1.0)
+    let root_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(6u8, 8u8, 14u8, 1.0)),
+    })
+    let title_style = v.style(ui.Style {
+        font: ui.Font {
+            face: ui.FACE_BOLD, size_pt: 27.0, letter_spacing: 7.0,
+        },
+        color: .Some(gold),
+    })
+    let sub_style = v.style(ui.Style {
+        font: ui.Font {
+            face: ui.FACE_REGULAR, size_pt: 11.5, letter_spacing: 1.2,
+        },
+        color: .Some(muted),
+    })
+    let stat_style = v.style(ui.Style {
+        font: ui.Font { face: ui.FACE_TABULAR_MONO, size_pt: 12.0 },
+        color: .Some(bone),
+    })
+    let btn_style = v.style(ui.Style {
+        font: ui.Font { face: ui.FACE_BOLD, size_pt: 11.5 },
+        color: .Some(bone),
+        bg: .Some(ui.Color.srgb(26u8, 30u8, 44u8, 0.92)),
+        hover_bg: .Some(ui.Color.srgb(42u8, 48u8, 68u8, 0.95)),
+        pressed_bg: .Some(ui.Color.srgb(52u8, 58u8, 80u8, 1.0)),
+        border_w: 1.0,
+        border: .Some(ui.Color.srgb(150u8, 128u8, 74u8, 0.65)),
+        radius: 7.0,
+        pad: ui.Insets.xy(26.0, 8.0),
+    })
+    let btn_gold = v.style(ui.Style {
+        font: ui.Font { face: ui.FACE_BOLD, size_pt: 12.5 },
+        color: .Some(ui.Color.srgb(38u8, 30u8, 12u8, 1.0)),
+        bg: .Some(ui.Color.srgb(222u8, 186u8, 96u8, 0.96)),
+        hover_bg: .Some(ui.Color.srgb(242u8, 210u8, 128u8, 1.0)),
+        pressed_bg: .Some(ui.Color.srgb(202u8, 164u8, 76u8, 1.0)),
+        border_w: 1.0,
+        border: .Some(ui.Color.srgb(255u8, 226u8, 150u8, 0.9)),
+        radius: 7.0,
+        pad: ui.Insets.xy(26.0, 8.0),
+    })
+    let panel_style = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(9u8, 11u8, 19u8, 0.9)),
+        border_w: 1.0,
+        border: .Some(ui.Color.srgb(216u8, 178u8, 92u8, 0.75)),
+        radius: 12.0,
+        pad: ui.Insets.xy(26.0, 22.0),
+    })
+    let total: u64 = facelet_total(s.model)
+    let aligned: u64 = total - errors(s.model)
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
+        // Stacked canvas leaves: one leaf buffers 128 triangles,
+        // the scene needs thousands — each leaf paints its slice.
+        let parts: u64 = part_count(s.model.size)
+        let pi: u64 = 0
+        while pi < parts {
+            scene_leaf(mut v, pi, s, vp)
+            pi += 1u64
+        }
+        v.col("hud", ui.Box {
+            w: .Fill, h: .Fill, pad: ui.Insets.xy(18.0, 13.0), gap: 8.0,
+        }) { mut v =>
+            v.row("top", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.col("title", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    v.text("t1", "SWORDS", title_style)
+                    v.text(
+                        "t2",
+                        "${s.level_numeral} · ${s.level_name} — align every blade to the crown",
+                        sub_style,
+                    )
+                    v.text(
+                        "s1",
+                        "MOVES ${s.moves} · BLADES ${aligned}/${total} · PAR ${s.level_par}",
+                        stat_style,
+                    )
+                }
+                v.col("sp1", ui.Box { w: .Fill, h: .Fixed(1.0) }) { mut v =>
+                    v.text("sp1t", " ", sub_style)
+                }
+            }
+            v.col("mid", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.text("midt", " ", sub_style)
+            }
+            v.row("levels", ui.Box {
+                w: .Fill, h: .Hug, justify: .Center, gap: 8.0,
+            }) { mut v =>
+                let li: u64 = 0
+                while li < 4u64 {
+                    let lv: Level = level_list()[li].clone()
+                    let lbl: str = "${lv.numeral} · ${lv.name}"
+                    if li == s.level_ix {
+                        v.button_styled("chip${li}", lbl, btn_gold, .Level(li))
+                    } else {
+                        v.button_styled("chip${li}", lbl, btn_style, .Level(li))
+                    }
+                    li += 1u64
+                }
+            }
+            v.row("actions", ui.Box { w: .Fill, h: .Hug, align: .End, gap: 8.0 }) { mut v =>
+                v.button_styled("bUndo", "Undo", btn_style, .Undo)
+                v.button_styled("bHint", "Oracle", btn_gold, .Hint)
+                v.button_styled("bReset", "Reset", btn_style, .Reset)
+                v.button_styled("bNew", "New Seal", btn_style, .NewSeal)
+                v.col("statuswrap", ui.Box {
+                    w: .Fill, h: .Hug, align: .Center,
+                }) { mut v =>
+                    v.text("status", s.status.clone(), sub_style)
+                }
+                v.button_styled("bHelp", "?", btn_style, .ToggleHelp)
+            }
+            // Pointer events hit-test to this column (it covers the
+            // window over the canvas leaves), so the raw handler
+            // lives here and on the stack — a handler registered
+            // outside the stack sees no pointer events at all.
+            v.on_input({ move ev => input_to_reply(ev) })
+        }
+        v.on_input({ move ev => input_to_reply(ev) })
+        if s.won {
+            v.col("winwrap", ui.Box {
+                w: .Fill, h: .Fill, align: .Center, justify: .Center,
+            }) { mut v =>
+                v.col("winpanel", ui.Box {
+                    w: .Fixed(400.0), h: .Hug, style: panel_style,
+                    align: .Center, gap: 8.0,
+                }) { mut v =>
+                    v.text("w1", "THE SEAL IS BROKEN", title_style)
+                    v.text(
+                        "w2",
+                        "${s.moves} moves · par ${s.level_par} · oracle ${s.hints_used}",
+                        stat_style,
+                    )
+                    if s.started_ns > 0u64 && s.solved_ns > 0u64 {
+                        v.text(
+                            "w3",
+                            "time ${fmt_time(s.started_ns, s.solved_ns)}",
+                            stat_style,
+                        )
+                    }
+                    v.row("wbtns", ui.Box { h: .Hug, gap: 10.0 }) { mut v =>
+                        v.button_styled("wNext", "Next Seal", btn_gold, .Next)
+                        v.button_styled("wReplay", "Replay", btn_style, .Reset)
+                    }
+                }
+            }
+        }
+        if s.show_help {
+            v.col("helpwrap", ui.Box {
+                w: .Fill, h: .Fill, align: .Center, justify: .Center,
+            }) { mut v =>
+                v.col("helppanel", ui.Box {
+                    w: .Fixed(520.0), h: .Hug, style: panel_style,
+                    align: .Start, gap: 5.0,
+                }) { mut v =>
+                    v.text("h0", "HOW TO PLAY", title_style)
+                    v.text("h1", "Drag a sword face to twist its layer; drag empty space to orbit; scroll to zoom.", sub_style)
+                    v.text("h2", "Every blade must point to the crown: up on the sides, to the back on top, to the front below.", sub_style)
+                    v.text("h3", "Bright gold blades point true. Bronze blades point wrong.", sub_style)
+                    v.text("h4", "Keys: H oracle · U undo · R reset · N next seal · arrows orbit · + / - zoom · Enter next", sub_style)
+                    v.text("h5", "The Oracle suggests the twist that most improves the seal within two turns.", sub_style)
+                }
+            }
+        }
+    }
+}

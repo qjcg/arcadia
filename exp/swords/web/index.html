@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SWORDS — a 3D puzzle of blades</title>
+<style>
+  * { box-sizing:border-box }
+  :root { color-scheme:dark; font:15px/1.5 system-ui,sans-serif; color:#e6e2d4; background:#05070d }
+  body { margin:0; padding:12px 16px; display:grid; gap:8px; min-height:100svh; align-content:start }
+  header { display:flex; gap:14px; align-items:baseline; flex-wrap:wrap }
+  h1 { font-size:17px; font-weight:700; letter-spacing:.35em; color:#e8c46e; margin:0 }
+  #status { color:#9aa3b5; font-size:13px }
+  #surface { position:relative; height:calc(100svh - 118px); min-height:340px; overflow:hidden;
+    border-radius:12px; outline:1px solid #ffffff1f; background:#070a12; user-select:none;
+    touch-action:none; cursor:grab }
+  #surface:active { cursor:grabbing }
+  canvas,#access,#access-overlay,:is(#access,#access-overlay) button { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+  :is(#access,#access-overlay) input { position:absolute; top:0; left:0; pointer-events:auto; user-select:text; touch-action:auto;
+    background:transparent; border:0; padding:0 10px; font:13px system-ui; color:#efeff1; caret-color:#e8c46e;
+    border-radius:6px; min-width:0; box-sizing:border-box; outline:none }
+  :is(#access,#access-overlay) button { background:none; padding:0; border:none; border-radius:6px; color:white }
+  p.hint { margin:0; color:#9aa3b5; font-size:13px }
+  kbd { border:1px solid #3a4152; border-radius:4px; padding:0 5px; font:12px system-ui; color:#e6e2d4 }
+  #error { color:#ff9d8a }
+</style>
+<header>
+  <h1>SWORDS</h1>
+  <span id="status">Casting the seal…</span>
+</header>
+<div id="surface" role="group" aria-label="Swords 3D puzzle — drag a face to twist its layer">
+  <canvas id="back" aria-hidden="true"></canvas>
+  <canvas id="labels" aria-hidden="true"></canvas>
+  <div id="access"></div>
+</div>
+<p class="hint">Drag a face to twist · drag space to orbit · scroll to zoom ·
+<kbd>H</kbd> oracle · <kbd>U</kbd> undo · <kbd>R</kbd> reset · <kbd>N</kbd> next seal · <kbd>?</kbd> help</p>
+<p id="error" role="alert" hidden></p>
+<script type="module" src="glue.js"></script>
+<script type="module" src="js/host.js"></script>
+</html>

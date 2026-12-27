@@ -20,14 +20,14 @@ priv fn undo_all(mut m: Model, moves: Vec<Move>) {
 /// reliably align more blades, but pure descent can stall
 /// in local minima near the crown.
 priv fn hint_progress(mut m: Model, steps: u64) -> (u64, u64) {
-    let start: u64 = errors(m.clone())
+    let start: u64 = errors(m)
     let n: u64 = 0
     while n < steps {
-        match hint(m.clone()) {
+        match hint(m) {
             .Some(mv) => twist(mut m, mv),
             .None => break,
         }
-        if solved(m.clone()) {
+        if solved(m) {
             break
         }
         n += 1u64
@@ -44,17 +44,17 @@ priv fn level_start_errors(size: u64, seed: u64, len: u64) -> u64 {
 
 test "new_model solved counts per size" {
     let m2: Model = new_model(2)
-    assert solved(m2.clone())
-    assert errors(m2.clone()) == 0u64
-    assert facelet_total(m2.clone()) == 24u64
+    assert solved(m2)
+    assert errors(m2) == 0u64
+    assert facelet_total(m2) == 24u64
     assert all_home(m2)
     let m3: Model = new_model(3)
-    assert solved(m3.clone())
-    assert facelet_total(m3.clone()) == 54u64
+    assert solved(m3)
+    assert facelet_total(m3) == 54u64
     assert all_home(m3)
     let m4: Model = new_model(4)
-    assert solved(m4.clone())
-    assert facelet_total(m4.clone()) == 96u64
+    assert solved(m4)
+    assert facelet_total(m4) == 96u64
     assert all_home(m4)
 }
 
@@ -89,7 +89,7 @@ test "front layer twist hand oracle: 21 mispointed swords" {
     // the side faces, pointing -x instead of the crown -z.
     let m: Model = new_model(3)
     twist(mut m, Move { axis: 2, layer: 2, dir: 1i64 })
-    assert errors(m.clone()) == 21u64
+    assert errors(m) == 21u64
     // The front-center cubie (id 22) now points its front
     // sword to -x.
     let c: Cubie = m.cubies[22]
@@ -107,31 +107,33 @@ test "four identical twists return home" {
         twist(mut m, mv)
         i += 1u64
     }
-    assert all_home(m.clone())
+    assert all_home(m)
     assert solved(m)
 }
 
 test "twist then inverse restores errors" {
     let (m, _scr): (Model, Vec<Move>) = scrambled(3, 99, 10)
-    let before: u64 = errors(m.clone())
+    let before: u64 = errors(m)
     let mv: Move = Move { axis: 0, layer: 1, dir: 1i64 }
     twist(mut m, mv)
     twist(mut m, inverse(mv))
     assert errors(m) == before
 }
 
+/// One scramble/undo round-trip at `size`, with asserts
+/// the linter can see run unconditionally.
+priv fn assert_undo_scramble(size: u64) {
+    let (m, moves): (Model, Vec<Move>) = scrambled(size, 424242, 12)
+    assert !solved(m)
+    undo_all(mut m, moves)
+    assert all_home(m)
+    assert solved(m)
+}
+
 test "scrambles undo to the solved cube" {
-    let sizes: Vec<u64> = [2, 3, 4]
-    let si: u64 = 0
-    while si < sizes.len() {
-        let (m, moves): (Model, Vec<Move>) =
-            scrambled(sizes[si], 424242, 12)
-        assert !solved(m.clone())
-        undo_all(mut m, moves)
-        assert all_home(m.clone())
-        assert solved(m)
-        si += 1u64
-    }
+    assert_undo_scramble(2)
+    assert_undo_scramble(3)
+    assert_undo_scramble(4)
 }
 
 test "scramble generation is deterministic and well-formed" {
@@ -191,7 +193,7 @@ test "hint nudge is legal and improves fresh scrambles" {
     while i < cases.len() {
         let (size, seed, len): (u64, u64, u64) = cases[i]
         let (m, _s): (Model, Vec<Move>) = scrambled(size, seed, len)
-        match hint(m.clone()) {
+        match hint(m) {
             .Some(mv) => {
                 assert mv.axis < 3u64
                 assert mv.layer < size
@@ -199,7 +201,7 @@ test "hint nudge is legal and improves fresh scrambles" {
             }
             .None => assert false,
         }
-        let (start, after): (u64, u64) = hint_progress(m, 5u64)
+        let (start, after): (u64, u64) = hint_progress(mut m, 5u64)
         assert after < start
         i += 1u64
     }
@@ -223,7 +225,7 @@ test "levels are well-formed with pinned starting errors" {
         let lv: Level = levels[i].clone()
         let (m, _s): (Model, Vec<Move>) =
             scrambled(lv.size, lv.seed, lv.scramble_len)
-        assert !solved(m.clone())
+        assert !solved(m)
         i += 1u64
     }
 }

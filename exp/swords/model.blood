@@ -355,6 +355,7 @@ pub fn hint(m: Model) -> Option<Move> {
 /// PRNG state for scramble generation: a 31-bit LCG with
 /// glibc constants. The modulus keeps every product inside
 /// i64/u64, so sequences are identical on every platform.
+@derive(Copy)
 pub struct Rng {
     pub s: u64,
 }
@@ -417,7 +418,7 @@ pub fn scramble_moves(size: u64, seed: u64, len: u64) -> Vec<Move> {
 pub fn scrambled(size: u64, seed: u64, len: u64) -> (Model, Vec<Move>) {
     let moves: Vec<Move> = scramble_moves(size, seed, len)
     let m: Model = new_model(size)
-    apply_seq(mut m, moves.clone())
+    apply_seq(mut m, moves)
     (m, moves)
 }
 

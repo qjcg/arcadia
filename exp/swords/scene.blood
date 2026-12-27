@@ -1,0 +1,745 @@
+// Scene building and painting: layered painter's-algorithm
+// rendering of the whole tableau (sky, stars, glow, rune
+// ground, light shaft, rune rings, the sword cube, embers,
+// shockwave, vignette) as a flat ordered item list, sliced
+// across stacked canvas leaves (one leaf buffers at most
+// 128 triangles, so `paint_part` replays the same pure
+// build per slice and emits only its window). Everything
+// animated is a pure function of frame time, so the picture
+// is identical at any frame rate and in headless tests.
+namespace swords
+
+/// Frame time in seconds, wrapped hourly to keep f32
+/// precision at any monotonic-clock magnitude.
+pub fn t_sec(t: ui.Time) -> f32 {
+    ((t.ns / 1000000u64) % 3600000u64).to_f32() * 0.001
+}
+
+/// The cube's gentle idle bob at time `tt` (seconds).
+pub fn bob_y(tt: f32) -> f32 {
+    (tt * 0.85).sin() * 0.07
+}
+
+/// Seconds between two nanosecond timestamps (never negative).
+pub fn elapsed_sec(from_ns: u64, to_ns: u64) -> f32 {
+    if to_ns <= from_ns {
+        0.0
+    } else {
+        (to_ns - from_ns).to_f32() / 1000000000.0
+    }
+}
+
+/// Ease-in-out cubic: slow, fast, slow — ends with a settle.
+pub fn ease_in_out(p: f32) -> f32 {
+    if p < 0.5f32 {
+        4.0 * p * p * p
+    } else {
+        let q: f32 = -2.0 * p + 2.0
+        1.0 - q * q * q * 0.5
+    }
+}
+
+/// The extra layer rotation to render right now: a drag
+/// preview angle, or the tail of a commit/revert animation
+/// (from_extra decaying to 0). Returns (axis, layer, angle).
+pub fn extra_rotation(s: Game, t: ui.Time) -> (u64, u64, f32) {
+    if s.anim.active {
+        let span: u64 = if s.anim.dur_ns == 0u64 { 1u64 } else { s.anim.dur_ns }
+        let p: f32 = clampf(elapsed_sec(s.anim.start_ns, t.ns) * 1000000000.0 / span.to_f32(), 0.0, 1.0)
+        return (s.anim.axis, s.anim.layer, s.anim.from_extra * (1.0 - ease_in_out(p)))
+    }
+    if s.drag.mode == 2u64 && s.drag.locked {
+        return (s.drag.axis, s.drag.layer, s.drag.ang)
+    }
+    (0u64, 0u64, 0.0)
+}
+
+/// One shaded world triangle (cubie faces/glyphs before paint order).
+@derive(Copy)
+pub struct RTri {
+    pub a: V3,
+    pub b: V3,
+    pub c: V3,
+    pub ia: ui.Color,
+    pub ib: ui.Color,
+    pub ic: ui.Color,
+    pub depth: f32,
+}
+
+/// One paintable item in scene order: either a world-space
+/// triangle (projected at emit) or a screen-space one
+/// (sky, stars, glow, vignette — already canvas points).
+@derive(Copy)
+pub struct Item {
+    pub a: V3,
+    pub b: V3,
+    pub c: V3,
+    pub pa: ui.canvas.Pt,
+    pub pb: ui.canvas.Pt,
+    pub pc: ui.canvas.Pt,
+    pub ia: ui.Color,
+    pub ib: ui.Color,
+    pub ic: ui.Color,
+    pub screen: bool,
+}
+
+/// A ranged item sink: counts every item the build emits
+/// but only stores the window [lo, hi) for this leaf, so
+/// stacked leaves share one deterministic build.
+pub struct Sink {
+    pub lo: u64,
+    pub hi: u64,
+    pub ix: u64,
+    pub items: Vec<Item>,
+}
+
+/// Offers one item to the sink window.
+priv fn push_item(mut sk: Sink, it: Item) {
+    if sk.ix >= sk.lo && sk.ix < sk.hi {
+        sk.items.push(it)
+    }
+    sk.ix += 1u64
+}
+
+/// Offers a world triangle to the sink.
+priv fn push_world(
+    mut sk: Sink, a: V3, b: V3, c: V3,
+    ia: ui.Color, ib: ui.Color, ic: ui.Color,
+) {
+    push_item(mut sk, Item {
+        a, b, c,
+        pa: ui.canvas.Pt { x: 0.0, y: 0.0 },
+        pb: ui.canvas.Pt { x: 0.0, y: 0.0 },
+        pc: ui.canvas.Pt { x: 0.0, y: 0.0 },
+        ia, ib, ic, screen: false,
+    })
+}
+
+/// Offers a screen-space triangle to the sink.
+priv fn push_screen(
+    mut sk: Sink, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt,
+    ia: ui.Color, ib: ui.Color, ic: ui.Color,
+) {
+    push_item(mut sk, Item {
+        a: V3 { x: 0.0, y: 0.0, z: 0.0 },
+        b: V3 { x: 0.0, y: 0.0, z: 0.0 },
+        c: V3 { x: 0.0, y: 0.0, z: 0.0 },
+        pa: a, pb: b, pc: p,
+        ia, ib, ic, screen: true,
+    })
+}
+
+/// Builds a canvas point.
+pub fn cpt(x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt { x, y }
+}
+
+/// Offers a world quad (two triangles) to the sink.
+priv fn emit_quad(
+    mut sk: Sink, a: V3, b: V3, p: V3, q: V3,
+    ia: ui.Color, ib: ui.Color, ic: ui.Color, id2: ui.Color,
+) {
+    push_world(mut sk, a, b, p, ia, ib, ic)
+    push_world(mut sk, a, p, q, ia, ic, id2)
+}
+
+/// The shadow-side cubie ink.
+fn ink_shadow() -> ui.Color {
+    ui.Color.srgb(23u8, 28u8, 42u8, 1.0)
+}
+
+/// The lit cubie ink for cubie `id` (three steel tones,
+/// warmed slightly by hash so neighbours differ).
+fn ink_lit(id: u64) -> ui.Color {
+    let pick: u64 = id % 3u64
+    let base: ui.Color = if pick == 0u64 {
+        ui.Color.srgb(92u8, 108u8, 142u8, 1.0)
+    } else if pick == 1u64 {
+        ui.Color.srgb(106u8, 98u8, 126u8, 1.0)
+    } else {
+        ui.Color.srgb(78u8, 100u8, 110u8, 1.0)
+    }
+    ui.Color.mix_srgb(base, ui.Color.srgb(150u8, 118u8, 78u8, 1.0), hash01(id * 13u64 + 7u64) * 0.22)
+}
+
+/// Lambert-plus-spec shading of one vertex, mixed between
+/// the shadow and lit inks in sRGB (the `ui.Color` mixing
+/// space), with a hot highlight past full brightness.
+fn shade_ink(p: V3, n: V3, dark: ui.Color, lit: ui.Color, cam_pos: V3, boost: f32) -> ui.Color {
+    let l1: V3 = vnorm(V3 { x: 0.52, y: 0.78, z: 0.62 })
+    let l2: V3 = vnorm(V3 { x: -0.72, y: 0.18, z: 0.38 })
+    let l3: V3 = vnorm(V3 { x: 0.05, y: 0.4, z: -1.0 })
+    let d1: f32 = clampf(vdot(n, l1), 0.0, 1.0)
+    let d2: f32 = clampf(vdot(n, l2), 0.0, 1.0)
+    let d3: f32 = clampf(vdot(n, l3), 0.0, 1.0)
+    let v: V3 = vnorm(vsub(cam_pos, p))
+    let hv: V3 = vnorm(vadd(l1, v))
+    let spec: f32 = clampf(vdot(n, hv), 0.0, 1.0).pow(30.0) * 0.55
+    let fres: f32 = (1.0 - clampf(vdot(n, v), 0.0, 1.0)).pow(3.0) * 0.4
+    let light: f32 = 0.14 + d1 * 0.95 + d2 * 0.4 + d3 * 0.38 + spec + fres + boost
+    let t1: f32 = clampf((light - 0.14) / 0.95, 0.0, 1.0)
+    let c1: ui.Color = ui.Color.mix_srgb(dark, lit, t1)
+    if light > 1.05f32 {
+        ui.Color.mix_srgb(c1, ui.Color.srgb(255u8, 242u8, 205u8, 1.0), clampf((light - 1.05) * 1.5, 0.0, 1.0))
+    } else {
+        c1
+    }
+}
+
+/// Sword glyph ink: bright pulsing gold when the blade
+/// points true, dull bronze when it does not. `tip` is the
+/// glyph-space height (0 at guard, 1 at the point).
+fn glyph_ink(correct: bool, tt: f32, id: u64, tip: f32) -> ui.Color {
+    if correct {
+        let pulse: f32 = 0.5 + 0.5 * (tt * 2.2 + id.to_f32() * 0.7).sin()
+        let base: ui.Color = ui.Color.mix_srgb(
+            ui.Color.srgb(255u8, 198u8, 86u8, 1.0),
+            ui.Color.srgb(255u8, 240u8, 182u8, 1.0),
+            clampf(pulse * 0.45 + tip * 0.55, 0.0, 1.0),
+        )
+        ui.Color.with_alpha(base, 0.98)
+    } else {
+        let base: ui.Color = ui.Color.mix_srgb(
+            ui.Color.srgb(128u8, 98u8, 50u8, 1.0),
+            ui.Color.srgb(176u8, 144u8, 86u8, 1.0),
+            clampf(tip * 0.6, 0.0, 1.0),
+        )
+        ui.Color.with_alpha(base, 0.92)
+    }
+}
+
+/// Sword glyph outline points (x = right, y = up), CCW from
+/// the tip; roughly 0.8 tall inside the unit face.
+fn glyph_points() -> Vec<(f32, f32)> {
+    [
+        (0.0f32, 0.40f32), (0.052, 0.17), (0.052, -0.03),
+        (0.185, -0.085), (0.185, -0.145), (0.055, -0.145),
+        (0.055, -0.27), (0.078, -0.335), (0.032, -0.378),
+        (0.0, -0.39), (-0.032, -0.378), (-0.078, -0.335),
+        (-0.055, -0.27), (-0.055, -0.145), (-0.185, -0.145),
+        (-0.185, -0.085), (-0.052, -0.03), (-0.052, 0.17),
+    ]
+}
+
+/// Exact integer cross product.
+priv fn cross3i(a: V3i, b: V3i) -> V3i {
+    V3i {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+
+/// Places a cubie-local point into world space: cubie grid
+/// position plus basis, optional layer spin about the cube
+/// center, then the bob offset.
+priv fn place_pt(
+    ex: V3, ey: V3, ez: V3, cub_pos: V3, center: V3, in_layer: bool,
+    axis: u64, ang: f32, p: V3,
+) -> V3 {
+    let rel: V3 = vadd(cub_pos, apply3(ex, ey, ez, p))
+    let spun: V3 = if in_layer { rot_world_axis(rel, axis, ang) } else { rel }
+    vadd(center, spun)
+}
+
+/// Rotates a cubie-local direction into world space.
+priv fn place_dir(
+    ex: V3, ey: V3, ez: V3, in_layer: bool, axis: u64, ang: f32, n: V3,
+) -> V3 {
+    let w: V3 = apply3(ex, ey, ez, n)
+    if in_layer { rot_world_axis(w, axis, ang) } else { w }
+}
+
+/// Glyph-space height (outline y in [-0.39, 0.40]) as 0..1.
+priv fn glyph_tip(gy: f32) -> f32 {
+    clampf((gy + 0.39) / 0.79, 0.0, 1.0)
+}
+
+/// Builds one cubie's visible shaded triangles (faces,
+/// bevels, trim and glyphs), sorted far-to-near by depth.
+priv fn cubie_tris(
+    size: u64, cub: Cubie, f: Frame, center: V3,
+    axis: u64, layer: u64, ang: f32, template: Vec<BoxTri>, tt: f32,
+) -> Vec<RTri> {
+    let tris: Vec<RTri> = []
+    let (ex, ey, ez): (V3, V3, V3) = basis_f(cub)
+    let cub_pos: V3 = cubie_pos_f(cub)
+    let in_layer: bool = ang != 0.0f32
+        && coord(cub.pos, axis) == layer_value(size, layer)
+    let dark: ui.Color = ink_shadow()
+    let lit: ui.Color = ink_lit(cub.id)
+    let ti: u64 = 0
+    while ti < template.len() {
+        let bt: BoxTri = template[ti]
+        let nw: V3 = place_dir(ex, ey, ez, in_layer, axis, ang, bt.n)
+        let wa: V3 = place_pt(ex, ey, ez, cub_pos, center, in_layer, axis, ang, vscale(bt.a, CUBIE_SCALE))
+        let wb: V3 = place_pt(ex, ey, ez, cub_pos, center, in_layer, axis, ang, vscale(bt.b, CUBIE_SCALE))
+        let wc: V3 = place_pt(ex, ey, ez, cub_pos, center, in_layer, axis, ang, vscale(bt.c, CUBIE_SCALE))
+        let centroid: V3 = vscale(vadd(vadd(wa, wb), wc), 0.33333334)
+        let facing: f32 = vdot(nw, vsub(f.pos, centroid))
+        if facing > 0.0f32 {
+            let depth: f32 = vdot(vsub(centroid, f.pos), f.fwd)
+            if bt.kind == 3u64 {
+                let trim_ink: ui.Color = ui.Color.srgb(196u8, 158u8, 82u8, 0.5)
+                tris.push(RTri { a: wa, b: wb, c: wc, ia: trim_ink, ib: trim_ink, ic: trim_ink, depth })
+            } else {
+                let boost: f32 = if bt.kind == 0u64 { 0.0 } else { 0.12 }
+                tris.push(RTri {
+                    a: wa, b: wb, c: wc,
+                    ia: shade_ink(wa, nw, dark, lit, f.pos, boost),
+                    ib: shade_ink(wb, nw, dark, lit, f.pos, boost),
+                    ic: shade_ink(wc, nw, dark, lit, f.pos, boost),
+                    depth,
+                })
+            }
+        }
+        ti += 1u64
+    }
+    // Sword glyphs on visible main faces: a fan around the
+    // glyph center, colored by the model's own verdict.
+    let pts: Vec<(f32, f32)> = glyph_points()
+    let face: u64 = 0
+    while face < 6u64 {
+        let (ni, _ri): (V3i, V3i) = face_frame(face)
+        let correct: bool = facelet_correct(cub, apply_basis(cub, ni))
+        let nl: V3 = v3f(ni)
+        let nw: V3 = place_dir(ex, ey, ez, in_layer, axis, ang, nl)
+        let up_i: V3i = glyph_local_dir(ni)
+        let right_i: V3i = cross3i(up_i, ni)
+        let up_f: V3 = v3f(up_i)
+        let right_f: V3 = v3f(right_i)
+        let face_center_local: V3 = vscale(nl, 0.5 * CUBIE_SCALE + 0.008)
+        let fcw: V3 = place_pt(ex, ey, ez, cub_pos, center, in_layer, axis, ang, face_center_local)
+        let facing: f32 = vdot(nw, vsub(f.pos, fcw))
+        if facing > 0.0f32 {
+            let gdepth: f32 = vdot(vsub(fcw, f.pos), f.fwd) - 0.02
+            let gs: f32 = CUBIE_SCALE * 0.9
+            let apex_local: V3 = vadd(
+                face_center_local, vscale(up_f, 0.02 * gs),
+            )
+            let pa: V3 = place_pt(ex, ey, ez, cub_pos, center, in_layer, axis, ang, apex_local)
+            let ink_a: ui.Color = glyph_ink(correct, tt, cub.id + face, glyph_tip(0.02))
+            let k: u64 = 0
+            while k < pts.len() {
+                let (gx1, gy1): (f32, f32) = pts[k]
+                let (gx2, gy2): (f32, f32) = pts[(k + 1u64) % pts.len()]
+                let l1: V3 = vadd(
+                    face_center_local,
+                    vadd(vscale(right_f, gx1 * gs), vscale(up_f, gy1 * gs)),
+                )
+                let l2: V3 = vadd(
+                    face_center_local,
+                    vadd(vscale(right_f, gx2 * gs), vscale(up_f, gy2 * gs)),
+                )
+                let pb: V3 = place_pt(ex, ey, ez, cub_pos, center, in_layer, axis, ang, l1)
+                let pc: V3 = place_pt(ex, ey, ez, cub_pos, center, in_layer, axis, ang, l2)
+                tris.push(RTri {
+                    a: pa, b: pb, c: pc,
+                    ia: ink_a,
+                    ib: glyph_ink(correct, tt, cub.id + face, glyph_tip(gy1)),
+                    ic: glyph_ink(correct, tt, cub.id + face, glyph_tip(gy2)),
+                    depth: gdepth,
+                })
+                k += 1u64
+            }
+        }
+        face += 1u64
+    }
+    // Insertion sort, far-to-near (per-cubie lists are tiny).
+    let si: u64 = 1
+    while si < tris.len() {
+        let key: RTri = tris[si]
+        let j: i64 = si.to_i64() - 1i64
+        while j >= 0i64 && tris[j.to_u64()].depth < key.depth {
+            tris[(j + 1i64).to_u64()] = tris[j.to_u64()]
+            j -= 1i64
+        }
+        tris[(j + 1i64).to_u64()] = key
+        si += 1u64
+    }
+    tris
+}
+
+/// A point on rune ring `ring_ix` at angle `a`.
+priv fn ring_point(center: V3, radius: f32, a: f32, tt: f32, ring_ix: u64) -> V3 {
+    let base: V3 = V3 { x: a.cos() * radius, y: 0.0, z: a.sin() * radius }
+    if ring_ix == 0u64 {
+        let tilted: V3 = rot_axis(base, V3 { x: 1.0, y: 0.0, z: 0.0 }, 1.12)
+        vadd(center, rot_axis(tilted, V3 { x: 0.0, y: 1.0, z: 0.0 }, tt * 0.11))
+    } else {
+        let tilted: V3 = rot_axis(base, V3 { x: 0.0, y: 0.0, z: 1.0 }, 0.95)
+        vadd(center, rot_axis(tilted, V3 { x: 1.0, y: 0.0, z: 0.0 }, -tt * 0.07))
+    }
+}
+
+/// One pass over both rune rings: `front = false` paints the
+/// segments behind the cube, `true` those in front of it, so
+/// the rings weave around the cube in depth.
+priv fn ring_pass(
+    mut sk: Sink, f: Frame, center: V3, size: u64,
+    tt: f32, front: bool,
+) {
+    let ring_ix: u64 = 0
+    while ring_ix < 2u64 {
+        let radius: f32 = size.to_f32() * 0.5
+            + if ring_ix == 0u64 { 1.55 } else { 2.15 }
+        let center_depth: f32 = project(f, center).depth
+        let margin: f32 = size.to_f32() * 0.55 + 0.25
+        let segs: u64 = 56
+        let i: u64 = 0
+        while i < segs {
+            let a0: f32 = i.to_f32() / segs.to_f32() * 6.2831853
+            let a1: f32 = (i + 1u64).to_f32() / segs.to_f32() * 6.2831853
+            let mid_a: f32 = (a0 + a1) * 0.5
+            let mid: V3 = ring_point(center, radius, mid_a, tt, ring_ix)
+            let mid_depth: f32 = vdot(vsub(mid, f.pos), f.fwd)
+            let is_front: bool = mid_depth < center_depth - margin
+            if is_front == front {
+                let phase: f32 = if ring_ix == 0u64 {
+                    mid_a - tt * 1.2
+                } else {
+                    mid_a + tt * 0.9
+                }
+                let pulse: f32 = 0.5 + 0.5 * phase.cos()
+                let alpha: f32 = 0.15 + 0.7 * pulse * pulse
+                let ink: ui.Color = if ring_ix == 0u64 {
+                    ui.Color.srgb(232u8, 196u8, 110u8, alpha)
+                } else {
+                    ui.Color.srgb(120u8, 210u8, 235u8, alpha)
+                }
+                let wdt: f32 = 0.05
+                emit_quad(
+                    mut sk,
+                    ring_point(center, radius - wdt, a0, tt, ring_ix),
+                    ring_point(center, radius + wdt, a0, tt, ring_ix),
+                    ring_point(center, radius + wdt, a1, tt, ring_ix),
+                    ring_point(center, radius - wdt, a1, tt, ring_ix),
+                    ink, ink, ink, ink,
+                )
+                // A tiny sword rides every seventh segment.
+                if i % 7u64 == 0u64 {
+                    let nxt: V3 = ring_point(center, radius, mid_a + 0.06, tt, ring_ix)
+                    let prv: V3 = ring_point(center, radius, mid_a - 0.06, tt, ring_ix)
+                    let tang: V3 = vnorm(vsub(nxt, prv))
+                    let radial: V3 = vnorm(vsub(mid, center))
+                    let pts: Vec<(f32, f32)> = glyph_points()
+                    let gink: ui.Color = ui.Color.srgb(255u8, 222u8, 130u8, 0.85)
+                    let k: u64 = 0
+                    while k < pts.len() {
+                        let (gx1, gy1): (f32, f32) = pts[k]
+                        let (gx2, gy2): (f32, f32) = pts[(k + 1u64) % pts.len()]
+                        let p1: V3 = vadd(mid, vadd(vscale(tang, gx1 * 0.3), vscale(radial, gy1 * 0.3)))
+                        let p2: V3 = vadd(mid, vadd(vscale(tang, gx2 * 0.3), vscale(radial, gy2 * 0.3)))
+                        push_world(mut sk, mid, p1, p2, gink, gink, gink)
+                        k += 1u64
+                    }
+                }
+            }
+            i += 1u64
+        }
+        ring_ix += 1u64
+    }
+}
+
+/// Builds the whole scene (in painter order) into `sk`.
+priv fn build_scene(
+    mut sk: Sink, s: Game, f: Frame, center: V3, tt: f32, t: ui.Time,
+) {
+    let vw: f32 = f.w
+    let vh: f32 = f.h
+    let size: u64 = s.model.size
+    // Sky gradient.
+    let col_top: ui.Color = ui.Color.srgb(6u8, 9u8, 20u8, 1.0)
+    let col_mid: ui.Color = ui.Color.srgb(13u8, 26u8, 40u8, 1.0)
+    let col_bot: ui.Color = ui.Color.srgb(3u8, 4u8, 9u8, 1.0)
+    let midh: f32 = vh * 0.52
+    push_screen(mut sk, cpt(0.0, 0.0), cpt(vw, 0.0), cpt(vw, midh), col_top, col_top, col_mid)
+    push_screen(mut sk, cpt(0.0, 0.0), cpt(vw, midh), cpt(0.0, midh), col_top, col_mid, col_mid)
+    push_screen(mut sk, cpt(0.0, midh), cpt(vw, midh), cpt(vw, vh), col_mid, col_mid, col_bot)
+    push_screen(mut sk, cpt(0.0, midh), cpt(vw, vh), cpt(0.0, vh), col_mid, col_bot, col_bot)
+    // Stars on the far dome.
+    let si: u64 = 0
+    while si < 150u64 {
+        let az: f32 = hash01(si * 3u64 + 11u64) * 6.2831853
+        let el: f32 = hash01(si * 3u64 + 23u64) * 1.25 - 0.12
+        let dir: V3 = V3 {
+            x: az.cos() * el.cos(), y: el.sin(), z: az.sin() * el.cos(),
+        }
+        let pos: V3 = vadd(center, vscale(dir, 55.0))
+        let pr: Proj = project(f, pos)
+        if pr.ok {
+            let tw: f32 = 0.25
+                + 0.75 * (tt * (0.6 + hash01(si * 5u64 + 31u64)) + hash01(si * 7u64) * 6.28).sin().abs()
+            let sz: f32 = 1.1 + hash01(si * 11u64 + 3u64) * 1.5
+            let ink: ui.Color = ui.Color.srgb(205u8, 226u8, 242u8, tw * 0.85)
+            let x0: ui.canvas.Pt = pr.pt
+            push_screen(
+                mut sk,
+                cpt(x0.x, x0.y - sz), cpt(x0.x + sz, x0.y + sz),
+                cpt(x0.x - sz, x0.y + sz), ink, ink, ink,
+            )
+        }
+        si += 1u64
+    }
+    // Halo glow behind the cube.
+    let cproj: Proj = project(f, center)
+    if cproj.ok {
+        let rmax: f32 = (if vw < vh { vw } else { vh }) * 0.46
+        let ink_c: ui.Color = ui.Color.srgb(70u8, 112u8, 122u8, 0.18)
+        let ink_e: ui.Color = ui.Color.srgb(70u8, 112u8, 122u8, 0.0)
+        let gi: u64 = 0
+        while gi < 28u64 {
+            let a0: f32 = gi.to_f32() / 28.0 * 6.2831853
+            let a1: f32 = (gi + 1u64).to_f32() / 28.0 * 6.2831853
+            push_screen(
+                mut sk, cproj.pt,
+                cpt(cproj.pt.x + a0.cos() * rmax, cproj.pt.y + a0.sin() * rmax),
+                cpt(cproj.pt.x + a1.cos() * rmax, cproj.pt.y + a1.sin() * rmax),
+                ink_c, ink_e, ink_e,
+            )
+            gi += 1u64
+        }
+    }
+    // Rune ground disc.
+    let gy: f32 = -2.35
+    let rs: f32 = 0.75 + size.to_f32() * 0.28
+    let radii: Vec<f32> = [1.1, 1.9, 2.7, 3.5, 4.3, 5.1]
+    let rk: u64 = 0
+    while rk + 1u64 < radii.len() {
+        let r0: f32 = radii[rk] * rs
+        let r1: f32 = radii[rk + 1u64] * rs
+        let fade: f32 = 1.0 - rk.to_f32() / 5.0
+        let ink0: ui.Color = ui.Color.srgb(214u8, 178u8, 96u8, 0.30 * fade)
+        let ink1: ui.Color = ui.Color.srgb(214u8, 178u8, 96u8, 0.30 * (fade - 0.2))
+        let seg: u64 = 0
+        while seg < 56u64 {
+            let a0: f32 = seg.to_f32() / 56.0 * 6.2831853
+            let a1: f32 = (seg + 1u64).to_f32() / 56.0 * 6.2831853
+            emit_quad(
+                mut sk,
+                V3 { x: a0.cos() * r0, y: gy, z: a0.sin() * r0 },
+                V3 { x: a0.cos() * r1, y: gy, z: a0.sin() * r1 },
+                V3 { x: a1.cos() * r1, y: gy, z: a1.sin() * r1 },
+                V3 { x: a1.cos() * r0, y: gy, z: a1.sin() * r0 },
+                ink0, ink1, ink1, ink0,
+            )
+            seg += 1u64
+        }
+        rk += 1u64
+    }
+    // Ground tick ring (thin radial quads).
+    let tick_ink: ui.Color = ui.Color.srgb(220u8, 180u8, 100u8, 0.38)
+    let tk: u64 = 0
+    while tk < 36u64 {
+        let a: f32 = tk.to_f32() / 36.0 * 6.2831853
+        let dw: f32 = 0.012
+        emit_quad(
+            mut sk,
+            V3 { x: (a - dw).cos() * 3.55 * rs, y: gy, z: (a - dw).sin() * 3.55 * rs },
+            V3 { x: (a - dw).cos() * 4.05 * rs, y: gy, z: (a - dw).sin() * 4.05 * rs },
+            V3 { x: (a + dw).cos() * 4.05 * rs, y: gy, z: (a + dw).sin() * 4.05 * rs },
+            V3 { x: (a + dw).cos() * 3.55 * rs, y: gy, z: (a + dw).sin() * 3.55 * rs },
+            tick_ink, tick_ink, tick_ink, tick_ink,
+        )
+        tk += 1u64
+    }
+    // Blob shadow under the cube.
+    let sh_r: f32 = size.to_f32() * 0.5 + 0.15
+    let sh_c: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.32)
+    let sh_e: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)
+    let sh_i: u64 = 0
+    while sh_i < 24u64 {
+        let a0: f32 = sh_i.to_f32() / 24.0 * 6.2831853
+        let a1: f32 = (sh_i + 1u64).to_f32() / 24.0 * 6.2831853
+        emit_quad(
+            mut sk,
+            V3 { x: 0.0, y: gy + 0.01, z: 0.0 },
+            V3 { x: a0.cos() * sh_r, y: gy + 0.01, z: a0.sin() * sh_r },
+            V3 { x: a1.cos() * sh_r, y: gy + 0.01, z: a1.sin() * sh_r },
+            V3 { x: 0.0, y: gy + 0.01, z: 0.0 },
+            sh_c, sh_e, sh_e, sh_c,
+        )
+        sh_i += 1u64
+    }
+    // Light shaft from above (silhouette only, behind cube).
+    let apex: V3 = V3 { x: 0.0, y: 7.0, z: 0.0 }
+    let shaft_r: f32 = size.to_f32() * 0.55 + 0.9
+    let shf_i: u64 = 0
+    while shf_i < 10u64 {
+        let a0: f32 = shf_i.to_f32() / 10.0 * 6.2831853
+        let a1: f32 = (shf_i + 1u64).to_f32() / 10.0 * 6.2831853
+        emit_quad(
+            mut sk, apex,
+            V3 { x: a0.cos() * shaft_r, y: -0.5, z: a0.sin() * shaft_r },
+            V3 { x: a1.cos() * shaft_r, y: -0.5, z: a1.sin() * shaft_r },
+            apex,
+            ui.Color.srgb(240u8, 214u8, 140u8, 0.055),
+            ui.Color.srgb(240u8, 214u8, 140u8, 0.0),
+            ui.Color.srgb(240u8, 214u8, 140u8, 0.0),
+            ui.Color.srgb(240u8, 214u8, 140u8, 0.055),
+        )
+        shf_i += 1u64
+    }
+    // Rune rings behind the cube.
+    ring_pass(mut sk, f, center, size, tt, false)
+    // The sword cube.
+    let (axis, layer, ang): (u64, u64, f32) = extra_rotation(s, t)
+    let template: Vec<BoxTri> = box_template()
+    let order: Vec<u64> = []
+    let depths: Vec<f32> = []
+    let ci: u64 = 0
+    while ci < s.model.cubies.len() {
+        order.push(ci)
+        let cp: V3 = vadd(center, cubie_pos_f(s.model.cubies[ci]))
+        depths.push(vdot(vsub(cp, f.pos), f.fwd))
+        ci += 1u64
+    }
+    let oi: u64 = 1
+    while oi < order.len() {
+        let key: u64 = order[oi]
+        let key_d: f32 = depths[key]
+        let j: i64 = oi.to_i64() - 1i64
+        while j >= 0i64 && depths[order[j.to_u64()]] < key_d {
+            order[(j + 1i64).to_u64()] = order[j.to_u64()]
+            j -= 1i64
+        }
+        order[(j + 1i64).to_u64()] = key
+        oi += 1u64
+    }
+    let oj: u64 = 0
+    while oj < order.len() {
+        let cub: Cubie = s.model.cubies[order[oj]]
+        let tris: Vec<RTri> = cubie_tris(size, cub, f, center, axis, layer, ang, template, tt)
+        let tj: u64 = 0
+        while tj < tris.len() {
+            let rt: RTri = tris[tj]
+            push_world(mut sk, rt.a, rt.b, rt.c, rt.ia, rt.ib, rt.ic)
+            tj += 1u64
+        }
+        oj += 1u64
+    }
+    // Rune rings in front of the cube.
+    ring_pass(mut sk, f, center, size, tt, true)
+    // Spiralling embers.
+    let em: u64 = 0
+    while em < 42u64 {
+        let h1: f32 = hash01(em * 3u64 + 101u64)
+        let h2: f32 = hash01(em * 5u64 + 202u64)
+        let h3: f32 = hash01(em * 7u64 + 303u64)
+        let ang0: f32 = h1 * 6.2831853 + tt * (0.05 + h2 * 0.08)
+        let rad: f32 = size.to_f32() * 0.5 + 0.9 + h2 * 1.6
+        let cyc: f32 = (h3 + tt * (0.05 + h1 * 0.05)).fract()
+        let y: f32 = -2.2 + cyc * 4.8
+        let p: V3 = V3 { x: ang0.cos() * rad, y: y, z: ang0.sin() * rad }
+        let pr: Proj = project(f, p)
+        if pr.ok {
+            let fade: f32 = (cyc * 3.14159265).sin()
+            let ink: ui.Color = if h2 < 0.25f32 {
+                ui.Color.srgb(140u8, 220u8, 245u8, fade * 0.8)
+            } else {
+                ui.Color.srgb(245u8, 200u8, 110u8, fade * 0.85)
+            }
+            let sz: f32 = 1.3 + h1 * 1.8
+            let x0: ui.canvas.Pt = pr.pt
+            push_screen(
+                mut sk,
+                cpt(x0.x, x0.y - sz), cpt(x0.x + sz, x0.y + sz),
+                cpt(x0.x - sz, x0.y + sz), ink, ink, ink,
+            )
+        }
+        em += 1u64
+    }
+    // Solved shockwaves.
+    if s.won && s.solved_ns > 0u64 {
+        let el: f32 = elapsed_sec(s.solved_ns, t.ns)
+        let ring2: u64 = 0
+        while ring2 < 2u64 {
+            let p: f32 = (el - ring2.to_f32() * 0.35) / 2.2
+            if p > 0.0f32 && p < 1.0f32 {
+                let ease: f32 = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p)
+                let rmax2: f32 = (if vw < vh { vw } else { vh }) * 0.62
+                let rad2: f32 = (0.12 + ease * 0.9) * rmax2
+                let alpha: f32 = (1.0 - p) * 0.7
+                let ink2: ui.Color = ui.Color.srgb(255u8, 220u8, 130u8, alpha)
+                let ink20: ui.Color = ui.Color.srgb(255u8, 220u8, 130u8, 0.0)
+                if cproj.ok {
+                    let wi: u64 = 0
+                    while wi < 48u64 {
+                        let a0: f32 = wi.to_f32() / 48.0 * 6.2831853
+                        let a1: f32 = (wi + 1u64).to_f32() / 48.0 * 6.2831853
+                        push_screen(
+                            mut sk,
+                            cpt(cproj.pt.x + a0.cos() * rad2 * 0.9, cproj.pt.y + a0.sin() * rad2 * 0.9),
+                            cpt(cproj.pt.x + a0.cos() * rad2, cproj.pt.y + a0.sin() * rad2),
+                            cpt(cproj.pt.x + a1.cos() * rad2, cproj.pt.y + a1.sin() * rad2),
+                            ink2, ink20, ink20,
+                        )
+                        push_screen(
+                            mut sk,
+                            cpt(cproj.pt.x + a0.cos() * rad2 * 0.9, cproj.pt.y + a0.sin() * rad2 * 0.9),
+                            cpt(cproj.pt.x + a1.cos() * rad2, cproj.pt.y + a1.sin() * rad2),
+                            cpt(cproj.pt.x + a1.cos() * rad2 * 0.9, cproj.pt.y + a1.sin() * rad2 * 0.9),
+                            ink2, ink20, ink2,
+                        )
+                        wi += 1u64
+                    }
+                }
+            }
+            ring2 += 1u64
+        }
+    }
+    // Vignette.
+    let vd: f32 = (if vw < vh { vw } else { vh }) * 0.24
+    let v_ink: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.42)
+    let v_none: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)
+    push_screen(mut sk, cpt(0.0, 0.0), cpt(vw, 0.0), cpt(vw, vd), v_ink, v_ink, v_none)
+    push_screen(mut sk, cpt(0.0, 0.0), cpt(vw, vd), cpt(0.0, vd), v_ink, v_none, v_none)
+    push_screen(mut sk, cpt(0.0, vh), cpt(vw, vh - vd), cpt(vw, vh), v_ink, v_none, v_ink)
+    push_screen(mut sk, cpt(0.0, vh), cpt(0.0, vh - vd), cpt(vw, vh - vd), v_ink, v_none, v_none)
+    push_screen(mut sk, cpt(0.0, 0.0), cpt(vd, 0.0), cpt(0.0, vh), v_ink, v_none, v_ink)
+    push_screen(mut sk, cpt(0.0, vh), cpt(vd, 0.0), cpt(vd, vh), v_ink, v_none, v_none)
+    push_screen(mut sk, cpt(vw, 0.0), cpt(vw, vh), cpt(vw - vd, vh), v_ink, v_ink, v_none)
+    push_screen(mut sk, cpt(vw, 0.0), cpt(vw - vd, vh), cpt(vw - vd, 0.0), v_ink, v_none, v_none)
+}
+
+/// Triangles per canvas leaf slice (the Ctx buffer holds
+/// 128; stay safely under it).
+pub const TRIS_PER_LEAF: u64 = 120
+
+/// How many stacked canvas leaves a cube of `size` needs
+/// (item estimate with headroom; extra leaves paint empty).
+pub fn part_count(size: u64) -> u64 {
+    let cubes: u64 = size * size * size
+    let est: u64 = 1500u64 + cubes * 100u64
+    (est + TRIS_PER_LEAF - 1u64) / TRIS_PER_LEAF
+}
+
+/// Paints one slice of the scene into one canvas leaf.
+pub fn paint_part(s: Game, mut c: ui.canvas.Ctx, t: ui.Time, vw: f32, vh: f32, part: u64) {
+    let tt: f32 = t_sec(t)
+    let center: V3 = V3 { x: 0.0, y: bob_y(tt), z: 0.0 }
+    let cam: Cam = Cam { yaw: s.cam_yaw, pitch: s.cam_pitch, dist: s.cam_dist }
+    let f: Frame = make_frame(cam, center, vw, vh)
+    let sk: Sink = Sink {
+        lo: part * TRIS_PER_LEAF,
+        hi: part * TRIS_PER_LEAF + TRIS_PER_LEAF,
+        ix: 0u64,
+        items: [],
+    }
+    build_scene(mut sk, s, f, center, tt, t)
+    let i: u64 = 0
+    while i < sk.items.len() {
+        let it: Item = sk.items[i]
+        if it.screen {
+            c.tri(it.pa, it.pb, it.pc, it.ia, it.ib, it.ic, 0u32)
+        } else {
+            let pa: Proj = project(f, it.a)
+            let pb: Proj = project(f, it.b)
+            let pc: Proj = project(f, it.c)
+            if pa.ok && pb.ok && pc.ok {
+                c.tri(pa.pt, pb.pt, pc.pt, it.ia, it.ib, it.ic, 0u32)
+            }
+        }
+        i += 1u64
+    }
+}
