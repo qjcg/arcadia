@@ -40,8 +40,10 @@ Per-applet duel pattern (same input file both sides):
 
 ```sh
 blood profile --bin bin/bloodbox \
-  --against "/usr/lib/initcpio/busybox grep line999983 /tmp/bloodbox-bench-input.txt" \
-  --runs 6 --warmup 1 -- grep line999983 /tmp/bloodbox-bench-input.txt
+  --against "/usr/lib/initcpio/busybox grep line999983 \
+    /tmp/bloodbox-bench-input.txt" \
+  --runs 6 --warmup 1 -- grep line999983 \
+    /tmp/bloodbox-bench-input.txt
 ```
 
 ## Coverage
@@ -70,14 +72,46 @@ are comparable across machines by size parameters alone.
 
 ## Baseline
 
-Pending a post-refactor run on this machine — paste the
-`blood bench .` table here and commit it as the baseline
-(`--save baseline` after that; `--compare baseline` then
-exits 2 if instructions, allocations or copies rise). The
-first run (pre-refactor) showed the expected hot spots:
-byte-line materialization dominating grep/tac/sort-class
-helpers and bitwise CRCs — both addressed by the
-zero-copy line ranges and table-driven CRCs.
+First post-refactor run, 2026-12-27 on this machine
+(`task bench`, -O3). Save as baseline with
+`blood bench --save baseline .`; `--compare baseline`
+then exits 2 if instructions, allocations or copies rise.
+
+| Benchmark           | Median ns/iter | p95 ns/iter | Peak RSS |
+| ------------------- | -------------: | ----------: | -------: |
+| bench_base32_encode |    2,009,726   |   2,014,449 |   6.7MiB |
+| bench_base64_encode |    1,308,588   |   1,317,094 |   6.2MiB |
+| bench_byte_ranges_join | 5,310,865   |   7,754,097 |  43.8MiB |
+| bench_cat_numbered  |    2,667,640   |   2,723,405 |   6.9MiB |
+| bench_crc32         |   15,544,782   |  15,567,134 |  15.2MiB |
+| bench_expr_parse    |        127.5   |       161.2 |   2.8MiB |
+| bench_grep_fixed    |    5,789,935   |   6,692,190 |  38.7MiB |
+| bench_grep_regex    |   10,505,389   |  10,561,405 |  32.8MiB |
+| bench_md5           |    9,427,232   |   9,798,470 |  15.0MiB |
+| bench_posix_cksum   |   15,551,946   |  15,894,310 |  15.3MiB |
+| bench_printf_format |        216.0   |       220.9 |   2.7MiB |
+| bench_sed_line_re   |      1,154.8   |     1,163.2 |   3.0MiB |
+| bench_sha256        |    3,906,830   |   4,264,642 |  14.2MiB |
+| bench_sort_lines    |   18,041,225   |  27,893,828 |   5.8MiB |
+| bench_tac_lines     |    5,797,730   |   6,607,231 |  43.6MiB |
+| bench_uniq_lines    |    1,984,932   |   2,017,470 |   9.5MiB |
+
+Versus the pre-refactor run (2026-12-27): line-oriented
+helpers improved 2.2–8.4x (grep_fixed 42.0→5.8 ms,
+tac 46.9→5.8 ms, byte-ranges join 44.5→5.3 ms,
+cat_numbered 5.8→2.7 ms, uniq 6.6→2.0 ms) with peak RSS
+roughly halved. CRCs were unchanged (15.6/17.8 ms →
+15.5/15.6 ms): table lookups did not beat the bitwise
+loop, consistent with the serial CRC dependency chain
+being the floor — slicing-by-4/8 is the remaining lever
+if CRC speed matters. `bench_sort_lines` remains the
+slowest transform relative to input size (median 18 ms,
+p95 27.9 ms on 100k lines) — comparator call overhead
+through `sort_by` closures is the suspected cost,
+unconfirmed. `bench_grep_regex` (10.5 ms) now trails
+fixed grep (5.8 ms) where both scan the same 1M lines:
+per-line `is_match_bytes` calls dominate; a whole-buffer
+`find_all` pass is the lever there.
 Measure on one machine with old and new runs interleaved
 (what `--compare` does); expect the harness to report
 allocations and buffer copies per op alongside time — for
