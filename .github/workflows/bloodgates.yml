@@ -1,0 +1,55 @@
+name: Bloodgates
+
+# Advisory run of the external bloodgates craftsmanship gate
+# (see docs/agents/bloodgates.md). The job is continue-on-error:
+# bloodgates audits the full tree (--all, since CI checkouts are
+# clean) and Arcadia does not yet pass its CRAP/DRY thresholds
+# tree-wide. Local dirty-tree runs via `task gate:bloodgates` are
+# the enforced path for now; drop continue-on-error once a full
+# run is green.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bloodgates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bloodgates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-bloodgates-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-bloodgates-
+      # Same install route as upstream bloodgates CI.
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+            https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh \
+            -o /tmp/blood-install.sh
+          sh /tmp/blood-install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Install bloodgates (pinned)
+        run: go tool task install:bloodgates
+      - name: Run bloodgates (--all, advisory)
+        run: go tool task gate:bloodgates -- --all
