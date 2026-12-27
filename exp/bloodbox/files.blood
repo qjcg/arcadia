@@ -961,7 +961,7 @@ needs { std.sys.Fs } {
     while idx < entries.len() {
         let entry_name: str = entries[idx].name.clone()
         if show_all || !entry_name.starts_with(".") {
-            let child: str = std.path.join(dir, entry_name.clone())
+            let child: str = std.path.join(dir, entry_name)
             built.push(ls_entry_of(child, entry_name, entries[idx].kind))
         }
         idx += 1u64
@@ -1101,7 +1101,7 @@ needs { std.sys.Fs } {
         if printed { out.push("\n") }
         let header: str = if show_headers { e.path.clone() } else { "" }
         match ls_walk(
-            e.path.clone(), show_all, long, classify, sort_mode,
+            e.path, show_all, long, classify, sort_mode,
             reverse, header, recursive, mut out,
         ) {
             .Ok(()) => (),

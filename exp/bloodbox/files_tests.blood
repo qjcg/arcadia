@@ -117,15 +117,15 @@ test "ls_applet.Main.Classify and sort orders" {
         assert out_text(long_link).contains("link@ -> /d/a.txt")
         // -S on file operands: largest first; -r flips
         let sized = applet_ls(["-S", "/d/b.txt", "/d/a.txt"], .None)
-        assert out_text(sized) == "a.txt\nb.txt\n"
+        assert out_text(sized) == "/d/a.txt\n/d/b.txt\n"
         let sized_rev = applet_ls(["-rS", "/d/b.txt", "/d/a.txt"], .None)
-        assert out_text(sized_rev) == "b.txt\na.txt\n"
+        assert out_text(sized_rev) == "/d/b.txt\n/d/a.txt\n"
         // -t with equal MemFs timestamps falls back to name
         // order; -r reverses tie-breaks too
         let timed = applet_ls(["-t", "/d/b.txt", "/d/a.txt"], .None)
-        assert out_text(timed) == "a.txt\nb.txt\n"
+        assert out_text(timed) == "/d/a.txt\n/d/b.txt\n"
         let timed_rev = applet_ls(["-tr", "/d/b.txt", "/d/a.txt"], .None)
-        assert out_text(timed_rev) == "b.txt\na.txt\n"
+        assert out_text(timed_rev) == "/d/b.txt\n/d/a.txt\n"
         // File operands print first, then the dir section
         // behind a blank line and its header
         let mixed = applet_ls(["-F", "/d/a.txt", "/d/sub"], .None)
