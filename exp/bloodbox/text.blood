@@ -3350,6 +3350,7 @@ priv fn expr_arith(op: str, a: ExprVal, b: ExprVal) -> Result<ExprVal, str> {
     if op == "/" {
         let r: Option<i64> = try { .Some(x.checked_div(y)?) } catch {
             std.DivByZero { .. } => .None,
+            std.Overflow { .. } => .None,
         }
         match r {
             .Some(v) => return .Ok(ExprVal.ExprInt(v)),
@@ -3358,6 +3359,7 @@ priv fn expr_arith(op: str, a: ExprVal, b: ExprVal) -> Result<ExprVal, str> {
     }
     let r: Option<i64> = try { .Some(x.checked_rem(y)?) } catch {
         std.DivByZero { .. } => .None,
+        std.Overflow { .. } => .None,
     }
     match r {
         .Some(v) => .Ok(ExprVal.ExprInt(v)),
