@@ -35,6 +35,7 @@ blood bench --compare baseline . # exit 2 if instructions/allocs rise
 | base64_encode | `base64_encode` (1 MB, wrap 76)          |
 | base32_encode | `base32_encode` (1 MB, wrap 76)          |
 | sed_line_re   | `sed_line_re` (captures + expansion)     |
+| spawn_*_cat   | whole-process `cat` of 1M lines, both binaries spawned via `Process.run` (self-provided `Host`) — EXPERIMENT: pending first run verdict on provide-inside-bench |
 
 Inputs are deterministic (LCG-generated where random-looking
 data is needed) and built before the timed loop, so runs
@@ -61,9 +62,10 @@ Guide caveats that apply to these numbers:
   sampling needs `b.step_hw(hw)` with a caller-owned
   `std.perf.HwCounters` handle, and these benches use
   plain `b.step()`. Converting is a follow-up.
-- Known structural caveat: these are in-process
+- Known structural caveat: most benches are in-process
   pure-helper numbers (no process startup, no file IO),
-  so they track algorithm and allocation behavior rather
-  than end-to-end applet latency; whole-process
-  comparisons against BusyBox are a separate follow-up
-  (issue #51 keeps that scope).
+  tracking algorithm and allocation behavior rather than
+  end-to-end applet latency. The `spawn_*_cat` pair is
+  the exception: both binaries are spawned on the same
+  input file, so startup and capture overhead are
+  included symmetrically on both sides.

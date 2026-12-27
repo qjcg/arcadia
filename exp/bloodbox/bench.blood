@@ -241,6 +241,63 @@ pub fn bench_base32_encode(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
+/// The shared spawn-benchmark input path (1M lines).
+priv const BENCH_SPAWN_INPUT: str = "/tmp/bloodbox-bench-input.txt"
+
+/// Writes the shared spawn-benchmark input file (once).
+priv fn bench_write_spawn_input() needs { std.sys.Fs } {
+    match write_bytes_or(BENCH_SPAWN_INPUT, bench_lines_text(1000000)) {
+        .Ok(()) => (),
+        .Err(_) => (),
+    }
+}
+
+/// Runs `program cat <input>` capturing output, if it exits 0.
+priv fn bench_spawn_run(
+    program: str, input_path: str,
+) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(program)
+    cmd.args = ["cat", input_path]
+    try { .Some(std.sys.Process.run(cmd)?) } catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } => .None,
+    }
+}
+
+/// Whole-process `cat` via the built bloodbox binary
+/// (spawn + capture both sides; run `task bench` from
+/// exp/bloodbox so `./bin/bloodbox` resolves).
+pub fn bench_spawn_bloodbox_cat(mut b: std.perf.Bencher) -> u64 {
+    provide { std.sys.Host } {
+        bench_write_spawn_input()
+        let acc: u64 = 0
+        while b.step() {
+            match bench_spawn_run("bin/bloodbox", BENCH_SPAWN_INPUT) {
+                .Some(o) => acc = acc.wrapping_add(o.stdout.len()),
+                .None => acc = acc.wrapping_add(1u64),
+            }
+        }
+        acc
+    }
+}
+
+/// Whole-process `cat` via the reference BusyBox binary
+/// (`$BUSYBOX`, default `/usr/lib/initcpio/busybox`) on the
+/// same input file as `bench_spawn_bloodbox_cat`.
+pub fn bench_spawn_busybox_cat(mut b: std.perf.Bencher) -> u64 {
+    provide { std.sys.Host } {
+        bench_write_spawn_input()
+        let bb: str = std.sys.Env.var("BUSYBOX") ?? "/usr/lib/initcpio/busybox"
+        let acc: u64 = 0
+        while b.step() {
+            match bench_spawn_run(bb, BENCH_SPAWN_INPUT) {
+                .Some(o) => acc = acc.wrapping_add(o.stdout.len()),
+                .None => acc = acc.wrapping_add(1u64),
+            }
+        }
+        acc
+    }
+}
+
 /// Regex substitution (`sed_line_re`) on one line.
 pub fn bench_sed_line_re(mut b: std.perf.Bencher) -> u64 {
     let matcher: regex.Matcher = match compile_ere("([a-z]+)([0-9]+)") {
