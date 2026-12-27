@@ -40,6 +40,93 @@ test "surface down then key inserts into the buffer" {
     assert model.e.windows[model.e.focused].point.col == 1u64
 }
 
+/// Rect lanes of one quad (x, y, w, h in points).
+priv fn quad_rect(q: ui.engine.QuadInst) -> [f32; 4] {
+    std.simd.f32x4.to_array(q.rect)
+}
+
+/// Red lane of one quad's premultiplied linear fill.
+priv fn quad_fill_r(q: ui.engine.QuadInst) -> f32 {
+    std.simd.f16x4.to_array(q.fill)[0u64].to_f32()
+}
+
+test "cursor and modeline paint background quads" {
+    let h: u64 = open_surface(1000.0, 680.0, false)
+    assert h != 0u64
+    let name_b: [u8] = "note.txt"
+    let text_b: [u8] = "hi"
+    assert bmacs_open_file(h, name_b, text_b)
+    let header: [u32; 32] = [0; 32]
+    let ok: u32 = step_surface(h, 1000u64, 0u32, 0u32, 0, 0, mut header)
+    assert ok == 1u32
+    // Click to focus, as in the effect-bridge test.
+    let _ = step_surface(
+        h, 2000u64, ui.engine.EV_DOWN, 0u32, 1600, 1600, mut header,
+    )
+    let _ = step_surface(
+        h, 2100u64, ui.engine.EV_UP, 0u32, 1600, 1600, mut header,
+    )
+    let zero_quad: ui.engine.QuadInst = ui.engine.quad(
+        ui.Rect.new(0.0, 0.0, 0.0, 0.0), ui.Rect.new(0.0, 0.0, 0.0, 0.0),
+        ui.engine.QUAD_RECT, 0u32, 0.0, 0.0,
+        ui.Color.clear(), ui.Color.clear(), 0.0, 0.0, 0.0, 1.0,
+    )
+    let quads: [ui.engine.QuadInst; 64] = [zero_quad; 64]
+    let n: u32 = read_surface_quads(h, mut quads)
+    // Light fills come only from the cursor/modeline
+    // backgrounds (root and window fills are dark theme bg).
+    // Content is inset 8pt from the window border, so the
+    // cursor block on "h" sits at (8, 8) sized one 7x16 cell.
+    let found_cursor: bool = false
+    let found_mode: bool = false
+    let qi: u64 = 0
+    while qi < n.to_u64() {
+        let r: [f32; 4] = quad_rect(quads[qi])
+        if quad_fill_r(quads[qi]) > 0.5 {
+            if r[0] == 8.0 && r[1] == 8.0 && r[2] == 7.0 && r[3] == 16.0 {
+                found_cursor = true
+            }
+            if r[2] > 900.0 && r[3] == 20.0 {
+                found_mode = true
+            }
+        }
+        qi += 1u64
+    }
+    assert found_cursor
+    assert found_mode
+    // Right, Right (mac key code 63235 as sent by the host):
+    // point reaches end of line; the cursor block moves onto
+    // a trailing space-cell run just past "hi" (x = 8 + 2*7).
+    let _ = step_surface(h, 3000u64, ui.engine.EV_KEY, 0u32, 63235, 0, mut header)
+    let _ = step_surface(h, 3100u64, ui.engine.EV_KEY, 0u32, 63235, 0, mut header)
+    let zero_run: ui.engine.TextRun = ui.engine.TextRun {
+        rect: std.simd.f32x4.splat(0.0),
+        clip: std.simd.f32x4.splat(0.0),
+        byte_off: 0u32, byte_len: 0u32, size_milli: 0u16,
+        face: 0u8, align: 0u8, rgba: [0u8; 4],
+        shift: std.simd.f32x2.splat(0.0), loose: 0.0, fade_y: 0.0,
+    }
+    let runs: [ui.engine.TextRun; 64] = [zero_run; 64]
+    let text: [u8; 256] = [0; 256]
+    let nr: u32 = read_surface_runs(h, mut runs)
+    let nt: u32 = read_surface_text(h, mut text)
+    assert nt > 0u32
+    let found_eol: bool = false
+    let ri: u64 = 0
+    while ri < nr.to_u64() {
+        let run: ui.engine.TextRun = runs[ri]
+        let r: [f32; 4] = std.simd.f32x4.to_array(run.rect)
+        if run.byte_len == 1u32
+            && text[run.byte_off.to_u64()] == 32u8
+            && r[0] == 22.0 && r[1] == 8.0 && r[2] == 7.0 && r[3] == 16.0 {
+            found_eol = true
+        }
+        ri += 1u64
+    }
+    assert found_eol
+    assert close_surface(h)
+}
+
 test "open and close surface handles" {
     let h: u64 = open_surface(800.0, 600.0, false)
     assert h != 0u64

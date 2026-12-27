@@ -19,6 +19,15 @@
     background:transparent; border:0; padding:0 10px; font:13px system-ui; color:#efeff1; caret-color:#b9d5ff;
     border-radius:6px; min-width:0; box-sizing:border-box; outline:none }
   :is(#access,#access-overlay) button { background:none; padding:0; border:none; border-radius:6px; color:white }
+  /* The host's a11y mirror button covers the whole editor
+     window, so its inset :focus-visible outline would cross
+     the text. Window focus is shown by the modeline instead.
+     Unconditional: browsers that don't recognize the
+     forced-colors media query would never match a gated rule. */
+  #surface button:focus-visible { outline:none }
+  @media (forced-colors: active) {
+    #surface button:focus-visible { outline:2px solid Highlight }
+  }
   label.file { cursor:pointer; border:1px solid #444449; border-radius:8px; padding:4px 10px; font-size:13px }
   label.file:hover { background:#26262b }
   input[type=file] { display:none }

@@ -57,35 +57,52 @@ priv fn draw_leaf(
 ) {
     let t: ui.Theme = ui.Theme.dark()
     let focused: bool = win == s.e.focused
+    // Inset the content well clear of the border stroke on
+    // the box edge, so no glyph or cursor block touches (or
+    // crosses) the window rectangle.
     let win_style = v.style(ui.Style {
         bg: .Some(if focused { t.bg } else { t.surface }),
         border_w: 1.0,
         border: .Some(t.border),
+        pad: ui.Insets.xy(8.0, 8.0),
     })
+    // A Text node emits no surface quad, so a bg on a text
+    // style never paints (the cursor ink landed dark-on-dark).
+    // Segment/mode backgrounds are container styles wrapped
+    // around the text by draw_line / the modeline stack below.
     let text_style = v.style(ui.Style {
         font: mono(), color: .Some(t.text),
     })
-    let cursor_style = v.style(ui.Style {
-        font: mono(), color: .Some(t.bg), bg: .Some(t.text),
+    let cursor_fg = v.style(ui.Style {
+        font: mono(), color: .Some(t.bg),
     })
-    let sel_style = v.style(ui.Style {
+    let cursor_bg = v.style(ui.Style { bg: .Some(t.text) })
+    let sel_fg = v.style(ui.Style {
         font: mono(), color: .Some(t.text),
+    })
+    let sel_bg = v.style(ui.Style {
         bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.22)),
     })
     let clip_style = v.style(ui.Style { clip_children: true })
-    let mode_style = v.style(ui.Style {
+    let mode_fg = v.style(ui.Style {
         font: ui.Font { face: ui.FACE_MONO },
         color: .Some(if focused { t.bg } else { t.muted }),
+    })
+    let mode_bg = v.style(ui.Style {
         bg: .Some(if focused { t.text } else { t.surface }),
         pad: ui.Insets.xy(6.0, 2.0),
     })
+    // Content box inside the 8pt pad on each side.
+    let inner_w: f32 = if w > 16.0 { w - 16.0 } else { w }
+    let inner_h: f32 = if h > 16.0 { h - 16.0 } else { h }
     v.col("w${win}", ui.Box {
         w: .Fixed(w), h: .Fixed(h), style: win_style,
     }) { mut v =>
         v.on_click(.FocusWin(win))
-        let body_h: f32 = if h > 64.0 { h - 24.0 } else { h * 0.8 }
+        // Reserve the 20pt modeline bar (16pt text + 2pt pads).
+        let body_h: f32 = if inner_h > 64.0 { inner_h - 20.0 } else { inner_h * 0.8 }
         v.col("body", ui.Box {
-            w: .Fixed(w), h: .Fixed(body_h), style: clip_style,
+            w: .Fixed(inner_w), h: .Fixed(body_h), style: clip_style,
         }) { mut v =>
             let bi: u64 = s.e.windows[win].buf
             let top: u64 = s.e.windows[win].top
@@ -93,15 +110,17 @@ priv fn draw_leaf(
             while mut_i < s.e.buffers[bi].lines.len() {
                 draw_line(
                     s, mut v, win, mut_i,
-                    text_style, cursor_style, sel_style,
+                    text_style, cursor_fg, cursor_bg, sel_fg, sel_bg,
                 )
                 mut_i += 1u64
             }
         }
         v.on_input({ move ev => input_to_reply(ev) })
-        v.text(
-            "modeline", bmacs.modeline_text(s.e, win), mode_style,
-        )
+        v.stack("modeline", ui.Box {
+            w: .Fixed(inner_w), style: mode_bg,
+        }) { mut v =>
+            v.text("t", bmacs.modeline_text(s.e, win), mode_fg)
+        }
     }
     v.on_input({ move ev => input_to_reply(ev) })
 }
@@ -122,10 +141,13 @@ priv fn push_cut(mut cuts: Vec<u64>, x: u64, hi: u64) {
 }
 
 /// Draws one buffer line as styled segments (plain, cursor,
-/// selection) split at the relevant display columns.
+/// selection) split at the relevant display columns. Cursor
+/// and selection backgrounds wrap their segment in a hug box
+/// carrying the bg style (text styles alone never paint a bg).
 priv fn draw_line(
     s: GuiState, mut v: ui.View<Msg>, win_idx: u64, line_idx: u64,
-    plain: ui.StyleId, cursor: ui.StyleId, sel: ui.StyleId,
+    plain: ui.StyleId, cursor_fg: ui.StyleId, cursor_bg: ui.StyleId,
+    sel_fg: ui.StyleId, sel_bg: ui.StyleId,
 ) {
     let win: bmacs.Window = s.e.windows[win_idx].clone()
     let bi: u64 = win.buf
@@ -164,11 +186,16 @@ priv fn draw_line(
     }
     v.row_ix(line_idx, ui.Box { gap: 0.0 }) { mut v =>
         if total == 0u64 {
-            let st: ui.StyleId = match cursor_disp {
-                .Some(_) => cursor,
-                .None => plain,
+            match cursor_disp {
+                .Some(_) => {
+                    v.stack("c0", ui.Box {
+                        w: .Hug, h: .Hug, style: cursor_bg,
+                    }) { mut v =>
+                        v.text("t0", " ", cursor_fg)
+                    }
+                }
+                .None => { v.text("t0", " ", plain) }
             }
-            v.text("t0", " ", st)
         } else {
             let cuts: Vec<u64> = [0u64, total]
             match sel_range {
@@ -211,16 +238,37 @@ priv fn draw_line(
                         .Some((sd, ed)) => a >= sd && b <= ed,
                         .None => false,
                     }
-                    let st: ui.StyleId = if is_cursor {
-                        cursor
+                    if is_cursor {
+                        v.stack("c${k}", ui.Box {
+                            w: .Hug, h: .Hug, style: cursor_bg,
+                        }) { mut v =>
+                            v.text("t${k}", seg, cursor_fg)
+                        }
                     } else if in_sel {
-                        sel
+                        v.stack("s${k}", ui.Box {
+                            w: .Hug, h: .Hug, style: sel_bg,
+                        }) { mut v =>
+                            v.text("t${k}", seg, sel_fg)
+                        }
                     } else {
-                        plain
+                        v.text("t${k}", seg, plain)
                     }
-                    v.text("t${k}", seg, st)
                 }
                 k += 1u64
+            }
+            // Cursor at end of line: no segment covers it, so
+            // draw the block on a trailing space cell.
+            match cursor_disp {
+                .Some(cd) => {
+                    if cd == total {
+                        v.stack("c-end", ui.Box {
+                            w: .Hug, h: .Hug, style: cursor_bg,
+                        }) { mut v =>
+                            v.text("t-end", " ", cursor_fg)
+                        }
+                    }
+                }
+                .None => {}
             }
         }
     }
