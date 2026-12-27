@@ -444,19 +444,6 @@ priv fn gpu_kind(vendor: str) -> str {
     else { "" }
 }
 
-/// The cleaned pci.ids product name for a GPU.
-priv fn pci_product(pci: str, ven_hex: str, dev_hex: str,
-                    vendor: str) -> str {
-    let pname: str = pci_lookup(pci.clone(), ven_hex.clone(), lower_ascii(dev_hex.clone()))
-    if pname.is_empty() {
-        pname = pci_lookup(pci, ven_hex, dev_hex)
-    }
-    if pname.is_empty() {
-        pname = "$vendor GPU"
-    }
-    gpu_clean_name(pname)
-}
-
 /// GPUs from `/sys/class/drm/cardN/device` + pci.ids.
 priv fn detect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
     let out: Vec<GpuInfo> = []
@@ -468,11 +455,18 @@ priv fn detect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
         let vendor_id: str = read_trim("$base/vendor")
         let device_id: str = read_trim("$base/device")
         if vendor_id.is_empty() { continue }
-        let vendor: str = gpu_vendor(vendor_id.clone())
+        let vendor: str = gpu_vendor(vendor_id)
         let dev_hex: str = strip_0x(device_id)
         let ven_hex: str = strip_0x(vendor_id)
-        let pname: str = pci_product(pci.clone(), ven_hex, dev_hex, vendor.clone())
-        let kind: str = gpu_kind(vendor.clone())
+        let pname: str = pci_lookup(pci, ven_hex, lower_ascii(dev_hex))
+        if pname.is_empty() {
+            pname = pci_lookup(pci, ven_hex, dev_hex)
+        }
+        if pname.is_empty() {
+            pname = "$vendor GPU"
+        }
+        pname = gpu_clean_name(pname)
+        let kind: str = gpu_kind(vendor)
         out.push(GpuInfo { name: pname, vendor, kind })
     }
     out
