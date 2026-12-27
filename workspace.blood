@@ -8,6 +8,7 @@ Workspace {
         "exp/bmacs-gui"
         "exp/bmacs-web"
         "exp/blue"
+        "exp/swords"
     ]
     toolchain: "0.0.24"
 }
