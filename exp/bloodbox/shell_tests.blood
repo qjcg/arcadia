@@ -2,7 +2,7 @@ namespace bloodbox
 
 priv fn word_at(tokens: Vec<ShToken>, i: u64) -> str {
     match tokens[i].clone() {
-        .Word(w) => w,
+        .Word(w) => sh_word_text(w),
         _ => "<op>",
     }
 }
@@ -159,5 +159,94 @@ test "sh.Main.Pipeline carries binary bytes unchanged" {
         let headed = sh_exec_line("cat /raw.bin | head -c 3", .None)
         let exp_head: Vec<u8> = [255u8, 254u8, 97u8]
         assert headed.out == exp_head
+    }
+}
+
+test "sh.Main.Variables expansion prefix env and export" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let script = sh_run_script(
+            "X=world\necho hello $X\necho \"hi ${X}!\"\necho '$X'\n",
+            .None,
+            mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
+        )
+        assert script.code == 0u8
+        assert out_text(script) == "hello world\nhi world!\n$X\n"
+        let status = sh_run_script(
+            "false\nif [ $? = 1 ]; then echo yes; else echo no; fi\n",
+            .None,
+            mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
+        )
+        assert out_text(status) == "yes\n"
+        let prefix = sh_exec_line("FOO=bar printenv FOO", .None)
+        assert sh_out_text(prefix) == "bar\n"
+        let after = sh_exec_line("printenv FOO", .None)
+        assert after.code == 1u8
+        let exported = sh_run_script(
+            "X=exp\nexport X\nprintenv X\n",
+            .None,
+            mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
+        )
+        assert out_text(exported) == "exp\n"
+        let positional = sh_run_script(
+            "echo $0 $1 $2 $#\n",
+            .None,
+            mut ShState {
+                vars: [],
+                exported: [],
+                positional: ["one", "two"],
+                arg0: "myscript",
+                last_code: 0,
+            },
+        )
+        assert out_text(positional) == "myscript one two 2\n"
+    }
+}
+
+test "sh.Main.Glob expansion sorted and quoted literal" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/g")?
+        std.sys.write_text("/g/b.txt", "B")?
+        std.sys.write_text("/g/a.txt", "A")?
+        std.sys.write_text("/g/c.log", "C")?
+        let globbed = sh_exec_line("echo /g/*.txt", .None)
+        assert globbed.code == 0u8
+        assert sh_out_text(globbed) == "/g/a.txt /g/b.txt\n"
+        let quoted = sh_exec_line("echo '/g/*.txt'", .None)
+        assert sh_out_text(quoted) == "/g/*.txt\n"
+        let nomatch = sh_exec_line("echo /g/*.zzz", .None)
+        assert sh_out_text(nomatch) == "/g/*.zzz\n"
+    }
+}
+
+test "sh.Main.If while for and-or not" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let branches = sh_run_script(
+            "X=2\nif [ $X = 1 ]; then echo one; elif [ $X = 2 ]; then echo two; else echo other; fi\n",
+            .None,
+            mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
+        )
+        assert out_text(branches) == "two\n"
+        std.sys.write_text("/loopflag", "")?
+        let counted = sh_run_script(
+            "while [ -f /loopflag ]; do echo ran; rm /loopflag; done\necho done\n",
+            .None,
+            mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
+        )
+        assert counted.code == 0u8
+        assert out_text(counted) == "ran\ndone\n"
+        let looper = sh_run_script(
+            "for W in a b c; do echo \"got $W\"; done\n",
+            .None,
+            mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
+        )
+        assert out_text(looper) == "got a\ngot b\ngot c\n"
+        let logic = sh_run_script(
+            "true && echo yes\necho a; false || echo recovered\n! false && echo negated\n",
+            .None,
+            mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
+        )
+        assert out_text(logic) == "yes\na\nrecovered\nnegated\n"
+        let syntax = sh_exec_line("if true; then echo x", .None)
+        assert syntax.code == 2u8
     }
 }

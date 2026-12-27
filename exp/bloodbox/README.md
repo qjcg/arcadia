@@ -101,7 +101,7 @@ System and shell:
 | `hostname` | Machine hostname (nodename, else `$HOSTNAME`)|
 | `printenv` | Print environment values                   |
 | `pwd`      | Canonical working directory                |
-| `sh`       | Tiny shell: `;`, `\|`, `<`, `>`, `>>`, `exit`|
+| `sh`       | Tiny shell: vars, glob, if/while/for       |
 | `sleep`    | Wait (`s`/`m`/`h`/`d` suffixes, fractions) |
 | `test`     | File/string/integer tests (exit 0/1/2)     |
 | `true`     | Exit 0, silently                           |
@@ -154,9 +154,11 @@ Deliberate v1 limits, vs. upstream BusyBox:
   columns; `cp` does not preserve modes; `chmod` symbolic
   `s`/`t` letters are accepted but not applied, and mode
   setting fails on `MemFs` (host fs only).
-- `sh` has no variables, globbing, job control or `cd`
-  (std exposes no chdir); `whoami` comes from the
-  environment (std exposes no uid lookup).
+- `sh` expands variables and globs and runs `if`/`while`/
+  `for`, but has no functions, command substitution, field
+  splitting, job control or `cd` (std exposes no chdir);
+  `whoami` comes from the environment (std exposes no uid
+  lookup).
 - Digests come from `std.crypto`, which the Blood skill
   flags as unaudited: fine for fingerprints, not secrets.
 

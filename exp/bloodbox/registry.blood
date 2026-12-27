@@ -233,7 +233,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: seq [-w] [FIRST [INCR]] LAST\nPrint integers; -w zero-pads to a common width.\n"
     }
     if name == "sh" {
-        return "Usage: sh [SCRIPT] | sh -c COMMAND\nTiny shell over the applets: ';' sequences, '|' pipelines, '<', '>' and '>>' redirection, plus the 'exit [N]' builtin. No variables, globbing, job control or 'cd' (std exposes no chdir).\n"
+        return "Usage: sh [SCRIPT [ARGS...]] | sh -c COMMAND [ARG0 [ARGS...]]\nTiny shell over the applets: ';', '|', '&&', '||', '!', '<', '>', '>>', if/while/for, $VAR/${VAR}/$?/$@/glob expansion, export/set builtins. No cd (std exposes no chdir), functions, command substitution, or field splitting.\n"
     }
     if name == "sha1sum" {
         return "Usage: sha1sum [FILE...]\nSHA-1 digest and name per file (stdin name '-').\n"

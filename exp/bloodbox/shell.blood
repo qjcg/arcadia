@@ -1,113 +1,193 @@
 // The tiny `sh` applet and `xargs`. The shell speaks
-// sequences (`;`), pipelines (`|`) and redirection
-// (`<`, `>`, `>>`) over applet output buffers; there is no
-// job control, no variables, no globbing and no `cd` (std
-// exposes no chdir), so scripts stay predictable.
+// sequences (`;`), pipelines (`|`), redirection (`<`, `>`,
+// `>>`), `&&`/`||`/`!`, and `if`/`while`/`for` compound
+// commands over applet output buffers. Words carry quote
+// parts: single-quoted and backslash-escaped pieces are
+// literal, bare and double-quoted pieces expand `$VAR`,
+// `${VAR}`, `$?`, `$#`, `$@`, `$*`, `$0`..`$9` (no field
+// splitting after expansion — a documented deviation), and
+// unquoted glob characters expand against the Fs layer.
+// `cd` is still refused (std exposes no chdir) and there is
+// no job control; `$$` expands empty (no pid in std).
 namespace bloodbox
 
-/// A shell token: a word or one operator punctuation.
+/// One piece of a shell word: literal (single-quoted or
+/// backslash-escaped) or expandable (bare/double-quoted).
+priv enum ShPart {
+    ShLit(str),
+    ShExpand(str),
+}
+
+/// A shell token: a word (quote parts) or one operator.
 priv enum ShToken {
-    Word(str),
+    Word(Vec<ShPart>),
     Semi,
     Pipe,
     Lt,
     Gt,
     GtGt,
+    AndAnd,
+    OrOr,
 }
 
-/// Splits one shell line into tokens, honoring single and
-/// double quotes and backslash escapes. `#` at a token start
-/// begins a comment.
-priv fn sh_tokenize(line: str) -> Result<Vec<ShToken>, str> {
-    let codes: Vec<std.text.Char> = []
-    for c in line.chars() {
-        codes.push(c)
+/// Flushes `buf` as a part of `kind` (1 literal, 2 expand)
+/// onto `parts` when non-empty.
+priv fn sh_flush_part(mut parts: Vec<ShPart>, buf: str, kind: u64) {
+    if buf.is_empty() { return }
+    if kind == 1u64 {
+        parts.push(.ShLit(buf))
+    } else {
+        parts.push(.ShExpand(buf))
     }
+}
+
+/// Splits shell text into tokens. Newlines are `Semi`
+/// separators; `#` at a word start comments to end of line.
+priv fn sh_tokenize(line: str) -> Result<Vec<ShToken>, str> {
+    let codes: Vec<std.text.Char> = chars_of(line)
     let tokens: Vec<ShToken> = []
-    let cur: str = ""
+    let parts: Vec<ShPart> = []
+    let buf: str = ""
+    let mode: u64 = 0
     let have: bool = false
-    let in_single: bool = false
-    let in_double: bool = false
+    let in_comment: bool = false
     let i: u64 = 0
     while i < codes.len() {
         let c: std.text.Char = codes[i]
-        if in_single {
-            if c == '\'' {
-                in_single = false
-            } else {
-                std.text.push_char(mut cur, c)
+        if in_comment {
+            if c == '\n' {
+                in_comment = false
+                tokens.push(.Semi)
             }
             i += 1u64
             continue
         }
-        if in_double {
-            if c == '"' {
-                in_double = false
-            } else if c == '\\' && i + 1u64 < codes.len() {
-                i += 1u64
-                std.text.push_char(mut cur, codes[i])
+        if mode == 1u64 {
+            if c == '\'' {
+                sh_flush_part(mut parts, buf, 1)
+                buf = ""
+                mode = 0
             } else {
-                std.text.push_char(mut cur, c)
+                std.text.push_char(mut buf, c)
+            }
+            i += 1u64
+            continue
+        }
+        if mode == 2u64 {
+            if c == '"' {
+                sh_flush_part(mut parts, buf, 2)
+                buf = ""
+                mode = 0
+            } else if c == '\\' && i + 1u64 < codes.len() {
+                sh_flush_part(mut parts, buf, 2)
+                buf = ""
+                let lb: str = ""
+                std.text.push_char(mut lb, codes[i + 1u64])
+                parts.push(.ShLit(lb))
+                i += 1u64
+            } else {
+                std.text.push_char(mut buf, c)
             }
             i += 1u64
             continue
         }
         if c == '\'' {
-            in_single = true
+            sh_flush_part(mut parts, buf, 2)
+            buf = ""
+            mode = 1
             have = true
         } else if c == '"' {
-            in_double = true
+            sh_flush_part(mut parts, buf, 2)
+            buf = ""
+            mode = 2
             have = true
         } else if c == '\\' && i + 1u64 < codes.len() {
-            i += 1u64
-            std.text.push_char(mut cur, codes[i])
+            sh_flush_part(mut parts, buf, 2)
+            buf = ""
+            let lb: str = ""
+            std.text.push_char(mut lb, codes[i + 1u64])
+            parts.push(.ShLit(lb))
             have = true
-        } else if c == ' ' || c == '\t' {
-            if have {
-                tokens.push(.Word(cur.clone()))
-                cur = ""
-                have = false
+            i += 1u64
+        } else if c == '#' && !have && parts.is_empty() && buf.is_empty() {
+            in_comment = true
+        } else if c == ' ' || c == '\t' || c == '\r' {
+            sh_flush_part(mut parts, buf, 2)
+            buf = ""
+            if have || !parts.is_empty() {
+                tokens.push(.Word(parts))
+                parts = []
             }
-        } else if c == '#' && !have {
-            break
-        } else if c == ';' || c == '|' || c == '<' || c == '>' {
-            if have {
-                tokens.push(.Word(cur.clone()))
-                cur = ""
-                have = false
+            have = false
+        } else if c == '\n' || c == ';' {
+            sh_flush_part(mut parts, buf, 2)
+            buf = ""
+            if have || !parts.is_empty() {
+                tokens.push(.Word(parts))
+                parts = []
             }
+            have = false
+            tokens.push(.Semi)
+        } else if c == '|' || c == '&' {
+            sh_flush_part(mut parts, buf, 2)
+            buf = ""
+            if have || !parts.is_empty() {
+                tokens.push(.Word(parts))
+                parts = []
+            }
+            have = false
+            if i + 1u64 < codes.len() && codes[i + 1u64] == c {
+                if c == '|' {
+                    tokens.push(.OrOr)
+                } else {
+                    tokens.push(.AndAnd)
+                }
+                i += 1u64
+            } else if c == '|' {
+                tokens.push(.Pipe)
+            } else {
+                tokens.push(.Semi)
+            }
+        } else if c == '<' || c == '>' {
+            sh_flush_part(mut parts, buf, 2)
+            buf = ""
+            if have || !parts.is_empty() {
+                tokens.push(.Word(parts))
+                parts = []
+            }
+            have = false
             if c == '>' && i + 1u64 < codes.len() && codes[i + 1u64] == '>' {
                 tokens.push(.GtGt)
                 i += 1u64
-            } else if c == ';' {
-                tokens.push(.Semi)
-            } else if c == '|' {
-                tokens.push(.Pipe)
             } else if c == '<' {
                 tokens.push(.Lt)
             } else {
                 tokens.push(.Gt)
             }
         } else {
-            std.text.push_char(mut cur, c)
+            std.text.push_char(mut buf, c)
             have = true
         }
         i += 1u64
     }
-    if in_single || in_double {
+    if mode == 1u64 || mode == 2u64 {
         return .Err("unterminated quote")
     }
-    if have {
-        tokens.push(.Word(cur))
+    sh_flush_part(mut parts, buf, 2)
+    if have || !parts.is_empty() {
+        tokens.push(.Word(parts))
     }
     .Ok(tokens)
 }
 
-/// One pipeline stage: words plus redirection targets.
+/// One pipeline stage: words (quote parts) plus redirection
+/// targets.
 priv struct ShStage {
-    pub words: Vec<str>,
-    pub in_file: str,
-    pub out_file: str,
+    pub words: Vec<Vec<ShPart>>,
+    pub in_file: Vec<ShPart>,
+    pub has_in: bool,
+    pub out_file: Vec<ShPart>,
+    pub has_out: bool,
     pub append_out: bool,
 }
 
@@ -129,175 +209,987 @@ priv fn sh_out_text(r: ShResult) -> str {
     std.text.from_utf8_lossy(r.out.view_of())
 }
 
-/// Splits `tokens` at every `Pipe`.
-priv fn sh_split_pipes(tokens: Vec<ShToken>) -> Vec<Vec<ShToken>> {
-    let stages: Vec<Vec<ShToken>> = []
-    let current: Vec<ShToken> = []
+/// Mutable shell execution state: variables (ordered),
+/// exported names, positional parameters, `$0`, `$?`.
+priv struct ShState {
+    pub vars: Vec<(str, str)>,
+    pub exported: Vec<str>,
+    pub positional: Vec<str>,
+    pub arg0: str,
+    pub last_code: u8,
+}
+
+/// A parsed shell command (see the file header).
+priv enum ShCmd {
+    ShSeq(Vec<ShCmd>),
+    ShPipe(Vec<ShStage>),
+    ShAnd(ShCmd, ShCmd),
+    ShOr(ShCmd, ShCmd),
+    ShNot(ShCmd),
+    ShIf(Vec<(ShCmd, ShCmd)>, Option<ShCmd>),
+    ShWhile(ShCmd, ShCmd),
+    ShFor(str, Vec<Vec<ShPart>>, ShCmd),
+}
+
+/// The raw text of a word (parts concatenated, unexpanded).
+priv fn sh_word_text(word: Vec<ShPart>) -> str {
+    let out: str = ""
     let i: u64 = 0
-    while i < tokens.len() {
-        match tokens[i].clone() {
-            .Pipe => {
-                stages.push(current)
-                current = []
-            }
-            _ => current.push(tokens[i].clone()),
+    while i < word.len() {
+        match word[i].clone() {
+            .ShLit(s) => out.push(s),
+            .ShExpand(s) => out.push(s),
         }
         i += 1u64
     }
-    stages.push(current)
-    stages
+    out
+}
+
+/// The raw text of the word token at `at`, if any.
+priv fn sh_token_word_text(tokens: Vec<ShToken>, at: u64) -> Option<str> {
+    if at >= tokens.len() { return .None }
+    match tokens[at].clone() {
+        .Word(w) => .Some(sh_word_text(w)),
+        _ => .None,
+    }
+}
+
+/// Whether the token at `at` is a word in `stops`.
+priv fn sh_is_stop_word(tokens: Vec<ShToken>, at: u64, stops: Vec<str>) -> bool {
+    match sh_token_word_text(tokens, at) {
+        .Some(w) => {
+            let i: u64 = 0
+            while i < stops.len() {
+                if stops[i] == w { return true }
+                i += 1u64
+            }
+            false
+        }
+        .None => false,
+    }
+}
+
+/// Skips `Semi` tokens starting at `at`.
+priv fn sh_skip_semis(tokens: Vec<ShToken>, at: u64) -> u64 {
+    let cur: u64 = at
+    while cur < tokens.len() {
+        match tokens[cur].clone() {
+            .Semi => cur += 1u64,
+            _ => break,
+        }
+    }
+    cur
+}
+
+/// Consumes the expected keyword word at `at`.
+priv fn sh_expect_word(
+    tokens: Vec<ShToken>, at: u64, word: str,
+) -> Result<u64, str> {
+    match sh_token_word_text(tokens, at) {
+        .Some(w) => {
+            if w == word {
+                .Ok(at + 1u64)
+            } else {
+                .Err("syntax error: expected '$word'")
+            }
+        }
+        .None => .Err("syntax error: expected '$word'"),
+    }
 }
 
 /// Parses one stage's redirections out of its tokens.
-priv fn sh_parse_stage(tokens: Vec<ShToken>) -> Result<ShStage, str> {
-    let words: Vec<str> = []
-    let in_file: str = ""
-    let out_file: str = ""
-    let append_out: bool = false
+priv fn sh_parse_stage_words(
+    slice: Vec<ShToken>,
+) -> Result<ShStage, str> {
+    let stage: ShStage = ShStage {
+        words: [],
+        in_file: [],
+        has_in: false,
+        out_file: [],
+        has_out: false,
+        append_out: false,
+    }
     let i: u64 = 0
-    while i < tokens.len() {
-        match tokens[i].clone() {
-            .Word(w) => words.push(w),
+    while i < slice.len() {
+        match slice[i].clone() {
+            .Word(w) => stage.words.push(w),
             .Lt => {
                 i += 1u64
-                if i >= tokens.len() {
+                if i >= slice.len() {
                     return .Err("syntax error: missing redirect target")
                 }
-                match tokens[i].clone() {
-                    .Word(w) => in_file = w,
+                match slice[i].clone() {
+                    .Word(w) => {
+                        stage.in_file = w
+                        stage.has_in = true
+                    }
                     _ => return .Err("syntax error: missing redirect target"),
                 }
             }
             .Gt => {
                 i += 1u64
-                if i >= tokens.len() {
+                if i >= slice.len() {
                     return .Err("syntax error: missing redirect target")
                 }
-                match tokens[i].clone() {
-                    .Word(w) => out_file = w,
+                match slice[i].clone() {
+                    .Word(w) => {
+                        stage.out_file = w
+                        stage.has_out = true
+                    }
                     _ => return .Err("syntax error: missing redirect target"),
                 }
-                append_out = false
+                stage.append_out = false
             }
             .GtGt => {
                 i += 1u64
-                if i >= tokens.len() {
+                if i >= slice.len() {
                     return .Err("syntax error: missing redirect target")
                 }
-                match tokens[i].clone() {
-                    .Word(w) => out_file = w,
+                match slice[i].clone() {
+                    .Word(w) => {
+                        stage.out_file = w
+                        stage.has_out = true
+                    }
                     _ => return .Err("syntax error: missing redirect target"),
                 }
-                append_out = true
+                stage.append_out = true
             }
             _ => return .Err("syntax error: unexpected token"),
         }
         i += 1u64
     }
-    .Ok(ShStage { words, in_file, out_file, append_out })
+    .Ok(stage)
 }
 
-/// Runs one pipeline (a `;`-free token list).
+/// Parses a pipeline starting at `at`.
+priv fn sh_parse_pipeline(
+    tokens: Vec<ShToken>, at: u64,
+) -> Result<(ShCmd, u64), str> {
+    let stages: Vec<ShStage> = []
+    let cur: u64 = at
+    let done: bool = false
+    while !done {
+        let start: u64 = cur
+        while cur < tokens.len() {
+            match tokens[cur].clone() {
+                .Semi => break,
+                .Pipe => break,
+                .AndAnd => break,
+                .OrOr => break,
+                _ => cur += 1u64,
+            }
+        }
+        let slice: Vec<ShToken> = tokens.slice(start, cur)
+        let stage: ShStage = match sh_parse_stage_words(slice) {
+            .Ok(s) => s,
+            .Err(e) => return .Err(e),
+        }
+        stages.push(stage)
+        if cur < tokens.len() {
+            match tokens[cur].clone() {
+                .Pipe => {
+                    cur += 1u64
+                    if cur >= tokens.len() {
+                        return .Err("syntax error: empty pipeline stage")
+                    }
+                    continue
+                }
+                _ => (),
+            }
+        }
+        done = true
+    }
+    .Ok((ShCmd.ShPipe(stages), cur))
+}
+
+/// Whether `s` is a valid shell variable name.
+priv fn sh_is_valid_name(s: str) -> bool {
+    if s.is_empty() { return false }
+    let codes: Vec<std.text.Char> = chars_of(s)
+    let i: u64 = 0
+    while i < codes.len() {
+        let c: std.text.Char = codes[i]
+        let v: u32 = c.to_u64().to_u32()
+        let alpha: bool = (v >= 'A' && v <= 'Z') || (v >= 'a' && v <= 'z') || v == '_'
+        let digit: bool = v >= '0' && v <= '9'
+        if !alpha && !(digit && i > 0u64) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Parses `for VAR [in WORD...] do BODY done` (the `for`
+/// keyword itself already consumed).
+priv fn sh_parse_for(
+    tokens: Vec<ShToken>, at: u64,
+) -> Result<(ShCmd, u64), str> {
+    let var_name: str = match sh_token_word_text(tokens, at) {
+        .Some(w) => w,
+        .None => return .Err("syntax error: expected variable name after 'for'"),
+    }
+    if !sh_is_valid_name(var_name) {
+        return .Err("syntax error: invalid for variable")
+    }
+    let cur: u64 = at + 1u64
+    let words: Vec<Vec<ShPart>> = []
+    match sh_token_word_text(tokens, cur) {
+        .Some(w) => {
+            if w == "in" {
+                cur += 1u64
+                while cur < tokens.len() {
+                    match tokens[cur].clone() {
+                        .Word(wd) => {
+                            words.push(wd)
+                            cur += 1u64
+                        }
+                        _ => break,
+                    }
+                }
+            }
+        }
+        .None => (),
+    }
+    let after_semis: u64 = sh_skip_semis(tokens, cur)
+    let after_do: u64 = match sh_expect_word(tokens, after_semis, "do") {
+        .Ok(n) => n,
+        .Err(e) => return .Err(e),
+    }
+    let body_parsed: (ShCmd, u64) = match sh_parse_seq(tokens, after_do, ["done"]) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let end: u64 = match sh_expect_word(tokens, body_parsed.1, "done") {
+        .Ok(n) => n,
+        .Err(e) => return .Err(e),
+    }
+    .Ok((ShCmd.ShFor(var_name, words, body_parsed.0), end))
+}
+
+/// Parses `if`/`elif`/`else`/`fi` (the `if` already consumed).
+priv fn sh_parse_if(
+    tokens: Vec<ShToken>, at: u64,
+) -> Result<(ShCmd, u64), str> {
+    let branches: Vec<(ShCmd, ShCmd)> = []
+    let else_body: Option<ShCmd> = .None
+    let cur: u64 = at
+    let done: bool = false
+    while !done {
+        let cond_parsed: (ShCmd, u64) = match sh_parse_seq(tokens, cur, ["then"]) {
+            .Ok(p) => p,
+            .Err(e) => return .Err(e),
+        }
+        let after_then: u64 = match sh_expect_word(tokens, cond_parsed.1, "then") {
+            .Ok(n) => n,
+            .Err(e) => return .Err(e),
+        }
+        let body_parsed: (ShCmd, u64) = match sh_parse_seq(
+            tokens, after_then, ["elif", "else", "fi"],
+        ) {
+            .Ok(p) => p,
+            .Err(e) => return .Err(e),
+        }
+        branches.push((cond_parsed.0, body_parsed.0))
+        cur = body_parsed.1
+        match sh_token_word_text(tokens, cur) {
+            .Some(w) => {
+                if w == "elif" {
+                    cur += 1u64
+                    continue
+                }
+                if w == "else" {
+                    cur += 1u64
+                    let eb: (ShCmd, u64) = match sh_parse_seq(tokens, cur, ["fi"]) {
+                        .Ok(p) => p,
+                        .Err(e) => return .Err(e),
+                    }
+                    else_body = .Some(eb.0)
+                    cur = eb.1
+                }
+            }
+            .None => (),
+        }
+        done = true
+    }
+    let end: u64 = match sh_expect_word(tokens, cur, "fi") {
+        .Ok(n) => n,
+        .Err(e) => return .Err(e),
+    }
+    .Ok((ShCmd.ShIf(branches, else_body), end))
+}
+
+/// Parses `while COND; do BODY; done` (`while` consumed).
+priv fn sh_parse_while(
+    tokens: Vec<ShToken>, at: u64,
+) -> Result<(ShCmd, u64), str> {
+    let cond_parsed: (ShCmd, u64) = match sh_parse_seq(tokens, at, ["do"]) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let after_do: u64 = match sh_expect_word(tokens, cond_parsed.1, "do") {
+        .Ok(n) => n,
+        .Err(e) => return .Err(e),
+    }
+    let body_parsed: (ShCmd, u64) = match sh_parse_seq(tokens, after_do, ["done"]) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let end: u64 = match sh_expect_word(tokens, body_parsed.1, "done") {
+        .Ok(n) => n,
+        .Err(e) => return .Err(e),
+    }
+    .Ok((ShCmd.ShWhile(cond_parsed.0, body_parsed.0), end))
+}
+
+/// Parses one command at `at` (compound keywords first).
+priv fn sh_parse_command(
+    tokens: Vec<ShToken>, at: u64,
+) -> Result<(ShCmd, u64), str> {
+    match sh_token_word_text(tokens, at) {
+        .Some(w) => {
+            if w == "if" {
+                return sh_parse_if(tokens, at + 1u64)
+            }
+            if w == "while" {
+                return sh_parse_while(tokens, at + 1u64)
+            }
+            if w == "for" {
+                return sh_parse_for(tokens, at + 1u64)
+            }
+        }
+        .None => (),
+    }
+    sh_parse_pipeline(tokens, at)
+}
+
+/// Parses `!` negation (operand follows).
+priv fn sh_parse_not(
+    tokens: Vec<ShToken>, at: u64,
+) -> Result<(ShCmd, u64), str> {
+    match sh_token_word_text(tokens, at) {
+        .Some(w) => {
+            if w == "!" {
+                let inner: (ShCmd, u64) = match sh_parse_not(tokens, at + 1u64) {
+                    .Ok(p) => p,
+                    .Err(e) => return .Err(e),
+                }
+                return .Ok((ShCmd.ShNot(inner.0), inner.1))
+            }
+        }
+        .None => (),
+    }
+    sh_parse_command(tokens, at)
+}
+
+/// Parses `cmd (('&&'|'||') cmd)*` at `at`.
+priv fn sh_parse_andor(
+    tokens: Vec<ShToken>, at: u64,
+) -> Result<(ShCmd, u64), str> {
+    let first: (ShCmd, u64) = match sh_parse_not(tokens, at) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let acc: ShCmd = first.0
+    let cur: u64 = first.1
+    let done: bool = false
+    while !done {
+        match tokens[cur].clone() {
+            .AndAnd => {
+                let rhs: (ShCmd, u64) = match sh_parse_not(tokens, cur + 1u64) {
+                    .Ok(p) => p,
+                    .Err(e) => return .Err(e),
+                }
+                acc = ShCmd.ShAnd(acc, rhs.0)
+                cur = rhs.1
+            }
+            .OrOr => {
+                let rhs: (ShCmd, u64) = match sh_parse_not(tokens, cur + 1u64) {
+                    .Ok(p) => p,
+                    .Err(e) => return .Err(e),
+                }
+                acc = ShCmd.ShOr(acc, rhs.0)
+                cur = rhs.1
+            }
+            _ => done = true,
+        }
+    }
+    .Ok((acc, cur))
+}
+
+/// Parses a `;`-separated sequence stopping at `stops` (or
+/// end of tokens). Returns the sequence and the next index.
+priv fn sh_parse_seq(
+    tokens: Vec<ShToken>, at: u64, stops: Vec<str>,
+) -> Result<(ShCmd, u64), str> {
+    let cmds: Vec<ShCmd> = []
+    let cur: u64 = sh_skip_semis(tokens, at)
+    let done: bool = false
+    while !done {
+        if cur >= tokens.len() || sh_is_stop_word(tokens, cur, stops) {
+            done = true
+            continue
+        }
+        let parsed: (ShCmd, u64) = match sh_parse_andor(tokens, cur) {
+            .Ok(p) => p,
+            .Err(e) => return .Err(e),
+        }
+        cmds.push(parsed.0)
+        cur = parsed.1
+        let after: u64 = sh_skip_semis(tokens, cur)
+        if after == cur && cur < tokens.len() &&
+            !sh_is_stop_word(tokens, cur, stops)
+        {
+            return .Err("syntax error: expected separator")
+        }
+        cur = after
+    }
+    .Ok((ShCmd.ShSeq(cmds), cur))
+}
+
+/// Looks up a shell variable (shell vars win over `$Env`).
+priv fn sh_lookup_var(name: str, state: ShState) -> str
+needs { std.sys.Env } {
+    let i: u64 = state.vars.len()
+    while i > 0u64 {
+        if state.vars[i - 1u64].0 == name {
+            return state.vars[i - 1u64].1.clone()
+        }
+        i -= 1u64
+    }
+    std.sys.Env.var(name) ?? ""
+}
+
+/// Sets a shell variable (replace in place or append).
+priv fn sh_set_var(mut state: ShState, name: str, value: str) {
+    let i: u64 = 0
+    while i < state.vars.len() {
+        if state.vars[i].0 == name {
+            state.vars[i] = (name, value)
+            return
+        }
+        i += 1u64
+    }
+    state.vars.push((name, value))
+}
+
+/// Marks `name` exported for child applets.
+priv fn sh_mark_exported(mut state: ShState, name: str) {
+    let i: u64 = 0
+    while i < state.exported.len() {
+        if state.exported[i] == name { return }
+        i += 1u64
+    }
+    state.exported.push(name)
+}
+
+/// Expands one special parameter name (`?`, `#`, `@`, `*`,
+/// digits, or a variable name) against `state`.
+priv fn sh_lookup_special(name: str, state: ShState) -> str
+needs { std.sys.Env } {
+    if name == "?" {
+        return "${state.last_code}"
+    }
+    if name == "#" {
+        return "${state.positional.len()}"
+    }
+    if name == "@" || name == "*" {
+        let joined: str = ""
+        let i: u64 = 0
+        while i < state.positional.len() {
+            if i > 0u64 { joined.push(" ") }
+            joined.push(state.positional[i].clone())
+            i += 1u64
+        }
+        return joined
+    }
+    if name == "0" {
+        return state.arg0.clone()
+    }
+    match parse_u64_opt(name) {
+        .Some(n) => {
+            if n >= 1u64 && n <= state.positional.len() {
+                state.positional[n - 1u64].clone()
+            } else {
+                ""
+            }
+        }
+        .None => sh_lookup_var(name, state),
+    }
+}
+
+/// Expands `$…` forms in one expandable word piece.
+priv fn sh_expand_dollars(text: str, state: ShState) -> str
+needs { std.sys.Env } {
+    let codes: Vec<std.text.Char> = chars_of(text)
+    let out: str = ""
+    let i: u64 = 0
+    while i < codes.len() {
+        let c: std.text.Char = codes[i]
+        if c != '$' {
+            std.text.push_char(mut out, c)
+            i += 1u64
+            continue
+        }
+        if i + 1u64 >= codes.len() {
+            out.push("$")
+            i += 1u64
+            continue
+        }
+        let n: std.text.Char = codes[i + 1u64]
+        if n == '{' {
+            let close: u64 = i + 2u64
+            let mut found: bool = false
+            while close < codes.len() {
+                if codes[close] == '}' {
+                    found = true
+                    break
+                }
+                close += 1u64
+            }
+            if !found {
+                out.push("$")
+                i += 1u64
+                continue
+            }
+            let name: str = ""
+            let k: u64 = i + 2u64
+            while k < close {
+                std.text.push_char(mut name, codes[k])
+                k += 1u64
+            }
+            out.push(sh_lookup_special(name, state))
+            i = close + 1u64
+            continue
+        }
+        let nv: u32 = n.to_u64().to_u32()
+        if nv >= '0' && nv <= '9' {
+            let one: str = "${n}"
+            out.push(sh_lookup_special(one, state))
+            i += 2u64
+            continue
+        }
+        if n == '?' || n == '#' || n == '@' || n == '*' {
+            let one: str = "${n}"
+            out.push(sh_lookup_special(one, state))
+            i += 2u64
+            continue
+        }
+        if n == '$' {
+            i += 2u64
+            continue
+        }
+        let is_name_start: bool =
+            (nv >= 'A' && nv <= 'Z') || (nv >= 'a' && nv <= 'z') || nv == '_'
+        if is_name_start {
+            let name: str = ""
+            let k: u64 = i + 1u64
+            while k < codes.len() {
+                let kv: u32 = codes[k].to_u64().to_u32()
+                let ok_char: bool = (kv >= 'A' && kv <= 'Z') ||
+                    (kv >= 'a' && kv <= 'z') || kv == '_' ||
+                    (kv >= '0' && kv <= '9')
+                if !ok_char { break }
+                std.text.push_char(mut name, codes[k])
+                k += 1u64
+            }
+            out.push(sh_lookup_special(name, state))
+            i = k
+            continue
+        }
+        out.push("$")
+        i += 1u64
+    }
+    out
+}
+
+/// Expands one word's parts (literals verbatim, other parts
+/// dollar-expanded). No field splitting (documented).
+priv fn sh_expand_parts(parts: Vec<ShPart>, state: ShState) -> str
+needs { std.sys.Env } {
+    let out: str = ""
+    let i: u64 = 0
+    while i < parts.len() {
+        match parts[i].clone() {
+            .ShLit(s) => out.push(s),
+            .ShExpand(s) => out.push(sh_expand_dollars(s, state)),
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Whether a word has any expandable part (glob-eligible).
+priv fn sh_word_has_expand(parts: Vec<ShPart>) -> bool {
+    let i: u64 = 0
+    while i < parts.len() {
+        match parts[i].clone() {
+            .ShExpand(_) => return true,
+            .ShLit(_) => (),
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Glob-expands one expanded word against the Fs layer
+/// (no match keeps the literal word, POSIX-style; dotfiles
+/// need a leading dot in the pattern).
+priv fn sh_glob_expand(word: str) -> Vec<str> needs { std.sys.Fs } {
+    let has_glob: bool = word.contains("*") || word.contains("?") ||
+        word.contains("[")
+    if !has_glob {
+        return [word.clone()]
+    }
+    let slash: Option<u64> = try { .Some(word.find("/")?) } catch {
+        std.NotFound { .. } => .None,
+    }
+    let dir: str = ""
+    let base_pat: str = ""
+    let prefix: str = ""
+    match slash {
+        .Some(_) => {
+            let last_slash: u64 = 0
+            let bytes: [u8] = word
+            let bi: u64 = 0
+            while bi < bytes.len() {
+                if bytes[bi] == '/' { last_slash = bi }
+                bi += 1u64
+            }
+            dir = if last_slash == 0u64 {
+                "/".clone()
+            } else {
+                word[..last_slash].clone()
+            }
+            base_pat = word[last_slash + 1u64..].clone()
+            prefix = word[..last_slash + 1u64].clone()
+        }
+        .None => {
+            dir = ".".clone()
+            base_pat = word.clone()
+        }
+    }
+    let entries_res: Result<Vec<std.sys.DirEntry>, str> = try {
+        .Ok(std.sys.Fs.list(dir)?)
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+    }
+    match entries_res {
+        .Err(_) => [word.clone()],
+        .Ok(entries) => {
+            let matches: Vec<str> = []
+            let i: u64 = 0
+            while i < entries.len() {
+                let entry_name: str = entries[i].name.clone()
+                let dot_hidden: bool = entry_name.starts_with(".") &&
+                    !base_pat.starts_with(".")
+                if !dot_hidden && glob_match(base_pat, entry_name.clone()) {
+                    matches.push("$prefix$entry_name")
+                }
+                i += 1u64
+            }
+            if matches.is_empty() {
+                [word.clone()]
+            } else {
+                matches.sort_by { a, b => a.cmp(b) }
+                matches
+            }
+        }
+    }
+}
+
+/// Expands + globs one stage word into zero or more words.
+priv fn sh_expand_word(
+    word: Vec<ShPart>, state: ShState,
+) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let expanded: str = sh_expand_parts(word, state)
+    if sh_word_has_expand(word) {
+        sh_glob_expand(expanded)
+    } else {
+        [expanded]
+    }
+}
+
+/// Splits a leading `NAME=value` prefix off a word.
+priv fn sh_assignment_split(w: str) -> Option<(str, str)> {
+    let eq: Option<u64> = try { .Some(w.find("=")?) } catch {
+        std.NotFound { .. } => .None,
+    }
+    match eq {
+        .Some(at) => {
+            if at == 0u64 { return .None }
+            let key: str = w[..at].clone()
+            if sh_is_valid_name(key) {
+                .Some((key, w[at + 1u64..].clone()))
+            } else {
+                .None
+            }
+        }
+        .None => .None,
+    }
+}
+
+/// Splits expanded words into leading assignments + argv.
+priv fn sh_split_assignments(
+    expanded: Vec<str>,
+) -> (Vec<(str, str)>, Vec<str>) {
+    let assigns: Vec<(str, str)> = []
+    let argv: Vec<str> = []
+    let still_assigning: bool = true
+    let i: u64 = 0
+    while i < expanded.len() {
+        let w: str = expanded[i].clone()
+        if still_assigning {
+            match sh_assignment_split(w.clone()) {
+                .Some(pair) => {
+                    assigns.push(pair)
+                    i += 1u64
+                    continue
+                }
+                .None => still_assigning = false,
+            }
+        }
+        argv.push(w)
+        i += 1u64
+    }
+    (assigns, argv)
+}
+
+/// Runs one applet under an env overlay (prefix assignments
+/// plus exported shell variables), via the `env` machinery.
+priv fn sh_run_with_overlay(
+    ops: Vec<EnvOp>, argv: Vec<str>, supplied: Option<Vec<u8>>,
+) -> Outcome
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let entries: Vec<(str, str)> = apply_env_ops(
+        move std.sys.Env.vars(), ops,
+    )
+    match env_map_of(entries) {
+        .Ok(map) => env_run_patched(move map, argv, supplied),
+        .Err(e) => err_out(1, "bloodbox: sh: $e\n"),
+    }
+}
+
+/// Merges two shell results (second wins on code/exited).
+priv fn sh_merge(a: ShResult, b: ShResult) -> ShResult {
+    let out: Vec<u8> = a.out.clone()
+    out.append_move(b.out.clone())
+    ShResult {
+        code: b.code,
+        out,
+        err: "${a.err}${b.err}",
+        exited: a.exited || b.exited,
+    }
+}
+
+/// Runs one pipeline (a `;`-free token list) under `state`.
 priv fn sh_exec_pipeline(
-    tokens: Vec<ShToken>, supplied: Option<Vec<u8>>,
+    stages: Vec<ShStage>, supplied: Option<Vec<u8>>, mut state: ShState,
 ) -> ShResult
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
-    let raw_stages: Vec<Vec<ShToken>> = sh_split_pipes(tokens)
     let out_text: Vec<u8> = []
     let err_text: str = ""
     let code: u8 = 0
     let exited: bool = false
     let pipe_input: Option<Vec<u8>> = supplied.clone()
     let stage_idx: u64 = 0
-    while stage_idx < raw_stages.len() {
-        let stage: ShStage = match sh_parse_stage(raw_stages[stage_idx].clone()) {
-            .Ok(s) => s,
-            .Err(e) => {
-                let msg: str = "$err_text"
-                msg.push("sh: $e\n")
+    while stage_idx < stages.len() {
+        let stage: ShStage = stages[stage_idx].clone()
+        if stage.words.is_empty() && !stage.has_in && !stage.has_out {
+            if stage_idx + 1u64 < stages.len() {
+                let msg: str = err_text.clone()
+                msg.push("bloodbox: sh: syntax error: empty pipeline stage\n")
                 return sh_result(2, out_text, msg, exited)
-            }
-        }
-        if stage.words.is_empty() && stage.in_file.is_empty() &&
-            stage.out_file.is_empty()
-        {
-            if stage_idx + 1u64 < raw_stages.len() {
-                let msg2: str = "$err_text"
-                msg2.push("sh: syntax error: empty pipeline stage\n")
-                return sh_result(2, out_text, msg2, exited)
             }
             stage_idx += 1u64
             continue
         }
         // Stage stdin: redirect wins, then the pipe, then the
         // script's own stdin for the first stage.
-        let stage_input: Option<Vec<u8>> = if !stage.in_file.is_empty() {
+        let stage_input: Option<Vec<u8>> = if stage.has_in {
+            let in_name: str = sh_expand_parts(stage.in_file, state)
             let got: Result<Vec<u8>, str> = try {
-                .Ok(std.sys.Fs.read(stage.in_file)?)
+                .Ok(std.sys.Fs.read(in_name)?)
             } catch {
                 std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
             }
             match got {
                 .Ok(b) => .Some(b),
                 .Err(e) => {
-                    let msg3: str = "$err_text"
-                    msg3.push("bloodbox: sh: $e\n")
-                    return sh_result(1, out_text, msg3, exited)
+                    let msg2: str = err_text.clone()
+                    msg2.push("bloodbox: sh: $e\n")
+                    return sh_result(1, out_text, msg2, exited)
                 }
             }
         } else {
             pipe_input.clone()
         }
-        let solo: bool = raw_stages.len() == 1u64
-        let first_word: str = if stage.words.is_empty() { "" } else { stage.words[0].clone() }
-        if solo && first_word == "exit" {
-            let exit_code: u8 = if stage.words.len() > 1u64 {
-                match parse_u64_opt(stage.words[1].clone()) {
+        // Expand + glob the command words.
+        let expanded: Vec<str> = []
+        let wi: u64 = 0
+        while wi < stage.words.len() {
+            let got_words: Vec<str> = sh_expand_word(stage.words[wi], state)
+            let gi: u64 = 0
+            while gi < got_words.len() {
+                expanded.push(got_words[gi].clone())
+                gi += 1u64
+            }
+            wi += 1u64
+        }
+        let split: (Vec<(str, str)>, Vec<str>) = sh_split_assignments(expanded)
+        let assigns: Vec<(str, str)> = split.0
+        let argv: Vec<str> = split.1
+        let stage_out: Vec<u8> = []
+        if argv.is_empty() {
+            // Assignments only: persist into the shell state.
+            let ai: u64 = 0
+            while ai < assigns.len() {
+                sh_set_var(mut state, assigns[ai].0.clone(), assigns[ai].1.clone())
+                ai += 1u64
+            }
+            code = 0
+            if stage.has_out {
+                let out_name: str = sh_expand_parts(stage.out_file, state)
+                if stage.append_out {
+                    if !fs_exists(out_name) {
+                        let made: Result<(), str> = write_bytes_or(out_name, [])
+                        match made {
+                            .Ok(()) => (),
+                            .Err(e) => {
+                                err_text.push("bloodbox: sh: $e\n")
+                                code = 1
+                            }
+                        }
+                    }
+                } else {
+                    let made2: Result<(), str> = write_bytes_or(out_name, [])
+                    match made2 {
+                        .Ok(()) => (),
+                        .Err(e) => {
+                            err_text.push("bloodbox: sh: $e\n")
+                            code = 1
+                        }
+                    }
+                }
+            }
+            pipe_input = .Some([])
+            stage_idx += 1u64
+            continue
+        }
+        let first_word: str = argv[0].clone()
+        if first_word == "exit" {
+            let exit_code: u8 = if argv.len() > 1u64 {
+                match parse_u64_opt(argv[1].clone()) {
                     .Some(v) => (v % 256u64).to_u8(),
                     .None => {
-                        err_text.push("bloodbox: sh: exit: ${stage.words[1]}: numeric argument required\n")
+                        err_text.push(
+                            "bloodbox: sh: exit: ${argv[1]}: numeric argument required\n",
+                        )
                         return sh_result(2, out_text, err_text, true)
                     }
                 }
             } else {
-                code
+                state.last_code
             }
             return sh_result(exit_code, out_text, err_text, true)
         }
-        if solo && first_word == "cd" {
+        if first_word == "cd" {
             err_text.push("bloodbox: sh: cd: changing directory is not supported by bloodbox sh\n")
             code = 1
+            pipe_input = .Some([])
             stage_idx += 1u64
             continue
         }
-        if solo && first_word == ":" {
-            code = 0
-            stage_idx += 1u64
-            continue
-        }
-        if first_word.is_empty() {
+        if first_word == ":" {
             code = 0
             pipe_input = .Some([])
             stage_idx += 1u64
             continue
         }
-        let cmd_args: Vec<str> = stage.words.slice(1, stage.words.len())
-        let outcome: Outcome = run_applet(first_word, cmd_args, stage_input)
+        if first_word == "export" {
+            let ei: u64 = 1
+            code = 0
+            while ei < argv.len() {
+                match sh_assignment_split(argv[ei].clone()) {
+                    .Some(pair) => {
+                        sh_set_var(mut state, pair.0.clone(), pair.1.clone())
+                        sh_mark_exported(mut state, pair.0.clone())
+                    }
+                    .None => {
+                        if sh_is_valid_name(argv[ei].clone()) {
+                            sh_mark_exported(mut state, argv[ei].clone())
+                        } else {
+                            err_text.push(
+                                "bloodbox: sh: export: '${argv[ei]}': not a valid identifier\n",
+                            )
+                            code = 1
+                        }
+                    }
+                }
+                ei += 1u64
+            }
+            pipe_input = .Some([])
+            stage_idx += 1u64
+            continue
+        }
+        if first_word == "set" {
+            if argv.len() > 1u64 && argv[1] == "--" {
+                state.positional = argv.slice(2, argv.len())
+                code = 0
+            } else if argv.len() == 1u64 {
+                let vi: u64 = 0
+                while vi < state.vars.len() {
+                    stage_out.append_move(std.bytes.of_str(
+                        "${state.vars[vi].0}=${state.vars[vi].1}\n",
+                    ))
+                    vi += 1u64
+                }
+                code = 0
+            } else {
+                err_text.push("bloodbox: sh: set: unsupported option '${argv[1]}'\n")
+                code = 2
+            }
+            pipe_input = .Some(stage_out.clone())
+            if stage_idx + 1u64 >= stages.len() {
+                out_text = stage_out
+            }
+            stage_idx += 1u64
+            continue
+        }
+        let cmd_args: Vec<str> = argv.slice(1, argv.len())
+        let outcome: Outcome = if assigns.is_empty() && state.exported.is_empty() {
+            run_applet(first_word, cmd_args, stage_input)
+        } else {
+            let ops: Vec<EnvOp> = []
+            let ei: u64 = 0
+            while ei < state.exported.len() {
+                let en: str = state.exported[ei].clone()
+                ops.push(.Set(en.clone(), sh_lookup_var(en, state)))
+                ei += 1u64
+            }
+            let ai: u64 = 0
+            while ai < assigns.len() {
+                ops.push(.Set(assigns[ai].0.clone(), assigns[ai].1.clone()))
+                ai += 1u64
+            }
+            sh_run_with_overlay(ops, argv, stage_input)
+        }
         if !outcome.err.is_empty() {
             err_text.push(outcome.err)
         }
         code = outcome.code
-        let stage_out: Vec<u8> = outcome.out.clone()
-        if !stage.out_file.is_empty() {
+        stage_out = outcome.out.clone()
+        if stage.has_out {
+            let out_name: str = sh_expand_parts(stage.out_file, state)
             let written: Result<(), str> = if stage.append_out {
-                let prior: Vec<u8> = try { std.sys.Fs.read(stage.out_file)? } catch {
+                let prior: Vec<u8> = try { std.sys.Fs.read(out_name)? } catch {
                     std.sys.IoError { .. } => [],
                 }
                 let combined: Vec<u8> = prior
                 combined.append_move(stage_out.clone())
-                write_bytes_or(stage.out_file, combined)
+                write_bytes_or(out_name, combined)
             } else {
-                write_bytes_or(stage.out_file, stage_out)
+                write_bytes_or(out_name, stage_out)
             }
             match written {
                 .Ok(()) => stage_out = [],
@@ -310,82 +1202,225 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
         }
         pipe_input = .Some(stage_out.clone())
         stage_idx += 1u64
-        if stage_idx >= raw_stages.len() {
+        if stage_idx >= stages.len() {
             out_text = stage_out
         }
     }
+    state.last_code = code
     sh_result(code, out_text, err_text, exited)
 }
 
-/// Runs tokenized shell text (`;` sequences of pipelines).
-priv fn sh_exec_tokens(
-    tokens: Vec<ShToken>, supplied: Option<Vec<u8>>,
+/// Executes one parsed command under `state`.
+priv fn sh_exec_cmd(
+    cmd: ShCmd, supplied: Option<Vec<u8>>, mut state: ShState,
 ) -> ShResult
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
-    let out_text: Vec<u8> = []
-    let err_text: str = ""
-    let code: u8 = 0
-    let segment: Vec<ShToken> = []
-    let i: u64 = 0
-    // Always flush the trailing segment after the loop.
-    loop {
-        if i >= tokens.len() {
-            let last_res: ShResult = sh_exec_pipeline(segment, supplied)
-            out_text.append_move(last_res.out.clone())
-            err_text.push(last_res.err)
-            code = last_res.code
-            return sh_result(code, out_text, err_text, last_res.exited)
-        }
-        match tokens[i].clone() {
-            .Semi => {
-                let res: ShResult = sh_exec_pipeline(segment, supplied)
-                out_text.append_move(res.out.clone())
-                err_text.push(res.err)
-                code = res.code
-                if res.exited {
-                    return sh_result(code, out_text, err_text, true)
+    match cmd.clone() {
+        .ShSeq(cmds) => {
+            let acc: ShResult = sh_result(0, [], "", false)
+            let i: u64 = 0
+            while i < cmds.len() {
+                let r: ShResult = sh_exec_cmd(cmds[i], supplied, mut state)
+                acc = sh_merge(acc, r)
+                state.last_code = r.code
+                if r.exited {
+                    return acc
                 }
-                segment = []
+                i += 1u64
             }
-            _ => segment.push(tokens[i].clone()),
+            acc
         }
-        i += 1u64
+        .ShPipe(stages) => sh_exec_pipeline(stages, supplied, mut state),
+        .ShAnd(left, right) => {
+            let r1: ShResult = sh_exec_cmd(left, supplied, mut state)
+            state.last_code = r1.code
+            if r1.exited || r1.code != 0u8 {
+                return r1
+            }
+            let r2: ShResult = sh_exec_cmd(right, supplied, mut state)
+            state.last_code = r2.code
+            sh_merge(r1, r2)
+        }
+        .ShOr(left, right) => {
+            let r1: ShResult = sh_exec_cmd(left, supplied, mut state)
+            state.last_code = r1.code
+            if r1.exited || r1.code == 0u8 {
+                return r1
+            }
+            let r2: ShResult = sh_exec_cmd(right, supplied, mut state)
+            state.last_code = r2.code
+            sh_merge(r1, r2)
+        }
+        .ShNot(inner) => {
+            let r: ShResult = sh_exec_cmd(inner, supplied, mut state)
+            let flipped: u8 = if r.code == 0u8 { 1 } else { 0 }
+            state.last_code = flipped
+            ShResult {
+                code: flipped,
+                out: r.out,
+                err: r.err,
+                exited: r.exited,
+            }
+        }
+        .ShIf(branches, else_body) => {
+            let acc: ShResult = sh_result(0, [], "", false)
+            let bi: u64 = 0
+            while bi < branches.len() {
+                let pair: (ShCmd, ShCmd) = branches[bi]
+                let rc: ShResult = sh_exec_cmd(pair.0, supplied, mut state)
+                acc = sh_merge(acc, rc)
+                state.last_code = rc.code
+                if rc.exited {
+                    return acc
+                }
+                if rc.code == 0u8 {
+                    let rb: ShResult = sh_exec_cmd(pair.1, supplied, mut state)
+                    let merged: ShResult = sh_merge(acc, rb)
+                    state.last_code = rb.code
+                    return merged
+                }
+                bi += 1u64
+            }
+            match else_body {
+                .Some(eb) => {
+                    let rb2: ShResult = sh_exec_cmd(eb, supplied, mut state)
+                    let merged2: ShResult = sh_merge(acc, rb2)
+                    state.last_code = rb2.code
+                    merged2
+                }
+                .None => {
+                    state.last_code = 0
+                    ShResult {
+                        code: 0,
+                        out: acc.out,
+                        err: acc.err,
+                        exited: acc.exited,
+                    }
+                }
+            }
+        }
+        .ShWhile(cond, body) => {
+            let acc2: ShResult = sh_result(0, [], "", false)
+            let last_body: u8 = 0
+            loop {
+                let rc2: ShResult = sh_exec_cmd(cond, supplied, mut state)
+                acc2 = sh_merge(acc2, rc2)
+                state.last_code = rc2.code
+                if rc2.exited {
+                    return acc2
+                }
+                if rc2.code != 0u8 {
+                    break
+                }
+                let rb3: ShResult = sh_exec_cmd(body, supplied, mut state)
+                acc2 = sh_merge(acc2, rb3)
+                state.last_code = rb3.code
+                last_body = rb3.code
+                if rb3.exited {
+                    return acc2
+                }
+            }
+            state.last_code = last_body
+            ShResult {
+                code: last_body,
+                out: acc2.out,
+                err: acc2.err,
+                exited: acc2.exited,
+            }
+        }
+        .ShFor(var_name, words, body) => {
+            let values: Vec<str> = if words.is_empty() {
+                state.positional.clone()
+            } else {
+                let acc_values: Vec<str> = []
+                let wi2: u64 = 0
+                while wi2 < words.len() {
+                    let got_words: Vec<str> = sh_expand_word(words[wi2].clone(), state)
+                    let gi2: u64 = 0
+                    while gi2 < got_words.len() {
+                        acc_values.push(got_words[gi2].clone())
+                        gi2 += 1u64
+                    }
+                    wi2 += 1u64
+                }
+                acc_values
+            }
+            let acc3: ShResult = sh_result(0, [], "", false)
+            let last_for: u8 = 0
+            let vi3: u64 = 0
+            while vi3 < values.len() {
+                sh_set_var(mut state, var_name, values[vi3])
+                let rb4: ShResult = sh_exec_cmd(body, supplied, mut state)
+                acc3 = sh_merge(acc3, rb4)
+                state.last_code = rb4.code
+                last_for = rb4.code
+                if rb4.exited {
+                    return acc3
+                }
+                vi3 += 1u64
+            }
+            state.last_code = last_for
+            ShResult {
+                code: last_for,
+                out: acc3.out,
+                err: acc3.err,
+                exited: acc3.exited,
+            }
+        }
     }
 }
 
-/// Runs one shell line.
+/// Runs a whole script text under `state`.
+priv fn sh_run_script(
+    script: str, supplied: Option<Vec<u8>>, mut state: ShState,
+) -> Outcome
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let tokens: Vec<ShToken> = match sh_tokenize(script) {
+        .Ok(t) => t,
+        .Err(e) => return err_out(2, "bloodbox: sh: $e\n"),
+    }
+    let ntok: u64 = tokens.len()
+    match sh_parse_seq(tokens, 0u64, []) {
+        .Ok(parsed) => {
+            if parsed.1 < ntok {
+                return err_out(2, "bloodbox: sh: syntax error\n")
+            }
+            let res: ShResult = sh_exec_cmd(parsed.0, supplied, mut state)
+            Outcome { code: res.code, out: res.out, err: res.err }
+        }
+        .Err(e) => err_out(2, "bloodbox: sh: $e\n"),
+    }
+}
+
+/// Runs one shell line (fresh state; used by tests).
 priv fn sh_exec_line(
     line: str, supplied: Option<Vec<u8>>,
 ) -> ShResult
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
-    match sh_tokenize(line) {
-        .Ok(tokens) => sh_exec_tokens(tokens, supplied),
+    let state: ShState = ShState {
+        vars: [],
+        exported: [],
+        positional: [],
+        arg0: "sh",
+        last_code: 0,
+    }
+    let tokens: Vec<ShToken> = match sh_tokenize(line) {
+        .Ok(t) => t,
+        .Err(e) => return sh_result(2, [], "bloodbox: sh: $e\n", false),
+    }
+    let ntok: u64 = tokens.len()
+    match sh_parse_seq(tokens, 0u64, []) {
+        .Ok(parsed) => {
+            if parsed.1 < ntok {
+                return sh_result(2, [], "bloodbox: sh: syntax error\n", false)
+            }
+            sh_exec_cmd(parsed.0, supplied, mut state)
+        }
         .Err(e) => sh_result(2, [], "bloodbox: sh: $e\n", false),
     }
 }
 
-/// Runs a whole script text line by line.
-priv fn sh_run_script(
-    script: str, supplied: Option<Vec<u8>>,
-) -> Outcome
-needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
-    let out_text: Vec<u8> = []
-    let err_text: str = ""
-    let code: u8 = 0
-    let index: u64 = 0
-    let lines: Vec<str> = script.lines()
-    while index < lines.len() {
-        let res: ShResult = sh_exec_line(lines[index].clone(), supplied)
-        out_text.append_move(res.out.clone())
-        err_text.push(res.err)
-        code = res.code
-        if res.exited { break }
-        index += 1u64
-    }
-    Outcome { code, out: out_text, err: err_text }
-}
-
-/// `sh [-c COMMAND | SCRIPT]`
+/// `sh [-c COMMAND [ARG0 [ARGS...]] | SCRIPT [ARGS...]]`
 priv fn applet_sh(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     if !args.is_empty() && args[0] == "-c" {
@@ -393,24 +1428,67 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
             return usage_err("sh", "-c requires a command")
         }
         let command: str = args[1].clone()
-        return sh_run_script(command, supplied)
+        let state_c: ShState = ShState {
+            vars: [],
+            exported: [],
+            positional: if args.len() > 3u64 {
+                args.slice(3, args.len())
+            } else {
+                []
+            },
+            arg0: if args.len() > 2u64 {
+                args[2].clone()
+            } else {
+                "sh".clone()
+            },
+            last_code: 0,
+        }
+        return sh_run_script(command, supplied, mut state_c)
     }
     if !args.is_empty() && args[0] != "-" && args[0].starts_with("-") {
         return usage_err("sh", "unknown option '${args[0]}'")
     }
-    let script_path: Vec<str> = if args.is_empty() { [] } else { [args[0].clone()] }
-    if script_path.is_empty() {
+    if args.is_empty() || args[0] == "-" {
         match dash_bytes(supplied) {
             .Ok(bytes) => {
                 let text: str = std.text.from_utf8_lossy(bytes.view_of())
                 let empty_stdin: Option<Vec<u8>> = .Some([])
-                sh_run_script(text, empty_stdin)
+                let state_in: ShState = ShState {
+                    vars: [],
+                    exported: [],
+                    positional: if args.is_empty() {
+                        []
+                    } else {
+                        args.slice(1, args.len())
+                    },
+                    arg0: if args.is_empty() {
+                        "sh".clone()
+                    } else {
+                        "-".clone()
+                    },
+                    last_code: 0,
+                }
+                sh_run_script(text, empty_stdin, mut state_in)
             }
             .Err(e) => err_out(1, "bloodbox: sh: $e\n"),
         }
     } else {
+        let script_path: Vec<str> = [args[0].clone()]
         match slurp_text(script_path, supplied) {
-            .Ok(text) => sh_run_script(text, supplied),
+            .Ok(text) => {
+                let state_f: ShState = ShState {
+                    vars: [],
+                    exported: [],
+                    positional: if args.len() > 1u64 {
+                        args.slice(1, args.len())
+                    } else {
+                        []
+                    },
+                    arg0: args[0].clone(),
+                    last_code: 0,
+                }
+                sh_run_script(text, supplied, mut state_f)
+            }
             .Err(e) => err_out(1, "bloodbox: sh: $e\n"),
         }
     }
