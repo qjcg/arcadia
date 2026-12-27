@@ -1489,7 +1489,7 @@ priv fn head_tail_picked(
 priv fn parse_count_for(
     applet: str, raw: str,
 ) -> Result<(bool, u64), str> {
-    match parse_tail_count(raw.clone()) {
+    match parse_tail_count(raw) {
         .Some(pc) => {
             if pc.0 && applet == "head" {
                 .Err("$applet: invalid number '$raw'")
@@ -1665,7 +1665,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
                         out.push('\n')
                     }
                     let label: str = if path == "-" {
-                        "standard input".clone()
+                        "standard input"
                     } else {
                         path.clone()
                     }
