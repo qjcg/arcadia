@@ -1,8 +1,9 @@
 // Multicall entry point: dispatch on argv[0] when it names an
 // applet (symlink invocation, like BusyBox), otherwise on the
 // first argument. `bloodbox --list` prints every applet,
-// `--help` the root help, `--version` the banner, and
-// `--install DIR` drops a symlink per applet into DIR.
+// `--help [applet]` the root or applet help (BusyBox
+// style), `--version` the banner, and `--install DIR`
+// drops a symlink per applet into DIR.
 namespace bloodbox
 
 /// The release version, as `--version` prints it.
@@ -261,9 +262,9 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     }
 }
 
-/// The one-line version banner.
+/// The one-line version banner (also the help banner).
 priv fn version_banner() -> str {
-    "bloodbox v${VERSION} (Blood multicall)\n"
+    banner_line()
 }
 
 /// Streams `yes` to real stdout (broken pipe ends it quietly,
@@ -396,7 +397,17 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process }
         }
         return emit(ok_out(root_help()))
     }
-    if first == "--help" || first == "-h" {
+    if first == "--help" {
+        if args.len() > 1u64 {
+            let topic: str = args[1].clone()
+            if is_applet_name(topic) {
+                return emit(ok_out(applet_help(topic)))
+            }
+            return emit(err_out(1, "bloodbox: --help: unknown applet '$topic'\n"))
+        }
+        return emit(ok_out(root_help()))
+    }
+    if first == "-h" {
         return emit(ok_out(root_help()))
     }
     if first == "--version" || first == "-V" {

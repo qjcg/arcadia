@@ -19,22 +19,85 @@ priv fn applet_names() -> Vec<str> {
     ]
 }
 
-/// The root help: usage, then the applet list.
+/// The BusyBox-style banner line heading the root help and
+/// every applet help (`bloodbox v0.1.0 (Blood) multi-call
+/// binary.`, where BusyBox prints its build stamp).
+priv fn banner_line() -> str {
+    "bloodbox v${VERSION} (Blood) multi-call binary.\n"
+}
+
+/// The root help, laid out like BusyBox's: banner, license,
+/// usage block, a tab-indented paragraph, then the function
+/// list. `bloodbox -h`/`--help` and bare `bloodbox` print it.
 priv fn root_help() -> str {
-    let out: str = "bloodbox v${VERSION} - BusyBox-style multicall binary (Blood)\n\n"
-    out.push("Usage: bloodbox [--help] [--version] [--list] <applet> [args...]\n")
-    out.push("       <applet> [args...]        (via symlink named for the applet)\n\n")
-    out.push("Applets:\n")
-    for name in applet_names() {
-        out.push("  $name\n")
-    }
-    out.push("\nType 'bloodbox help <applet>' or 'bloodbox <applet> --help' for details.\n")
+    let out: str = banner_line()
+    out.push("bloodbox is part of the Arcadia project.\n")
+    out.push("Licensed under GPLv3. See source distribution for detailed\n")
+    out.push("copyright notices.\n")
+    out.push("\n")
+    out.push("Usage: bloodbox [function [arguments]...]\n")
+    out.push("   or: bloodbox --list\n")
+    out.push("   or: bloodbox --install [-s] [DIR]\n")
+    out.push("   or: bloodbox --help [function]\n")
+    out.push("   or: bloodbox --version\n")
+    out.push("   or: function [arguments]...\n")
+    out.push("\n")
+    out.push("\tbloodbox is a multi-call binary that combines many common Unix\n")
+    out.push("\tutilities into a single executable.  Most people will create a\n")
+    out.push("\tlink to bloodbox for each function they wish to use and bloodbox\n")
+    out.push("\twill act like whatever it was invoked as.\n")
+    out.push("\n")
+    out.push("Currently defined functions:\n")
+    out.push(function_list())
     out
 }
 
-/// Per-applet help text (`bloodbox help NAME` / `NAME --help`).
-/// Empty for unknown names (dispatch rejects those first).
+/// The applet names as a tab-indented, comma-separated list,
+/// wrapped so no line exceeds 72 columns (BusyBox style:
+/// lines end in commas, the last name carries none).
+priv fn function_list() -> str {
+    let out: str = "\t"
+    let col: u64 = 1
+    let names: Vec<str> = applet_names()
+    let i: u64 = 0
+    while i < names.len() {
+        let name: str = names[i].clone()
+        if i == 0u64 {
+            out.push(name.clone())
+            col += name.len()
+        } else if col + 2u64 + name.len() > 71u64 {
+            out.push(",\n\t")
+            out.push(name.clone())
+            col = 1u64 + name.len()
+        } else {
+            out.push(", ")
+            out.push(name.clone())
+            col += 2u64 + name.len()
+        }
+        i += 1u64
+    }
+    out.push("\n")
+    out
+}
+
+/// Per-applet help text (`bloodbox help NAME` / `NAME --help` /
+/// `--help NAME`): the banner over the applet's own usage
+/// text. Empty for unknown names (dispatch rejects those
+/// first).
 priv fn applet_help(name: str) -> str {
+    let text: str = applet_help_text(name)
+    if text.is_empty() {
+        return ""
+    }
+    let out: str = banner_line()
+    out.push("\n")
+    out.push(text)
+    out
+}
+
+/// One applet's usage text, without the banner. Empty for
+/// unknown names.
+priv fn applet_help_text(name: str) -> str {
     if name == "[" {
         return "[ EXPRESSION ]\nShell test; see 'bloodbox help test'.\n"
     }
