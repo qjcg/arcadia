@@ -150,12 +150,12 @@ pub fn color_ansi(spec: str) -> str {
     let prefix: str = if bold { "\u{1b}[1m" } else { "" }
     let bright: bool = name.starts_with("bright-")
     let plain: str = if bright { name[7..].clone() } else { name.clone() }
-    match named_color_code(plain, bright, prefix.clone()) {
+    match named_color_code(plain, bright, prefix) {
         .Some(c) => return c,
         .None => (),
     }
     if name == "default" { return "${prefix}\u{1b}[39m" }
-    match parse_u64_opt(name.clone()) {
+    match parse_u64_opt(name) {
         .Some(n) => {
             if n <= 255 { "${prefix}\u{1b}[38;5;${n}m" } else { "" }
         }
@@ -218,7 +218,7 @@ pub fn paint_logo_line(line: str, colors: Vec<str>, use_color: bool) -> str {
     let out: str = ""
     let i: u64 = 0
     while i < codes.len() {
-        match logo_placeholder(codes.clone(), i) {
+        match logo_placeholder(codes, i) {
             .Some((used, slot)) => {
                 if use_color && slot < colors.len() {
                     out.push(colors[slot].clone())
@@ -336,8 +336,8 @@ priv fn default_key_table() -> Map<str, str> {
 /// only for the multi-entry ones).
 priv fn module_pairs(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let pairs: Vec<(str, str)> = []
-    module_pairs_a(spec.clone(), info, mut pairs)
-    module_pairs_b(spec.clone(), info, mut pairs)
+    module_pairs_a(spec, info, mut pairs)
+    module_pairs_b(spec, info, mut pairs)
     module_pairs_c(spec, info, mut pairs)
     pairs
 }
@@ -449,14 +449,14 @@ priv fn display_key(spec: ModuleSpec) -> str {
     if !spec.key.is_empty() {
         spec.key.clone()
     } else {
-        default_key(spec.kind.clone())
+        default_key(spec.kind)
     }
 }
 
 /// Lines for the `os` module.
 priv fn lines_os(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     let v: str = apply_or(fmt, os_display(info.os, info.arch), module_pairs(spec, info))
     out.push((dkey, v))
@@ -466,7 +466,7 @@ priv fn lines_os(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `host` module.
 priv fn lines_host(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     if !info.host_name.is_empty() {
         let v: str = info.host_name.clone()
@@ -481,7 +481,7 @@ priv fn lines_host(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `kernel` module.
 priv fn lines_kernel(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     let v: str = apply_or(fmt, "${info.kernel_name} ${info.kernel_release}", module_pairs(spec, info))
     out.push((dkey, v))
@@ -491,7 +491,7 @@ priv fn lines_kernel(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `uptime` module.
 priv fn lines_uptime(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     out.push((dkey, apply_or(fmt, format_uptime(info.uptime_secs), module_pairs(spec, info))))
     out
@@ -500,7 +500,7 @@ priv fn lines_uptime(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `loadavg` module.
 priv fn lines_loadavg(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let parts: Vec<str> = []
     for v in info.loadavg { parts.push(fmt2(v)) }
     if !parts.is_empty() { out.push((dkey, join_nonempty(parts, ", "))) }
@@ -510,7 +510,7 @@ priv fn lines_loadavg(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `processes` module.
 priv fn lines_processes(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if info.threads > 0 {
         out.push((dkey, "${info.processes} (${info.threads} threads)"))
     } else {
@@ -522,7 +522,7 @@ priv fn lines_processes(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `packages` module.
 priv fn lines_packages(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if !info.packages.is_empty() {
         let parts: Vec<str> = []
         for (nm, cnt) in info.packages {
@@ -536,7 +536,7 @@ priv fn lines_packages(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `shell` module.
 priv fn lines_shell(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     if !info.shell_name.is_empty() {
         let v: str = info.shell_name.clone()
@@ -549,7 +549,7 @@ priv fn lines_shell(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `editor` module.
 priv fn lines_editor(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if !info.editor_name.is_empty() { out.push((dkey, info.editor_name.clone())) }
     out
 }
@@ -557,7 +557,7 @@ priv fn lines_editor(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `display` module.
 priv fn lines_display(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     let idx: u64 = 0
     for d in info.displays {
@@ -589,7 +589,7 @@ priv fn lines_display(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `de` module.
 priv fn lines_de(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if !info.de_name.is_empty() {
         let v: str = info.de_name.clone()
         if !info.de_version.is_empty() { v.push(" ${info.de_version}") }
@@ -601,7 +601,7 @@ priv fn lines_de(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `wm` module.
 priv fn lines_wm(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if !info.wm_name.is_empty() {
         let v: str = info.wm_name.clone()
         if !info.wm_protocol.is_empty() { v.push(" (${info.wm_protocol})") }
@@ -613,7 +613,7 @@ priv fn lines_wm(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `wmtheme`/`theme`/`icons` modules.
 priv fn lines_theme_group(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let k: str = spec.kind.clone()
     let base_name: str = if k == "icons" && !info.icon_name.is_empty() {
         info.icon_name.clone()
@@ -632,9 +632,9 @@ priv fn lines_theme_group(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `font` module.
 priv fn lines_font(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if !info.font_name.is_empty() {
-        out.push((dkey, font_display(info.font_name.clone())))
+        out.push((dkey, font_display(info.font_name)))
     } else if !info.theme_name.is_empty() {
         out.push((dkey, "${info.theme_name} Sans (11pt) [GTK2/3/4]"))
     }
@@ -644,7 +644,7 @@ priv fn lines_font(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `cursor` module.
 priv fn lines_cursor(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if !info.cursor_name.is_empty() {
         let sz: u64 = if info.cursor_size > 0 { info.cursor_size } else { 24 }
         out.push((dkey, "${info.cursor_name} (${sz}px)"))
@@ -657,10 +657,10 @@ priv fn lines_cursor(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `terminal` module.
 priv fn lines_terminal(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     if !info.terminal_name.is_empty() {
-        out.push((dkey, apply_or(fmt, info.terminal_name.clone(), module_pairs(spec, info))))
+            out.push((dkey, apply_or(fmt, info.terminal_name, module_pairs(spec, info))))
     }
     out
 }
@@ -668,7 +668,7 @@ priv fn lines_terminal(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `cpu` module.
 priv fn lines_cpu(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     if !info.cpu.name.is_empty() {
         let v: str = info.cpu.name.clone()
@@ -684,7 +684,7 @@ priv fn lines_cpu(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `gpu` module.
 priv fn lines_gpu(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     let idx: u64 = 0
     for g in info.gpus {
@@ -696,7 +696,7 @@ priv fn lines_gpu(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
             ("name", g.name.clone()), ("vendor", g.vendor.clone()),
             ("type", g.kind.clone()),
         ]
-        let v: str = apply_format(fmt.clone(), pairs)
+        let v: str = apply_format(fmt, pairs)
         if fmt.is_empty() {
             v = g.name.clone()
             if !g.kind.is_empty() { v.push(" [${g.kind}]") }
@@ -709,7 +709,7 @@ priv fn lines_gpu(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `memory` module.
 priv fn lines_memory(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     let m: MemInfo = info.mem
     if m.total > 0 {
@@ -725,7 +725,7 @@ priv fn lines_memory(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `swap` module.
 priv fn lines_swap(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let m: MemInfo = info.mem
     if m.swap_total == 0 {
         out.push((dkey, "Disabled"))
@@ -738,7 +738,7 @@ priv fn lines_swap(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `disk` module.
 priv fn lines_disk(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     let idx: u64 = 0
     for d in info.disks {
@@ -756,7 +756,7 @@ priv fn lines_disk(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
         ]
         let v: str = "${format_bytes(used)} / ${format_bytes(d.total)} (${percent_of(used, d.total)}%)"
         if !d.fstype.is_empty() { v.push(" - ${d.fstype}") }
-        if !fmt.is_empty() { v = apply_format(fmt.clone(), pairs) }
+        if !fmt.is_empty() { v = apply_format(fmt, pairs) }
         out.push((key2, v))
     }
     out
@@ -765,7 +765,7 @@ priv fn lines_disk(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `localip` module.
 priv fn lines_localip(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let idx: u64 = 0
     for ip in info.local_ips {
         idx += 1
@@ -786,7 +786,7 @@ priv fn lines_localip(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `battery` module.
 priv fn lines_battery(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     let fmt: str = spec.format.clone()
     let idx: u64 = 0
     for b in info.batteries {
@@ -807,7 +807,7 @@ priv fn lines_battery(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
             v.push(" (${format_minutes(b.minutes)} remaining)")
         }
         if !b.status.is_empty() { v.push(" [${b.status}]") }
-        if !fmt.is_empty() { v = apply_format(fmt.clone(), pairs) }
+        if !fmt.is_empty() { v = apply_format(fmt, pairs) }
         out.push((key2, v))
     }
     let _ = idx
@@ -817,7 +817,7 @@ priv fn lines_battery(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `poweradapter` module.
 priv fn lines_poweradapter(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     for a in info.adapters { out.push((dkey.clone(), a.clone())) }
     out
 }
@@ -825,7 +825,7 @@ priv fn lines_poweradapter(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `locale` module.
 priv fn lines_locale(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if !info.locale.is_empty() { out.push((dkey, info.locale.clone())) }
     out
 }
@@ -833,7 +833,7 @@ priv fn lines_locale(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `datetime` module.
 priv fn lines_datetime(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if !info.datetime.is_empty() { out.push((dkey, info.datetime.clone())) }
     out
 }
@@ -841,7 +841,7 @@ priv fn lines_datetime(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `users` module.
 priv fn lines_users(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     for u in info.users {
         let v: str = u.name.clone()
         if !u.login_time.is_empty() { v.push(" - login time ${u.login_time}") }
@@ -853,15 +853,15 @@ priv fn lines_users(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `dns` module.
 priv fn lines_dns(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
-    if !info.dns.is_empty() { out.push((dkey, join_nonempty(info.dns.clone(), ", "))) }
+    let dkey: str = display_key(spec)
+    if !info.dns.is_empty() { out.push((dkey, join_nonempty(info.dns, ", "))) }
     out
 }
 
 /// Lines for the `initsystem` module.
 priv fn lines_initsystem(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     if !info.init_name.is_empty() { out.push((dkey, info.init_name.clone())) }
     out
 }
@@ -869,7 +869,7 @@ priv fn lines_initsystem(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// Lines for the `version` module.
 priv fn lines_version(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let dkey: str = display_key(spec.clone())
+    let dkey: str = display_key(spec)
     out.push((dkey, "bfetch 0.1.0 (${info.arch})"))
     out
 }
@@ -938,13 +938,13 @@ priv fn module_lines_e(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
 /// The (key, value) lines for one module; empty when the
 /// module detects nothing (fastfetch prints nothing then).
 pub fn module_lines(spec: ModuleSpec, info: SysInfo) -> Vec<(str, str)> {
-    let lines_a: Vec<(str, str)> = module_lines_a(spec.clone(), info)
+    let lines_a: Vec<(str, str)> = module_lines_a(spec, info)
     if !lines_a.is_empty() { return lines_a }
-    let lines_b: Vec<(str, str)> = module_lines_b(spec.clone(), info)
+    let lines_b: Vec<(str, str)> = module_lines_b(spec, info)
     if !lines_b.is_empty() { return lines_b }
-    let lines_c: Vec<(str, str)> = module_lines_c(spec.clone(), info)
+    let lines_c: Vec<(str, str)> = module_lines_c(spec, info)
     if !lines_c.is_empty() { return lines_c }
-    let lines_d: Vec<(str, str)> = module_lines_d(spec.clone(), info)
+    let lines_d: Vec<(str, str)> = module_lines_d(spec, info)
     if !lines_d.is_empty() { return lines_d }
     module_lines_e(spec, info)
 }
@@ -1021,7 +1021,7 @@ priv fn title_module_lines(spec: ModuleSpec, info: SysInfo,
     let shown: str = if spec.format.is_empty() {
         title.clone()
     } else {
-        apply_format(spec.format.clone(), module_pairs(spec, info))
+        apply_format(spec.format, module_pairs(spec, info))
     }
     if opts.color && !spec.key.is_empty() {
         out.push(shown)
@@ -1090,7 +1090,7 @@ needs { std.sys.Process, std.sys.Env } {
     }
     if k == "command" {
         let out: Vec<str> = []
-        push_value_or_kv(mut out, spec.clone(), run_command_module(spec.text.clone()), opts)
+        push_value_or_kv(mut out, spec, run_command_module(spec.text), opts)
         return .Some(out)
     }
     if k == "terminalsize" { return .Some(terminalsize_lines(opts)) }
@@ -1103,12 +1103,12 @@ pub fn info_lines(modules: Vec<ModuleSpec>, info: SysInfo,
 needs { std.sys.Process, std.sys.Env } {
     let out: Vec<str> = []
     for spec in modules {
-        match special_module_lines(spec.clone(), info, opts) {
+        match special_module_lines(spec, info, opts) {
             .Some(lines) => {
                 for line in lines { out.push(line.clone()) }
             }
             .None => {
-                if is_supported(spec.kind.clone()) {
+                if is_supported(spec.kind) {
                     for (key, value) in module_lines(spec, info) {
                         out.push(format_kv(key, value, opts))
                     }
@@ -1206,7 +1206,7 @@ priv fn render_row(r: u64, logo_lines: Vec<str>, infos: Vec<str>,
         } else {
             ""
         }
-        let painted: str = if opts.logo_raw { art_line.clone() } else { paint_logo_line(art_line.clone(), logo_colors, opts.color) }
+        let painted: str = if opts.logo_raw { art_line.clone() } else { paint_logo_line(art_line, logo_colors, opts.color) }
         line_out.push(painted)
         let w: u64 = logo_plain_width(art_line)
         let pad: u64 = 0
@@ -1231,7 +1231,7 @@ pub fn render_text(logo_art: str, logo_colors: Vec<str>,
 needs { std.sys.Process, std.sys.Env } {
     let infos: Vec<str> = info_lines(modules, info, opts)
     let logo_lines: Vec<str> = logo_lines_of(logo_art, opts.logo_pad_top)
-    let width: u64 = logo_width_of(logo_lines.clone())
+    let width: u64 = logo_width_of(logo_lines)
     let rows: u64 = if logo_lines.len() > infos.len() {
         logo_lines.len()
     } else {
@@ -1242,7 +1242,7 @@ needs { std.sys.Process, std.sys.Env } {
     let out: str = ""
     let r: u64 = 0
     while r < rows {
-        out.push(render_row(r, logo_lines.clone(), infos.clone(), logo_colors.clone(), width, left_pad.clone(), gap.clone(), opts))
+        out.push(render_row(r, logo_lines, infos, logo_colors, width, left_pad, gap, opts))
         if r + 1 < rows { out.push("\n") }
         r += 1
     }
@@ -1326,11 +1326,11 @@ priv fn json_title(info: SysInfo) -> Option<str> {
         json_field("userName", info.user),
         json_field("fullUserName", info.full_user),
         json_field("hostName", info.hostname),
-        json_field("homeDir", with_slash(info.home.clone())),
+        json_field("homeDir", with_slash(info.home)),
         json_field("exePath", info.exe_path),
         json_field("userShell", info.user_shell),
         "\"pid\": ${info.pid}",
-        json_field("cwd", with_slash(info.cwd.clone())),
+        json_field("cwd", with_slash(info.cwd)),
     ]
     .Some("{\n        ${json_fields(fields)}\n      }")
 }
@@ -1438,7 +1438,7 @@ priv fn json_editor(info: SysInfo) -> Option<str> {
     if info.editor_name.is_empty() {
         return .None
     }
-    .Some(json_str(info.editor_name.clone()))
+    .Some(json_str(info.editor_name))
 }
 
 /// JSON result for the `display` module.
@@ -1676,13 +1676,13 @@ priv fn json_poweradapter(info: SysInfo) -> Option<str> {
 /// JSON result for the `locale` module.
 priv fn json_locale(info: SysInfo) -> Option<str> {
     if info.locale.is_empty() { return .None }
-    .Some(json_str(info.locale.clone()))
+    .Some(json_str(info.locale))
 }
 
 /// JSON result for the `datetime` module.
 priv fn json_datetime(info: SysInfo) -> Option<str> {
     if info.datetime_rfc3339.is_empty() { return .None }
-    .Some(json_str(info.datetime_rfc3339.clone()))
+    .Some(json_str(info.datetime_rfc3339))
 }
 
 /// JSON result for the `users` module.
@@ -1815,11 +1815,11 @@ needs { std.sys.Process } {
 /// when detection failed (an error entry is emitted).
 priv fn module_json_result(spec: ModuleSpec, info: SysInfo) -> Option<str>
 needs { std.sys.Process, std.sys.Env } {
-    let result_a: Option<str> = json_result_a(spec.clone(), info)
+    let result_a: Option<str> = json_result_a(spec, info)
     if result_a is .Some(_) { return result_a }
-    let result_b: Option<str> = json_result_b(spec.clone(), info)
+    let result_b: Option<str> = json_result_b(spec, info)
     if result_b is .Some(_) { return result_b }
-    let result_c: Option<str> = json_result_c(spec.clone(), info)
+    let result_c: Option<str> = json_result_c(spec, info)
     if result_c is .Some(_) { return result_c }
     json_result_d(spec, info)
 }
