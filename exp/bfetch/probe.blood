@@ -562,7 +562,7 @@ priv fn de_wm_pair(de: str) -> (str, str) {
 }
 
 /// Session-env fallback when the DE name gave no WM.
-priv fn de_wm_env_fallback(move pretty: str, de: str, wm: str) -> (str, str)
+priv fn de_wm_env_fallback(move pretty: str, de: str, move wm: str) -> (str, str)
 needs { std.sys.Env } {
     if !wm.is_empty() { return (pretty, wm) }
     if !(std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? "").is_empty() {
@@ -587,7 +587,7 @@ priv fn detect_de_wm() -> (str, str, str, str) needs { std.sys.Env } {
         de = before_char(de, ':')
     }
     let (pretty, wm) = de_wm_pair(de.clone())
-    let (pretty2, wm2) = de_wm_env_fallback(move pretty, de.clone(), wm)
+    let (pretty2, wm2) = de_wm_env_fallback(move pretty, de.clone(), move wm)
     let proto: str = if !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() {
         "Wayland"
     } else if !(std.sys.Env.var("DISPLAY") ?? "").is_empty() {
