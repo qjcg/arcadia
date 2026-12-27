@@ -2256,7 +2256,7 @@ priv fn resolve_components(
         }
         match target {
             .Some(t) => {
-                let rest: Vec<str> = path_components(t.clone())
+                let rest: Vec<str> = path_components(t)
                 let j: u64 = i + 1u64
                 while j < parts.len() {
                     rest.push(parts[j].clone())

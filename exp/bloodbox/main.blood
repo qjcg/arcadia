@@ -387,9 +387,9 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env }
             if w1.is_none() { return 0u8 }
         }
         let picked: Vec<u8> = if parsed.0 {
-            tail_bytes(data.clone(), parsed.1)
+            tail_bytes(data, parsed.1)
         } else {
-            join_lines_bytes(tail_lines_bytes(byte_lines(data.clone()), parsed.1))
+            join_lines_bytes(tail_lines_bytes(byte_lines(data), parsed.1))
         }
         let w2: Option<u8> = try {
             std.sys.Stdio.write_out(picked.view_of())?
@@ -414,7 +414,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env }
                     let delta: Vec<u8> = if data.len() < off {
                         data.clone()
                     } else {
-                        follow_new_data(data.clone(), off)
+                        follow_new_data(data, off)
                     }
                     if !delta.is_empty() {
                         if multi && printed_from != fi.to_i64() {

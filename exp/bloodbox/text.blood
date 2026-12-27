@@ -3195,7 +3195,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
     let prefix: str = if operands.len() > 1u64 {
         operands[1].clone()
     } else {
-        "x".clone()
+        "x"
     }
     match slurp_input(files, supplied) {
         .Ok(data) => {
@@ -3370,7 +3370,7 @@ priv fn expr_arith(op: str, a: ExprVal, b: ExprVal) -> Result<ExprVal, str> {
 /// Comparison for `expr`: numeric when both sides read as
 /// integers, lexicographic otherwise.
 priv fn expr_compare(op: str, a: ExprVal, b: ExprVal) -> ExprVal {
-    let both_int: Option<(i64, i64)> = match (expr_to_int(a.clone()), expr_to_int(b.clone())) {
+    let both_int: Option<(i64, i64)> = match (expr_to_int(a), expr_to_int(b)) {
         (.Some(x), .Some(y)) => .Some((x, y)),
         _ => .None,
     }
@@ -3492,7 +3492,7 @@ priv fn expr_parse_primary(
     }
     let tok: str = args[at].clone()
     if tok == "(" {
-        let inner: (ExprVal, u64) = match expr_parse_or(args.clone(), at + 1u64) {
+        let inner: (ExprVal, u64) = match expr_parse_or(args, at + 1u64) {
             .Ok(p) => p,
             .Err(e) => return .Err(e),
         }
@@ -3529,7 +3529,7 @@ priv fn expr_parse_primary(
 priv fn expr_parse_mul(
     args: Vec<str>, at: u64,
 ) -> Result<(ExprVal, u64), str> {
-    let first: (ExprVal, u64) = match expr_parse_primary(args.clone(), at) {
+    let first: (ExprVal, u64) = match expr_parse_primary(args, at) {
         .Ok(p) => p,
         .Err(e) => return .Err(e),
     }
@@ -3539,11 +3539,11 @@ priv fn expr_parse_mul(
         (args[cur] == "*" || args[cur] == "/" || args[cur] == "%")
     {
         let op: str = args[cur].clone()
-        let rhs: (ExprVal, u64) = match expr_parse_primary(args.clone(), cur + 1u64) {
+        let rhs: (ExprVal, u64) = match expr_parse_primary(args, cur + 1u64) {
             .Ok(p) => p,
             .Err(e) => return .Err(e),
         }
-        acc = match expr_arith(op, acc.clone(), rhs.0.clone()) {
+        acc = match expr_arith(op, acc, rhs.0) {
             .Ok(v) => v,
             .Err(e) => return .Err(e),
         }
@@ -3556,7 +3556,7 @@ priv fn expr_parse_mul(
 priv fn expr_parse_add(
     args: Vec<str>, at: u64,
 ) -> Result<(ExprVal, u64), str> {
-    let first: (ExprVal, u64) = match expr_parse_mul(args.clone(), at) {
+    let first: (ExprVal, u64) = match expr_parse_mul(args, at) {
         .Ok(p) => p,
         .Err(e) => return .Err(e),
     }
@@ -3564,11 +3564,11 @@ priv fn expr_parse_add(
     let cur: u64 = first.1
     while cur < args.len() && (args[cur] == "+" || args[cur] == "-") {
         let op: str = args[cur].clone()
-        let rhs: (ExprVal, u64) = match expr_parse_mul(args.clone(), cur + 1u64) {
+        let rhs: (ExprVal, u64) = match expr_parse_mul(args, cur + 1u64) {
             .Ok(p) => p,
             .Err(e) => return .Err(e),
         }
-        acc = match expr_arith(op, acc.clone(), rhs.0.clone()) {
+        acc = match expr_arith(op, acc, rhs.0) {
             .Ok(v) => v,
             .Err(e) => return .Err(e),
         }
@@ -3581,18 +3581,18 @@ priv fn expr_parse_add(
 priv fn expr_parse_match(
     args: Vec<str>, at: u64,
 ) -> Result<(ExprVal, u64), str> {
-    let first: (ExprVal, u64) = match expr_parse_add(args.clone(), at) {
+    let first: (ExprVal, u64) = match expr_parse_add(args, at) {
         .Ok(p) => p,
         .Err(e) => return .Err(e),
     }
     let acc: ExprVal = first.0
     let cur: u64 = first.1
     while cur < args.len() && args[cur] == ":" {
-        let rhs: (ExprVal, u64) = match expr_parse_add(args.clone(), cur + 1u64) {
+        let rhs: (ExprVal, u64) = match expr_parse_add(args, cur + 1u64) {
             .Ok(p) => p,
             .Err(e) => return .Err(e),
         }
-        acc = match expr_match_op(acc.clone(), rhs.0.clone()) {
+        acc = match expr_match_op(acc, rhs.0) {
             .Ok(v) => v,
             .Err(e) => return .Err(e),
         }
@@ -3605,7 +3605,7 @@ priv fn expr_parse_match(
 priv fn expr_parse_cmp(
     args: Vec<str>, at: u64,
 ) -> Result<(ExprVal, u64), str> {
-    let first: (ExprVal, u64) = match expr_parse_match(args.clone(), at) {
+    let first: (ExprVal, u64) = match expr_parse_match(args, at) {
         .Ok(p) => p,
         .Err(e) => return .Err(e),
     }
@@ -3617,7 +3617,7 @@ priv fn expr_parse_cmp(
             args[cur] == ">=")
     {
         let op: str = args[cur].clone()
-        let rhs: (ExprVal, u64) = match expr_parse_match(args.clone(), cur + 1u64) {
+        let rhs: (ExprVal, u64) = match expr_parse_match(args, cur + 1u64) {
             .Ok(p) => p,
             .Err(e) => return .Err(e),
         }
@@ -3631,18 +3631,18 @@ priv fn expr_parse_cmp(
 priv fn expr_parse_and(
     args: Vec<str>, at: u64,
 ) -> Result<(ExprVal, u64), str> {
-    let first: (ExprVal, u64) = match expr_parse_cmp(args.clone(), at) {
+    let first: (ExprVal, u64) = match expr_parse_cmp(args, at) {
         .Ok(p) => p,
         .Err(e) => return .Err(e),
     }
     let acc: ExprVal = first.0
     let cur: u64 = first.1
     while cur < args.len() && args[cur] == "&" {
-        let rhs: (ExprVal, u64) = match expr_parse_cmp(args.clone(), cur + 1u64) {
+        let rhs: (ExprVal, u64) = match expr_parse_cmp(args, cur + 1u64) {
             .Ok(p) => p,
             .Err(e) => return .Err(e),
         }
-        if expr_is_null_or_zero(acc.clone()) || expr_is_null_or_zero(rhs.0.clone()) {
+        if expr_is_null_or_zero(acc) || expr_is_null_or_zero(rhs.0) {
             acc = ExprVal.ExprInt(0)
         }
         cur = rhs.1
@@ -3654,18 +3654,18 @@ priv fn expr_parse_and(
 priv fn expr_parse_or(
     args: Vec<str>, at: u64,
 ) -> Result<(ExprVal, u64), str> {
-    let first: (ExprVal, u64) = match expr_parse_and(args.clone(), at) {
+    let first: (ExprVal, u64) = match expr_parse_and(args, at) {
         .Ok(p) => p,
         .Err(e) => return .Err(e),
     }
     let acc: ExprVal = first.0
     let cur: u64 = first.1
     while cur < args.len() && args[cur] == "|" {
-        let rhs: (ExprVal, u64) = match expr_parse_and(args.clone(), cur + 1u64) {
+        let rhs: (ExprVal, u64) = match expr_parse_and(args, cur + 1u64) {
             .Ok(p) => p,
             .Err(e) => return .Err(e),
         }
-        if expr_is_null_or_zero(acc.clone()) {
+        if expr_is_null_or_zero(acc) {
             acc = rhs.0
         }
         cur = rhs.1
@@ -3676,7 +3676,7 @@ priv fn expr_parse_or(
 /// `expr EXPRESSION`: print its value; exit 0 unless the
 /// result is null or zero (errors exit 2, busybox style).
 priv fn applet_expr(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
-    match expr_parse_or(args.clone(), 0u64) {
+    match expr_parse_or(args, 0u64) {
         .Ok(parsed) => {
             if parsed.1 < args.len() {
                 return err_out(2, "bloodbox: expr: syntax error\n")
@@ -3806,7 +3806,6 @@ priv fn applet_getopt(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
             let stop_own: bool = false
             while k < flag_bytes.len() && !stop_own {
                 let f: u8 = flag_bytes[k]
-                let fc: std.text.Char = std.text.Char(f.to_u32())
                 let fstr: str = delim_str(f)
                 if f == 'a' {
                     allow_single_dash_long = true
@@ -3945,7 +3944,7 @@ priv fn applet_getopt(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
         let long_body: str = if tok.starts_with("--") {
             tok[2..].clone()
         } else if allow_single_dash_long &&
-            getopt_find_long(longopts.clone(), tok[1..].clone()).0
+            getopt_find_long(longopts, tok[1..].clone()).0
         {
             tok[1..].clone()
         } else {
@@ -3964,7 +3963,7 @@ priv fn applet_getopt(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
                 .Some(at) => long_body[at + 1u64..].clone(),
                 .None => "",
             }
-            let found: (bool, str, u64) = getopt_find_long(longopts.clone(), lname)
+            let found: (bool, str, u64) = getopt_find_long(longopts, lname)
             if !found.0 {
                 had_error = true
                 if !quiet_errs {
