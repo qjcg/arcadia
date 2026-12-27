@@ -103,9 +103,9 @@ priv fn list_names(path: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let r: Option<Vec<str>> = try {
         let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(path)?
-        let names: Vec<str> = []
-        for e in entries { names.push(e.name.clone()) }
-        .Some(names)
+        let collected: Vec<str> = []
+        for e in entries { collected.push(e.name.clone()) }
+        .Some(collected)
     } catch {
         std.sys.IoError { .. } => .None,
     }
@@ -143,42 +143,60 @@ priv fn looks_version(tok: str) -> bool {
     true
 }
 
+/// Index of the first ASCII digit in `raw`, or its length.
+priv fn leading_digit_at(raw: str) -> u64 {
+    let i: u64 = 0
+    while i < raw.len() {
+        let b: u8 = raw.byte(i)
+        if b >= 48u8 && b <= 57u8 { break }
+        i += 1
+    }
+    i
+}
+
+/// End index with trailing `)` / `,` / `;` trimmed.
+priv fn trailing_trim_at(raw: str, start: u64) -> u64 {
+    let end: u64 = raw.len()
+    while end > start {
+        let b: u8 = raw.byte(end - 1)
+        if b == ')' || b == ',' || b == ';' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    end
+}
+
+/// First `(` or `-` index in `tok`, or its length.
+priv fn version_cut_at(tok: str) -> u64 {
+    let bs: [u8] = tok
+    let ci: u64 = 0
+    while ci < bs.len() {
+        if bs[ci] == '(' || bs[ci] == '-' { return ci }
+        ci += 1
+    }
+    tok.len()
+}
+
+/// `raw` trimmed to its version-looking core.
+priv fn version_token(raw: str) -> str {
+    let start: u64 = leading_digit_at(raw.clone())
+    let end: u64 = trailing_trim_at(raw.clone(), start)
+    let tok: str = raw[start..end].clone()
+    let cut: u64 = version_cut_at(tok.clone())
+    if cut < tok.len() { tok = tok[0..cut].clone() }
+    tok
+}
+
 /// The first dotted-version token in `text`, or empty.
 priv fn extract_version(text: str) -> str {
     for line in text.lines() {
         let f: Vec<str> = fields_of(line)
         let i: u64 = 0
         while i < f.len() {
-            let raw: str = f[i].clone()
-            // strip leading non-digit and trailing ')' / ','
-            let start: u64 = 0
-            while start < raw.len() {
-                let b: u8 = raw.byte(start)
-                if b >= 48u8 && b <= 57u8 { break }
-                start += 1
-            }
-            let end: u64 = raw.len()
-            while end > start {
-                let b: u8 = raw.byte(end - 1)
-                if b == ')' || b == ',' || b == ';' {
-                    end -= 1
-                } else {
-                    break
-                }
-            }
-            let tok: str = raw[start..end].clone()
-            let cut: u64 = tok.len()
-            let ci: u64 = 0
-            let tbs: [u8] = tok
-            while ci < tbs.len() {
-                if tbs[ci] == '(' || tbs[ci] == '-' {
-                    cut = ci
-                    break
-                }
-                ci += 1
-            }
-            if cut < tok.len() { tok = tok[0..cut].clone() }
-            if looks_version(tok) { return tok }
+            let tok: str = version_token(f[i].clone())
+            if looks_version(tok.clone()) { return tok }
             i += 1
         }
         // only the first line carries the banner
@@ -283,28 +301,27 @@ priv fn count_dirs(path: str) -> u64 needs { std.sys.Fs } {
     r ?? 0
 }
 
+/// Lines of `text` starting with `prefix`.
+priv fn count_prefix_lines(text: str, prefix: str) -> u64 {
+    let n: u64 = 0
+    for line in text.lines() {
+        if line.starts_with(prefix) { n += 1 }
+    }
+    n
+}
+
 /// Package counts per manager found on the host.
 priv fn detect_packages(home: str) -> Vec<(str, u64)>
 needs { std.sys.Fs } {
     let out: Vec<(str, u64)> = []
     let pacman_n: u64 = count_dirs("/var/lib/pacman/local")
     if pacman_n > 0 { out.push(("pacman", pacman_n)) }
-    let dpkg: str = read_or_empty("/var/lib/dpkg/status")
-    if !dpkg.is_empty() {
-        let n: u64 = 0
-        for line in dpkg.lines() {
-            if line.starts_with("Package:") { n += 1 }
-        }
-        if n > 0 { out.push(("dpkg", n)) }
-    }
-    let apk: str = read_or_empty("/lib/apk/db/installed")
-    if !apk.is_empty() {
-        let n: u64 = 0
-        for line in apk.lines() {
-            if line.starts_with("P:") { n += 1 }
-        }
-        if n > 0 { out.push(("apk", n)) }
-    }
+    let dpkg_n: u64 = count_prefix_lines(
+        read_or_empty("/var/lib/dpkg/status"), "Package:")
+    if dpkg_n > 0 { out.push(("dpkg", dpkg_n)) }
+    let apk_n: u64 = count_prefix_lines(
+        read_or_empty("/lib/apk/db/installed"), "P:")
+    if apk_n > 0 { out.push(("apk", apk_n)) }
     let flat: u64 = 0
     flat += count_dirs("/var/lib/flatpak/app")
     flat += count_dirs("$home/.local/share/flatpak/app")
@@ -415,6 +432,31 @@ priv fn gpu_clean_name(name: str) -> str {
     name.clone()
 }
 
+/// `id` without a leading `0x`.
+priv fn strip_0x(id: str) -> str {
+    if id.starts_with("0x") { id[2..].clone() } else { id.clone() }
+}
+
+/// Integrated/discrete label for a GPU vendor display name.
+priv fn gpu_kind(vendor: str) -> str {
+    if vendor == "NVIDIA" { "Discrete" }
+    else if vendor == "AMD" || vendor == "Intel" { "Integrated" }
+    else { "" }
+}
+
+/// The cleaned pci.ids product name for a GPU.
+priv fn pci_product(pci: str, ven_hex: str, dev_hex: str,
+                    vendor: str) -> str {
+    let pname: str = pci_lookup(pci.clone(), ven_hex.clone(), lower_ascii(dev_hex.clone()))
+    if pname.is_empty() {
+        pname = pci_lookup(pci, ven_hex, dev_hex)
+    }
+    if pname.is_empty() {
+        pname = "$vendor GPU"
+    }
+    gpu_clean_name(pname)
+}
+
 /// GPUs from `/sys/class/drm/cardN/device` + pci.ids.
 priv fn detect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
     let out: Vec<GpuInfo> = []
@@ -426,32 +468,11 @@ priv fn detect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
         let vendor_id: str = read_trim("$base/vendor")
         let device_id: str = read_trim("$base/device")
         if vendor_id.is_empty() { continue }
-        let vendor: str = gpu_vendor(vendor_id)
-        let dev_hex: str = if device_id.starts_with("0x") {
-            device_id[2..].clone()
-        } else {
-            device_id.clone()
-        }
-        let ven_hex: str = if vendor_id.starts_with("0x") {
-            vendor_id[2..].clone()
-        } else {
-            vendor_id.clone()
-        }
-        let pname: str = pci_lookup(pci, ven_hex, lower_ascii(dev_hex))
-        if pname.is_empty() {
-            pname = pci_lookup(pci, ven_hex, dev_hex)
-        }
-        if pname.is_empty() {
-            pname = "$vendor GPU"
-        }
-        pname = gpu_clean_name(pname)
-        let kind: str = if vendor == "NVIDIA" {
-            "Discrete"
-        } else if vendor == "AMD" || vendor == "Intel" {
-            "Integrated"
-        } else {
-            ""
-        }
+        let vendor: str = gpu_vendor(vendor_id.clone())
+        let dev_hex: str = strip_0x(device_id)
+        let ven_hex: str = strip_0x(vendor_id)
+        let pname: str = pci_product(pci.clone(), ven_hex, dev_hex, vendor.clone())
+        let kind: str = gpu_kind(vendor.clone())
         out.push(GpuInfo { name: pname, vendor, kind })
     }
     out
@@ -519,6 +540,43 @@ priv fn detect_dns() -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
+/// Window managers keyed by desktop environment name.
+priv fn de_wm_table() -> Map<str, str> {
+    let table: Map<str, str> = Map.new<str, str>()
+    table.insert("GNOME", "Mutter")
+    table.insert("XFCE", "Xfwm4")
+    table.insert("LXQt", "LXQt")
+    table.insert("MATE", "Marco")
+    table.insert("Cinnamon", "Muffin")
+    table.insert("Hyprland", "Hyprland")
+    table.insert("i3", "i3")
+    table
+}
+
+/// (pretty DE name, window manager) for a DE name.
+priv fn de_wm_pair(de: str) -> (str, str) {
+    if de == "KDE" { return ("KDE Plasma", "KWin") }
+    if de.contains("sway") || de == "Sway" { return ("Sway", "Sway") }
+    let wm: str = de_wm_table().lookup(de.clone()) ?? ""
+    (de.clone(), wm)
+}
+
+/// Session-env fallback when the DE name gave no WM.
+priv fn de_wm_env_fallback(pretty: str, de: str, wm: str) -> (str, str)
+needs { std.sys.Env } {
+    if !wm.is_empty() { return (pretty, wm) }
+    if !(std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? "").is_empty() {
+        return ("Hyprland", "Hyprland")
+    }
+    if !(std.sys.Env.var("SWAYSOCK") ?? "").is_empty() {
+        return ("Sway", "Sway")
+    }
+    if !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() && de == "GNOME" {
+        return (pretty, "Mutter")
+    }
+    (pretty, wm)
+}
+
 /// The desktop environment and window manager from the
 /// session environment (fastfetch asks the session itself;
 /// on a remote shell this is the honest subset).
@@ -528,40 +586,8 @@ priv fn detect_de_wm() -> (str, str, str, str) needs { std.sys.Env } {
     if de.contains(":") {
         de = before_char(de, ':')
     }
-    let pretty: str = de.clone()
-    let wm: str = ""
-    if de == "GNOME" {
-        wm = "Mutter"
-    } else if de == "KDE" {
-        pretty = "KDE Plasma"
-        wm = "KWin"
-    } else if de == "XFCE" {
-        wm = "Xfwm4"
-    } else if de == "LXQt" {
-        wm = "LXQt"
-    } else if de == "MATE" {
-        wm = "Marco"
-    } else if de == "Cinnamon" {
-        wm = "Muffin"
-    } else if de == "Hyprland" {
-        wm = "Hyprland"
-    } else if de == "i3" {
-        wm = "i3"
-    } else if de.contains("sway") || de == "Sway" {
-        pretty = "Sway"
-        wm = "Sway"
-    }
-    if wm.is_empty() {
-        if !(std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? "").is_empty() {
-            pretty = "Hyprland"
-            wm = "Hyprland"
-        } else if !(std.sys.Env.var("SWAYSOCK") ?? "").is_empty() {
-            pretty = "Sway"
-            wm = "Sway"
-        } else if !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() && de == "GNOME" {
-            wm = "Mutter"
-        }
-    }
+    let (pretty, wm) = de_wm_pair(de.clone())
+    let (pretty2, wm2) = de_wm_env_fallback(pretty, de.clone(), wm)
     let proto: str = if !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() {
         "Wayland"
     } else if !(std.sys.Env.var("DISPLAY") ?? "").is_empty() {
@@ -569,13 +595,12 @@ priv fn detect_de_wm() -> (str, str, str, str) needs { std.sys.Env } {
     } else {
         ""
     }
-    (pretty, de, wm, proto)
+    (pretty2, de, wm2, proto)
 }
 
-/// Gathers the full `SysInfo` snapshot from the host.
-pub fn gather_sysinfo() -> SysInfo
-needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
-    let info: SysInfo = empty_sysinfo()
+/// OS, host, CPU, memory, and uptime fields.
+priv fn fill_host_cpu(mut info: SysInfo)
+needs { std.sys.Fs, std.sys.Env } {
     info.os = parse_os_release(read_or_empty("/etc/os-release"))
     let (krel, kver) = parse_kernel_version(read_or_empty("/proc/version"))
     info.kernel_release = krel
@@ -601,6 +626,10 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     info.loadavg = parse_loadavg(read_or_empty("/proc/loadavg"))
     let threads_fallback: u64 = parse_threads_total(read_or_empty("/proc/loadavg"))
     info.threads = threads_fallback
+}
+
+/// Process and thread counts from `/proc`.
+priv fn fill_procs(mut info: SysInfo) needs { std.sys.Fs } {
     let procs: Vec<str> = list_names("/proc")
     let nproc: u64 = 0
     let thread_total: u64 = 0
@@ -617,6 +646,11 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     }
     info.processes = nproc
     if thread_total > 0 { info.threads = thread_total }
+}
+
+/// User, host, home, cwd, pid, and exe fields.
+priv fn fill_identity(mut info: SysInfo)
+needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     info.user = std.sys.Env.var("USER") ?? (std.sys.Env.var("LOGNAME") ?? "")
     info.hostname = read_trim("/proc/sys/kernel/hostname")
     if info.hostname.is_empty() {
@@ -642,8 +676,13 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
         std.sys.IoError { .. } => .None,
     }
     info.exe_path = exe_res ?? ""
+}
+
+/// Shell, terminal, editor, DE/WM, theme, and locale fields.
+priv fn fill_session(mut info: SysInfo)
+needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let ancestors: Vec<str> = ancestor_names()
-    let (sname, sexe) = detect_shell(ancestors)
+    let (sname, sexe) = detect_shell(ancestors.clone())
     info.shell_name = sname
     info.shell_exe = sexe.clone()
     info.shell_version = probe_version(sexe)
@@ -671,6 +710,11 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
         info.de_version = probe_version("gnome-shell")
     }
     info.locale = std.sys.Env.var("LC_ALL") ?? (std.sys.Env.var("LANG") ?? "")
+}
+
+/// Packages, disks, and local IP fields.
+priv fn fill_network(mut info: SysInfo)
+needs { std.sys.Fs, std.sys.Process } {
     info.packages = detect_packages(info.home.clone())
     info.disks = detect_disks()
     let ips: Vec<IpInfo> = parse_ip_addr(run_capture("ip", ["-o", "-4", "addr", "show"]), false)
@@ -684,6 +728,11 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
         kept_ips.push(ip.clone())
     }
     info.local_ips = kept_ips
+}
+
+/// Power, GPU, display, user, DNS, init, and time fields.
+priv fn fill_rest(mut info: SysInfo)
+needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let (bats, adapters) = detect_power()
     info.batteries = bats
     info.adapters = adapters
@@ -704,6 +753,18 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     info.boot_rfc3339 = format_local_rfc3339(std.time.Timestamp { ns: boot_ns })
     info.datetime = format_local_civil(now, "%Y-%m-%d %H:%M:%S")
     info.datetime_rfc3339 = format_local_rfc3339(now)
+}
+
+/// Gathers the full `SysInfo` snapshot from the host.
+pub fn gather_sysinfo() -> SysInfo
+needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let info: SysInfo = empty_sysinfo()
+    fill_host_cpu(mut info)
+    fill_procs(mut info)
+    fill_identity(mut info)
+    fill_session(mut info)
+    fill_network(mut info)
+    fill_rest(mut info)
     info
 }
 
