@@ -243,12 +243,12 @@ priv fn parse_format_flag(args: Vec<str>, i: u64, eqval: Option<str>, name: str,
             cli.format_set = true
             .Ok(.Some(ni))
         }
-        .Err(e) => .Err(e),
+        .Err(e) => .Err(e.clone()),
     }
 }
 
 /// Handles `--json` and `-j`.
-priv fn parse_json_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
+priv fn parse_json_flags(i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
     if name == "--json" || name == "-json" || name == "--json=true" {
         cli.json = true
         return .Ok(.Some(i))
@@ -274,7 +274,7 @@ priv fn parse_timing_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: str
                 cli.dynamic_ms = parse_u64_or(v)
                 return .Ok(.Some(ni))
             }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if name == "-w" || name == "--watch" {
@@ -291,7 +291,7 @@ priv fn parse_config_logo_flags(args: Vec<str>, i: u64, eqval: Option<str>, name
     if name == "--config" || name == "-c" {
         match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => { cli.config = v; return .Ok(.Some(ni)) }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if name == "--gen-config" {
@@ -302,13 +302,13 @@ priv fn parse_config_logo_flags(args: Vec<str>, i: u64, eqval: Option<str>, name
     if name == "--logo" || name == "-l" {
         match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => { cli.logo = v; return .Ok(.Some(ni)) }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if name == "--logo-type" {
         match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => { cli.logo_type = v; return .Ok(.Some(ni)) }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     .Ok(.None)
@@ -319,25 +319,25 @@ priv fn parse_logo_file_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: 
     if name == "--file" {
         match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => { cli.logo = v; cli.logo_type = "file"; return .Ok(.Some(ni)) }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if name == "--file-raw" {
         match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => { cli.logo = v; cli.logo_type = "file-raw"; return .Ok(.Some(ni)) }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if name == "--data" {
         match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => { cli.logo = v; cli.logo_type = "data"; return .Ok(.Some(ni)) }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if name == "--data-raw" {
         match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => { cli.logo = v; cli.logo_type = "data-raw"; return .Ok(.Some(ni)) }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     .Ok(.None)
@@ -363,7 +363,7 @@ priv fn parse_padding_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: st
                 }
                 return .Ok(.Some(ni))
             }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     .Ok(.None)
@@ -381,7 +381,7 @@ priv fn parse_logo_color_flag(args: Vec<str>, i: u64, eqval: Option<str>, name: 
                 }
                 return .Ok(.Some(ni))
             }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     .Ok(.None)
@@ -392,7 +392,7 @@ priv fn parse_structure_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: 
     if name == "--structure" || name == "-s" {
         match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => { cli.structure = v; return .Ok(.Some(ni)) }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if name == "--structure-disabled" {
@@ -403,7 +403,7 @@ priv fn parse_structure_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: 
                 }
                 return .Ok(.Some(ni))
             }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if name == "--pipe" {
@@ -433,7 +433,7 @@ priv fn parse_color_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: str,
                 }
                 return .Ok(.Some(ni))
             }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     .Ok(.None)
@@ -444,7 +444,7 @@ priv fn parse_ignored_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: st
     if is_ignored_value_flag(name.clone()) {
         match flag_value(args, i, eqval, name) {
             .Ok((_v, ni)) => return .Ok(.Some(ni)),
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if is_ignored_bool_flag(name) {
@@ -462,7 +462,7 @@ priv fn parse_override_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: s
                 cli.format_overrides.push((lower_ascii(name[2..name.len() - 7].clone()), v))
                 return .Ok(.Some(ni))
             }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     if name.ends_with("-key") && name.starts_with("--")
@@ -472,7 +472,7 @@ priv fn parse_override_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: s
                 cli.key_overrides.push((lower_ascii(name[2..name.len() - 4].clone()), v))
                 return .Ok(.Some(ni))
             }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
         }
     }
     .Ok(.None)
@@ -482,7 +482,7 @@ priv fn parse_override_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: s
 priv fn parse_flags_a(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
     match parse_help_version_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     if parse_bool_list_flags(name.clone(), mut cli) {
@@ -490,17 +490,17 @@ priv fn parse_flags_a(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut
     }
     match parse_format_flag(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
-    match parse_json_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_json_flags(i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     match parse_timing_flags(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     .Ok(.None)
@@ -510,22 +510,22 @@ priv fn parse_flags_a(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut
 priv fn parse_flags_b(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
     match parse_config_logo_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     match parse_logo_file_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     match parse_padding_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     match parse_logo_color_flag(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     .Ok(.None)
@@ -535,22 +535,22 @@ priv fn parse_flags_b(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut
 priv fn parse_flags_c(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
     match parse_structure_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     match parse_color_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     match parse_ignored_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     match parse_override_flags(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     .Ok(.None)
@@ -560,12 +560,12 @@ priv fn parse_flags_c(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut
 priv fn parse_any_flag(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
     match parse_flags_a(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     match parse_flags_b(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
-        .Err(e) => return .Err(e),
+        .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
     parse_flags_c(args, i, eqval, name, mut cli)
@@ -583,7 +583,7 @@ pub fn parse_args(args: Vec<str>) -> Result<Cli, str> {
                 i = ni + 1
                 continue
             }
-            .Err(e) => return .Err(e),
+            .Err(e) => return .Err(e.clone()),
             .Ok(.None) => (),
         }
         if arg.starts_with("-") && arg.len() > 1 {
@@ -827,7 +827,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         return match resolve_config_path(cli) {
             .Ok(.Some(path)) => .Ok(.Some(file_config_of(read_or_empty(path)))),
             .Ok(.None) => .Ok(.None),
-            .Err(e) => .Err(e),
+            .Err(e) => .Err(e.clone()),
         }
     }
     // builtin preset
@@ -1097,7 +1097,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             .Some(x) => x,
             .None => empty_file_config(),
         },
-        .Err(msg) => return .Err(msg),
+        .Err(msg) => return .Err(msg.clone()),
     }
     let modules: Vec<ModuleSpec> = default_modules()
     if fc.has_modules {
