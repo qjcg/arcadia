@@ -857,7 +857,7 @@ priv fn sh_glob_expand(word: str) -> Vec<str> needs { std.sys.Fs } {
                 bi += 1u64
             }
             dir = if last_slash == 0u64 {
-                "/".clone()
+                "/"
             } else {
                 word[..last_slash].clone()
             }
@@ -865,7 +865,7 @@ priv fn sh_glob_expand(word: str) -> Vec<str> needs { std.sys.Fs } {
             prefix = word[..last_slash + 1u64].clone()
         }
         .None => {
-            dir = ".".clone()
+            dir = "."
             base_pat = word.clone()
         }
     }
@@ -883,7 +883,7 @@ priv fn sh_glob_expand(word: str) -> Vec<str> needs { std.sys.Fs } {
                 let entry_name: str = entries[i].name.clone()
                 let dot_hidden: bool = entry_name.starts_with(".") &&
                     !base_pat.starts_with(".")
-                if !dot_hidden && glob_match(base_pat, entry_name.clone()) {
+                if !dot_hidden && glob_match(base_pat, entry_name) {
                     matches.push("$prefix$entry_name")
                 }
                 i += 1u64
@@ -940,7 +940,7 @@ priv fn sh_split_assignments(
     while i < expanded.len() {
         let w: str = expanded[i].clone()
         if still_assigning {
-            match sh_assignment_split(w.clone()) {
+            match sh_assignment_split(w) {
                 .Some(pair) => {
                     assigns.push(pair)
                     i += 1u64
@@ -1112,8 +1112,8 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
             while ei < argv.len() {
                 match sh_assignment_split(argv[ei].clone()) {
                     .Some(pair) => {
-                        sh_set_var(mut state, pair.0.clone(), pair.1.clone())
-                        sh_mark_exported(mut state, pair.0.clone())
+                        sh_set_var(mut state, pair.0, pair.1)
+                        sh_mark_exported(mut state, pair.0)
                     }
                     .None => {
                         if sh_is_valid_name(argv[ei].clone()) {
@@ -1439,7 +1439,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
             arg0: if args.len() > 2u64 {
                 args[2].clone()
             } else {
-                "sh".clone()
+                "sh"
             },
             last_code: 0,
         }
@@ -1462,9 +1462,9 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
                         args.slice(1, args.len())
                     },
                     arg0: if args.is_empty() {
-                        "sh".clone()
+                        "sh"
                     } else {
-                        "-".clone()
+                        "-"
                     },
                     last_code: 0,
                 }
