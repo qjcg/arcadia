@@ -1,7 +1,8 @@
-// Hash applets: md5sum, sha1sum, sha256sum, sha512sum and
-// cksum. Digests come from std.crypto (unaudited per the
-// Blood skill note; fine for v1 file fingerprinting) and
-// cksum uses a bitwise POSIX CRC-32.
+// Hash applets: md5sum, sha1sum, sha256sum, sha512sum,
+// cksum and crc32. Digests come from std.crypto (unaudited
+// per the Blood skill note; fine for v1 file fingerprinting)
+// and the CRCs are computed bitwise below. The `*sum`
+// applets plus cksum/crc32 take `-c` check mode.
 namespace bloodbox
 
 /// One CRC-32 step over a byte (MSB-first, poly 0x04C11DB7).
@@ -37,6 +38,39 @@ priv fn posix_cksum(data: [u8]) -> u32 {
     crc ^ 0xFFFFFFFF
 }
 
+/// One IEEE CRC-32 step (reflected, poly 0xEDB88320).
+priv fn crc32_step(crc: u32, byte: u8) -> u32 {
+    let c: u32 = crc ^ byte.to_u32()
+    let rounds: u64 = 0
+    let state: u32 = c
+    while rounds < 8u64 {
+        state = if (state & 1) != 0 {
+            (state >> 1) ^ 0xEDB88320
+        } else {
+            state >> 1
+        }
+        rounds += 1u64
+    }
+    state
+}
+
+/// The IEEE CRC-32 of `data` (as in gzip/PNG), busybox
+/// `crc32` style.
+priv fn crc32_ieee(data: [u8]) -> u32 {
+    let crc: u32 = 0xFFFFFFFF
+    let i: u64 = 0
+    while i < data.len() {
+        crc = crc32_step(crc, data[i])
+        i += 1u64
+    }
+    crc ^ 0xFFFFFFFF
+}
+
+/// The `crc32` value text (eight lowercase hex digits).
+priv fn crc32_value(data: [u8]) -> str {
+    pad_zero_left(format_u64_hex(crc32_ieee(data).to_u64(), false), 8)
+}
+
 /// The hex digest of `data` for a `*sum` applet name.
 priv fn digest_hex(applet: str, data: [u8]) -> str {
     if applet == "md5sum" {
@@ -50,22 +84,58 @@ priv fn digest_hex(applet: str, data: [u8]) -> str {
     }
 }
 
-/// Shared `*sum`/`cksum` wrapper over files or stdin.
+/// Shared `*sum`/`cksum`/`crc32` wrapper over files or
+/// stdin, plus `-c` check mode (`-s` silent, `-w` warn on
+/// improper lines; flags cluster like `-cs`).
 priv fn applet_hash(applet: str, args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Stdio } {
     let files: Vec<str> = []
+    let check_mode: bool = false
+    let silent: bool = false
+    let warn: bool = false
     let stop_flags: bool = false
     let i: u64 = 0
     while i < args.len() {
         let a: str = args[i].clone()
         if !stop_flags && a == "--" {
             stop_flags = true
+        } else if !stop_flags && (a == "-c" || a == "--check") {
+            check_mode = true
+        } else if !stop_flags && (a == "-s" || a == "--status") {
+            silent = true
+        } else if !stop_flags && (a == "-w" || a == "--warn") {
+            warn = true
+        } else if !stop_flags && a.starts_with("-") && a != "-" &&
+            a.len() > 1u64 && a.byte(1) != '-'
+        {
+            let flag_bytes: [u8] = a
+            let k: u64 = 1
+            let bad: bool = false
+            while k < flag_bytes.len() {
+                let f: u8 = flag_bytes[k]
+                if f == 'c' {
+                    check_mode = true
+                } else if f == 's' {
+                    silent = true
+                } else if f == 'w' {
+                    warn = true
+                } else {
+                    bad = true
+                }
+                k += 1u64
+            }
+            if bad {
+                return usage_err(applet, "unknown option '$a'")
+            }
         } else if !stop_flags && a.starts_with("-") && a != "-" && a.len() > 1u64 {
             return usage_err(applet, "unknown option '$a'")
         } else {
             files.push(a)
         }
         i += 1u64
+    }
+    if check_mode {
+        return applet_hash_check(applet, files, supplied, silent, warn)
     }
     let out: str = ""
     let err_text: str = ""
@@ -75,6 +145,8 @@ needs { std.sys.Fs, std.sys.Stdio } {
             .Ok(data) => {
                 if applet == "cksum" {
                     out.push("${posix_cksum(data.view_of())} ${data.len()}\n")
+                } else if applet == "crc32" {
+                    out.push("${crc32_value(data.view_of())}\n")
                 } else {
                     out.push("${digest_hex(applet, data.view_of())}  -\n")
                 }
@@ -93,6 +165,8 @@ needs { std.sys.Fs, std.sys.Stdio } {
                     .Ok(data) => {
                         if applet == "cksum" {
                             out.push("${posix_cksum(data.view_of())} ${data.len()}\n")
+                        } else if applet == "crc32" {
+                            out.push("${crc32_value(data.view_of())} -\n")
                         } else {
                             out.push("${digest_hex(applet, data.view_of())}  -\n")
                         }
@@ -112,6 +186,8 @@ needs { std.sys.Fs, std.sys.Stdio } {
                     .Ok(data) => {
                         if applet == "cksum" {
                             out.push("${posix_cksum(data.view_of())} ${data.len()} $path\n")
+                        } else if applet == "crc32" {
+                            out.push("${crc32_value(data.view_of())} $path\n")
                         } else {
                             out.push("${digest_hex(applet, data.view_of())}  $path\n")
                         }
@@ -157,4 +233,144 @@ needs { std.sys.Fs, std.sys.Stdio } {
 priv fn applet_cksum(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Stdio } {
     applet_hash("cksum", args, supplied)
+}
+
+/// `crc32 [FILE...]` (IEEE CRC-32 hex).
+priv fn applet_crc32(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
+needs { std.sys.Fs, std.sys.Stdio } {
+    applet_hash("crc32", args, supplied)
+}
+
+/// The filename field of a checksum line remainder:
+/// leading blanks and one optional `*` binary marker go.
+priv fn hash_check_name(rest: str) -> str {
+    let s: str = rest.clone()
+    while s.starts_with(" ") {
+        s = s[1..].clone()
+    }
+    if s.starts_with("*") {
+        s = s[1..].clone()
+    }
+    while s.starts_with(" ") {
+        s = s[1..].clone()
+    }
+    s
+}
+
+/// Check mode (`-c`) for the `*sum`/`cksum`/`crc32` applets:
+/// verify each `hash  name` line (cksum lines carry a size
+/// field too) from the named checksum files or stdin.
+/// Prints `name: OK`/`name: FAILED` per proper line (unless
+/// `-s`), counts improper lines as failures (warning them
+/// only under `-w`), and summarizes failures on stderr.
+priv fn applet_hash_check(
+    applet: str, files: Vec<str>, supplied: Option<Vec<u8>>,
+    silent: bool, warn: bool,
+) -> Outcome needs { std.sys.Fs, std.sys.Stdio } {
+    let text: str = match slurp_text(files, supplied) {
+        .Ok(t) => t,
+        .Err(e) => return err_out(1, "bloodbox: $applet: $e\n"),
+    }
+    let out: str = ""
+    let err_text: str = ""
+    let total: u64 = 0
+    let failed: u64 = 0
+    for line in text.lines() {
+        if line.is_empty() { continue }
+        total += 1u64
+        let first_sp: Option<u64> = try { .Some(line.find(" ")?) } catch {
+            std.NotFound { .. } => .None,
+        }
+        match first_sp {
+            .None => {
+                failed += 1u64
+                if warn {
+                    err_text.push("bloodbox: $applet: invalid format\n")
+                }
+            }
+            .Some(at) => {
+                let expected: str = line[..at].clone()
+                let size_str: str = ""
+                let name: str = ""
+                if applet == "cksum" {
+                    let rest1: str = hash_check_name(line[at + 1u64..].clone())
+                    let second_sp: Option<u64> = try { .Some(rest1.find(" ")?) } catch {
+                        std.NotFound { .. } => .None,
+                    }
+                    match second_sp {
+                        .Some(at2) => {
+                            size_str = rest1[..at2].clone()
+                            name = hash_check_name(rest1[at2 + 1u64..].clone())
+                        }
+                        .None => {
+                            failed += 1u64
+                            if warn {
+                                err_text.push("bloodbox: $applet: invalid format\n")
+                            }
+                            continue
+                        }
+                    }
+                } else {
+                    name = hash_check_name(line[at + 1u64..].clone())
+                }
+                if name.is_empty() {
+                    failed += 1u64
+                    if warn {
+                        err_text.push("bloodbox: $applet: invalid format\n")
+                    }
+                    continue
+                }
+                let data_res: Result<Vec<u8>, str> = if name == "-" {
+                    dash_bytes(supplied)
+                } else {
+                    try { .Ok(std.sys.Fs.read(name)?) } catch {
+                        std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
+                    }
+                }
+                match data_res {
+                    .Err(e) => {
+                        failed += 1u64
+                        err_text.push("bloodbox: $applet: $e\n")
+                        if !silent {
+                            out.push("$name: FAILED\n")
+                        }
+                    }
+                    .Ok(data) => {
+                        let ok_line: bool = if applet == "cksum" {
+                            let want_crc: u64 = parse_u64_opt(expected) ?? 0
+                            let want_size: u64 = parse_u64_opt(size_str) ?? 0
+                            posix_cksum(data.view_of()).to_u64() == want_crc &&
+                                data.len() == want_size
+                        } else if applet == "crc32" {
+                            ascii_lower(crc32_value(data.view_of())) ==
+                                ascii_lower(expected)
+                        } else {
+                            ascii_lower(digest_hex(applet, data.view_of())) ==
+                                ascii_lower(expected)
+                        }
+                        if ok_line {
+                            if !silent {
+                                out.push("$name: OK\n")
+                            }
+                        } else {
+                            failed += 1u64
+                            if !silent {
+                                out.push("$name: FAILED\n")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if total == 0u64 {
+        return err_out(1, "bloodbox: $applet: WARNING: no properly formatted checksums found\n")
+    }
+    if failed > 0u64 && !silent {
+        err_text.push(
+            "bloodbox: $applet: WARNING: $failed of $total computed checksums did NOT match\n",
+        )
+    }
+    let code: u8 = if failed > 0u64 { 1 } else { 0 }
+    Outcome { code, out: std.bytes.of_str(out), err: err_text }
 }

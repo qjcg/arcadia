@@ -37,3 +37,55 @@ test "hash_applets.Main.Named files and missing file" {
         assert bad.err.contains("/d/missing")
     }
 }
+
+test "crc32.Main.IEEE vectors and formats" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert crc32_ieee(std.bytes.of_str("").view_of()) == 0u32
+        assert crc32_ieee(std.bytes.of_str("hello world\n").view_of()) == 0xAF083B2D
+        assert crc32_ieee(std.bytes.of_str("123456789").view_of()) == 0xCBF43926
+        let stdin_o = applet_crc32([], .Some(std.bytes.of_str("hello world\n")))
+        assert out_text(stdin_o) == "af083b2d\n"
+        let dash_o = applet_crc32(["-"], .Some(std.bytes.of_str("hello world\n")))
+        assert out_text(dash_o) == "af083b2d -\n"
+        std.sys.write_text("/hello.txt", "hello world\n")?
+        let file_o = applet_crc32(["/hello.txt"], .None)
+        assert out_text(file_o) == "af083b2d /hello.txt\n"
+    }
+}
+
+test "hash_check.Main.Ok failed silent warn and cksum" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("/d/f.txt", "abc")?
+        let sums: str = "900150983cd24fb0d6963f7d28e17f72  /d/f.txt\n"
+        let ok = applet_md5sum(["-c"], .Some(std.bytes.of_str(sums)))
+        assert ok.code == 0u8
+        assert out_text(ok) == "/d/f.txt: OK\n"
+        let wrong = applet_md5sum(
+            ["-c"], .Some(std.bytes.of_str("00000000000000000000000000000000  /d/f.txt\n")),
+        )
+        assert wrong.code == 1u8
+        assert out_text(wrong) == "/d/f.txt: FAILED\n"
+        assert wrong.err.contains("WARNING: 1 of 1")
+        let quiet = applet_md5sum(
+            ["-cs"], .Some(std.bytes.of_str("00000000000000000000000000000000  /d/f.txt\n")),
+        )
+        assert quiet.code == 1u8
+        assert out_text(quiet) == ""
+        assert quiet.err == ""
+        let garbled = applet_md5sum(["-cw"], .Some(std.bytes.of_str("garbage\n")))
+        assert garbled.code == 1u8
+        assert garbled.err.contains("invalid format")
+        let cksum_ok = applet_cksum(
+            ["-c"], .Some(std.bytes.of_str("1219131554 3 /d/f.txt\n")),
+        )
+        assert cksum_ok.code == 0u8
+        assert out_text(cksum_ok) == "/d/f.txt: OK\n"
+        std.sys.write_text("/hello.txt", "hello world\n")?
+        let crc_ok = applet_crc32(
+            ["-c"],
+            .Some(std.bytes.of_str("af083b2d /hello.txt\n")),
+        )
+        assert crc_ok.code == 0u8
+        assert out_text(crc_ok) == "/hello.txt: OK\n"
+    }
+}

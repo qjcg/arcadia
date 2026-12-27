@@ -170,6 +170,8 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
         applet_chmod(args, supplied)
     } else if name == "cksum" {
         applet_cksum(args, supplied)
+    } else if name == "crc32" {
+        applet_crc32(args, supplied)
     } else if name == "cmp" {
         applet_cmp(args, supplied)
     } else if name == "cp" {

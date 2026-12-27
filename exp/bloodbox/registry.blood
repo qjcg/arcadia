@@ -8,7 +8,7 @@ namespace bloodbox
 priv fn applet_names() -> Vec<str> {
     [
         "[", "base64", "basename", "cat", "chmod", "cksum", "cmp", "cp",
-        "cut",
+        "crc32", "cut",
         "date", "dd", "dirname", "du", "echo", "env", "false",
         "find", "grep", "head", "hexdump", "hostname", "ln", "ls",
         "md5sum", "mkdir", "mv", "printf", "printenv", "pwd",
@@ -118,6 +118,9 @@ priv fn applet_help_text(name: str) -> str {
     }
     if name == "cmp" {
         return "Usage: cmp [-s] FILE1 FILE2\nCompare byte for byte; exit 1 and report byte/line on the first difference.\n"
+    }
+    if name == "crc32" {
+        return "Usage: crc32 [-csw] [FILE...]\nIEEE CRC-32 hex digest per file; -c checks sums like md5sum.\n"
     }
     if name == "cp" {
         return "Usage: cp [-rRf] [-v] SRC... DEST\nCopy files (directories need -r). Modes are not preserved.\n"
