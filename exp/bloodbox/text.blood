@@ -507,7 +507,7 @@ priv fn sort_text(
 /// inclusive end (`c2` 0 = end of field `f2`), type flags,
 /// per-key reverse. `whole_line` marks the implicit key used
 /// when no `-k` is given but `-h`/`-M` select a type.
-@derive(Copy)
+@derive(Copy, Eq)
 priv struct SortKey {
     pub f1: u64,
     pub c1: u64,

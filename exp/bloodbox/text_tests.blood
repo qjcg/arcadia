@@ -182,27 +182,33 @@ test "sort_keys.Main.Keyed -k -t -h -M -o" {
 
 test "sort_keyspec.Main.Parse numeric human month" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        let plain: SortKey = parse_sort_key("2")?
-        assert plain.f1 == 2u64
-        assert plain.c1 == 1u64
-        assert plain.have_end == false
-        let ranged: SortKey = parse_sort_key("2.3,4.5n")?
-        assert ranged.f1 == 2u64
-        assert ranged.c1 == 3u64
-        assert ranged.f2 == 4u64
-        assert ranged.c2 == 5u64
-        assert ranged.have_end == true
-        assert ranged.numeric == true
-        let open_end: SortKey = parse_sort_key("2,4r")?
-        assert open_end.c2 == 0u64
-        assert open_end.reverse == true
+        assert parse_sort_key("2") == .Ok(SortKey {
+            f1: 2u64, c1: 1u64, f2: 0u64, c2: 0u64,
+            have_end: false, numeric: false, human: false,
+            month: false, reverse: false, ignore_blanks: false,
+            fold: false, whole_line: false,
+        })
+        assert parse_sort_key("2.3,4.5n") == .Ok(SortKey {
+            f1: 2u64, c1: 3u64, f2: 4u64, c2: 5u64,
+            have_end: true, numeric: true, human: false,
+            month: false, reverse: false, ignore_blanks: false,
+            fold: false, whole_line: false,
+        })
+        assert parse_sort_key("2,4r") == .Ok(SortKey {
+            f1: 2u64, c1: 1u64, f2: 4u64, c2: 0u64,
+            have_end: true, numeric: false, human: false,
+            month: false, reverse: true, ignore_blanks: false,
+            fold: false, whole_line: false,
+        })
         assert parse_sort_key("0") == .Err("invalid key '0'")
         assert parse_sort_key("1.0") == .Err("invalid key '1.0'")
         assert parse_sort_key("1.2.3") == .Err("invalid key '1.2.3'")
-        let backwards: SortKey = parse_sort_key("3,2")?
-        assert backwards.f1 == 3u64
-        assert backwards.f2 == 2u64
-        assert backwards.have_end == true
+        assert parse_sort_key("3,2") == .Ok(SortKey {
+            f1: 3u64, c1: 1u64, f2: 2u64, c2: 0u64,
+            have_end: true, numeric: false, human: false,
+            month: false, reverse: false, ignore_blanks: false,
+            fold: false, whole_line: false,
+        })
         assert parse_sort_key("2q") == .Err("invalid key '2q'")
         assert parse_sort_key("") == .Err("invalid key ''")
         // GNU-style numeric compare
