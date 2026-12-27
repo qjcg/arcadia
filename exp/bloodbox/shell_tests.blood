@@ -165,14 +165,14 @@ test "sh.Main.Pipeline carries binary bytes unchanged" {
 test "sh.Main.Variables expansion prefix env and export" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         let script = sh_run_script(
-            "X=world\necho hello $X\necho \"hi ${X}!\"\necho '$X'\n",
+            "X=world\necho hello $$X\necho \"hi $${X}!\"\necho '$$X'\n",
             .None,
             mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
         )
         assert script.code == 0u8
-        assert out_text(script) == "hello world\nhi world!\n$X\n"
+        assert out_text(script) == "hello world\nhi world!\n$$X\n"
         let status = sh_run_script(
-            "false\nif [ $? = 1 ]; then echo yes; else echo no; fi\n",
+            "false\nif [ $$? = 1 ]; then echo yes; else echo no; fi\n",
             .None,
             mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
         )
@@ -188,7 +188,7 @@ test "sh.Main.Variables expansion prefix env and export" {
         )
         assert out_text(exported) == "exp\n"
         let positional = sh_run_script(
-            "echo $0 $1 $2 $#\n",
+            "echo $$0 $$1 $$2 $$#\n",
             .None,
             mut ShState {
                 vars: [],
@@ -221,7 +221,7 @@ test "sh.Main.Glob expansion sorted and quoted literal" {
 test "sh.Main.If while for and-or not" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         let branches = sh_run_script(
-            "X=2\nif [ $X = 1 ]; then echo one; elif [ $X = 2 ]; then echo two; else echo other; fi\n",
+            "X=2\nif [ $$X = 1 ]; then echo one; elif [ $$X = 2 ]; then echo two; else echo other; fi\n",
             .None,
             mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
         )
@@ -235,7 +235,7 @@ test "sh.Main.If while for and-or not" {
         assert counted.code == 0u8
         assert out_text(counted) == "ran\ndone\n"
         let looper = sh_run_script(
-            "for W in a b c; do echo \"got $W\"; done\n",
+            "for W in a b c; do echo \"got $$W\"; done\n",
             .None,
             mut ShState { vars: [], exported: [], positional: [], arg0: "sh", last_code: 0 },
         )
