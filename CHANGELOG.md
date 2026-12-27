@@ -5,38 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.67.0] - 2026-12-27
+
+### Added
+- 975a4d8 - head/tail multi-file headers, tail +N offsets, byte suffixes
+
 ## [v0.66.0] - 2026-12-27
 
 ### Added
-- 565e1ae - upgrade sh — variables, expansion, globbing, control flow
-- 3d70fce - POSIX BRE defaults for grep and sed
-- ee286b2 - truncate, mktemp, readlink, realpath, link, unlink, install, which, clear applets
-- 2eaf3c3 - base32, expr, getopt, split applets and tail -f
-- cf5c459 - crc32 applet and -c check mode for sum applets
-- 6318329 - grep -E and sed -E via the regex package
-- 576e9d8 - restyle root help after BusyBox
+- 565e1aed - upgrade sh — variables, expansion, globbing, control flow
+- 3d70fceb - POSIX BRE defaults for grep and sed
+- ee286b2c - truncate, mktemp, readlink, realpath, link, unlink, install, which, clear applets
+- 2eaf3c36 - base32, expr, getopt, split applets and tail -f
+- cf5c4595 - crc32 applet and -c check mode for sum applets
+- 6318329b - grep -E and sed -E via the regex package
+- 576e9d8e - restyle root help after BusyBox
 
 ### Changed
-- a0deddb - Add gate task
-- 814b84b - drop needless clones flagged by lint in sh upgrade
-- d8abbaf - fix getopt invocation and MemFs paths in P1 tests
-- 4663087 - drop needless clones flagged by lint
-- 652ddbb - drop needless clones flagged by lint
-- 58cba3f - lock regex package at v0.0.25
-- 2daf463 - byte-oriented Outcome.out, binary-safe filters
-- b0cd9fc - drop needless clones in function_list
+- a0deddb0 - Add gate task
+- 814b84bc - drop needless clones flagged by lint in sh upgrade
+- d8abbafc - fix getopt invocation and MemFs paths in P1 tests
+- 4663087f - drop needless clones flagged by lint
+- 652ddbbf - drop needless clones flagged by lint
+- 58cba3f3 - lock regex package at v0.0.25
+- 2daf4639 - byte-oriented Outcome.out, binary-safe filters
+- b0cd9fc4 - drop needless clones in function_list
 
 ### Fixed
-- f53b7e3 - paint cursor backgrounds and clear window borders
-- 80ca6dd - bounds-check token index in sh_parse_andor
-- 23c8261 - ownership and Char-Show errors in new sh
-- bdedde3 - escape literal dollars in sh help and tests
-- 87a2d4f - drop removed let mut syntax in sh_expand_dollars
-- 59865c9 - catch both DivByZero and Overflow from checked div/rem
-- d5f5033 - check errors from P1 batch
-- c46095a - drop removed let mut syntax in getopt
-- 6d2d870 - grep -c prefix rule and base64 padding trim
-- 7d1cec0 - call regex.is_match as namespace functions
+- f53b7e3d - paint cursor backgrounds and clear window borders
+- 80ca6dd5 - bounds-check token index in sh_parse_andor
+- 23c8261a - ownership and Char-Show errors in new sh
+- bdedde3b - escape literal dollars in sh help and tests
+- 87a2d4f2 - drop removed let mut syntax in sh_expand_dollars
+- 59865c96 - catch both DivByZero and Overflow from checked div/rem
+- d5f50336 - check errors from P1 batch
+- c46095ab - drop removed let mut syntax in getopt
+- 6d2d870d - grep -c prefix rule and base64 padding trim
+- 7d1cec03 - call regex.is_match as namespace functions
 
 ## [v0.65.0] - 2026-12-27
 
