@@ -1,0 +1,4 @@
+{
+  "allow": ["large_copy_struct"],
+  "affine": ["swords.Item"]
+}

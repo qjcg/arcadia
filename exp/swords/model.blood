@@ -30,15 +30,64 @@ pub fn coord(v: V3i, axis: u64) -> i64 {
 }
 
 /// One cubie: stable id (its home index), doubled centered
-/// grid position, and orientation basis — the images of the
-/// local x/y/z axes as signed unit vectors.
+/// grid position, and orientation basis packed into `basis`
+/// (three signed-unit columns, 3 bits each: axis + 3 when
+/// negative — see `basis_cols`). Packing keeps Cubie at
+/// 40 bytes so hint-search clones stay cheap.
 @derive(Copy, Eq)
 pub struct Cubie {
     pub id: u64,
     pub pos: V3i,
-    pub ex: V3i,
-    pub ey: V3i,
-    pub ez: V3i,
+    pub basis: u64,
+}
+
+/// Packs a signed unit vector as 0..5 (axis, +3 if negative).
+priv fn col_code(v: V3i) -> u64 {
+    if v.x != 0i64 {
+        if v.x < 0i64 { 3u64 } else { 0u64 }
+    } else if v.y != 0i64 {
+        if v.y < 0i64 { 4u64 } else { 1u64 }
+    } else if v.z < 0i64 {
+        5u64
+    } else {
+        2u64
+    }
+}
+
+/// Unpacks one column code back to a signed unit vector.
+priv fn col_vec(code: u64) -> V3i {
+    let axis: u64 = code % 3u64
+    let s: i64 = if code >= 3u64 { -1i64 } else { 1i64 }
+    if axis == 0u64 {
+        V3i { x: s, y: 0, z: 0 }
+    } else if axis == 1u64 {
+        V3i { x: 0, y: s, z: 0 }
+    } else {
+        V3i { x: 0, y: 0, z: s }
+    }
+}
+
+/// Packs basis columns (images of local x/y/z) into a code.
+pub fn basis_code(ex: V3i, ey: V3i, ez: V3i) -> u64 {
+    col_code(ex) | (col_code(ey) << 3u64) | (col_code(ez) << 6u64)
+}
+
+/// The identity orientation code.
+pub fn identity_basis() -> u64 {
+    basis_code(
+        V3i { x: 1, y: 0, z: 0 },
+        V3i { x: 0, y: 1, z: 0 },
+        V3i { x: 0, y: 0, z: 1 },
+    )
+}
+
+/// Unpacks a cubie's orientation basis columns.
+pub fn basis_cols(c: Cubie) -> (V3i, V3i, V3i) {
+    (
+        col_vec(c.basis & 7u64),
+        col_vec((c.basis >> 3u64) & 7u64),
+        col_vec((c.basis >> 6u64) & 7u64),
+    )
 }
 
 /// A quarter-turn of one layer: `axis` 0/1/2 = x/y/z, `layer`
@@ -101,9 +150,7 @@ pub fn new_model(size: u64) -> Model {
         cubies.push(Cubie {
             id,
             pos: home_pos(size, id),
-            ex: V3i { x: 1, y: 0, z: 0 },
-            ey: V3i { x: 0, y: 1, z: 0 },
-            ez: V3i { x: 0, y: 0, z: 1 },
+            basis: identity_basis(),
         })
         id += 1u64
     }
@@ -135,10 +182,11 @@ pub fn rot_quarter(v: V3i, axis: u64, dir: i64) -> V3i {
 
 /// Applies cubie `c`'s basis to a local vector: R * v.
 pub fn apply_basis(c: Cubie, v: V3i) -> V3i {
+    let (ex, ey, ez): (V3i, V3i, V3i) = basis_cols(c)
     V3i {
-        x: v.x * c.ex.x + v.y * c.ey.x + v.z * c.ez.x,
-        y: v.x * c.ex.y + v.y * c.ey.y + v.z * c.ez.y,
-        z: v.x * c.ex.z + v.y * c.ey.z + v.z * c.ez.z,
+        x: v.x * ex.x + v.y * ey.x + v.z * ez.x,
+        y: v.x * ex.y + v.y * ey.y + v.z * ez.y,
+        z: v.x * ex.z + v.y * ey.z + v.z * ez.z,
     }
 }
 
@@ -174,10 +222,11 @@ pub fn target_dir(n: V3i) -> V3i {
 /// The world direction of the sword painted on cubie `c`'s
 /// face whose world normal is `n`.
 pub fn facelet_dir(c: Cubie, n: V3i) -> V3i {
+    let (ex, ey, ez): (V3i, V3i, V3i) = basis_cols(c)
     let local: V3i = V3i {
-        x: dot3(c.ex, n),
-        y: dot3(c.ey, n),
-        z: dot3(c.ez, n),
+        x: dot3(ex, n),
+        y: dot3(ey, n),
+        z: dot3(ez, n),
     }
     apply_basis(c, glyph_local_dir(local))
 }
@@ -272,12 +321,15 @@ pub fn twist(mut m: Model, mv: Move) {
     while i < m.cubies.len() {
         let c: Cubie = m.cubies[i]
         if coord(c.pos, mv.axis) == want {
+            let (ex, ey, ez): (V3i, V3i, V3i) = basis_cols(c)
             m.cubies[i] = Cubie {
                 id: c.id,
                 pos: rot_quarter(c.pos, mv.axis, mv.dir),
-                ex: rot_quarter(c.ex, mv.axis, mv.dir),
-                ey: rot_quarter(c.ey, mv.axis, mv.dir),
-                ez: rot_quarter(c.ez, mv.axis, mv.dir),
+                basis: basis_code(
+                    rot_quarter(ex, mv.axis, mv.dir),
+                    rot_quarter(ey, mv.axis, mv.dir),
+                    rot_quarter(ez, mv.axis, mv.dir),
+                ),
             }
         }
         i += 1u64
@@ -424,10 +476,7 @@ pub fn scrambled(size: u64, seed: u64, len: u64) -> (Model, Vec<Move>) {
 
 /// Whether cubie `c` is home with identity orientation.
 pub fn is_home(c: Cubie, size: u64) -> bool {
-    c.pos == home_pos(size, c.id)
-        && c.ex == V3i { x: 1, y: 0, z: 0 }
-        && c.ey == V3i { x: 0, y: 1, z: 0 }
-        && c.ez == V3i { x: 0, y: 0, z: 1 }
+    c.pos == home_pos(size, c.id) && c.basis == identity_basis()
 }
 
 /// Whether every cubie is home with identity orientation.

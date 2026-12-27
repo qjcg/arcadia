@@ -106,10 +106,11 @@ pub fn rot_world_axis(v: V3, axis: u64, ang: f32) -> V3 {
 
 /// Builds a basis triad from exact cubie columns.
 pub fn basis_f(c: Cubie) -> (V3, V3, V3) {
+    let (ex, ey, ez): (V3i, V3i, V3i) = basis_cols(c)
     (
-        V3 { x: c.ex.x.to_f32(), y: c.ex.y.to_f32(), z: c.ex.z.to_f32() },
-        V3 { x: c.ey.x.to_f32(), y: c.ey.y.to_f32(), z: c.ey.z.to_f32() },
-        V3 { x: c.ez.x.to_f32(), y: c.ez.y.to_f32(), z: c.ez.z.to_f32() },
+        V3 { x: ex.x.to_f32(), y: ex.y.to_f32(), z: ex.z.to_f32() },
+        V3 { x: ey.x.to_f32(), y: ey.y.to_f32(), z: ey.z.to_f32() },
+        V3 { x: ez.x.to_f32(), y: ez.y.to_f32(), z: ez.z.to_f32() },
     )
 }
 

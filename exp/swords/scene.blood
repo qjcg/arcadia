@@ -69,7 +69,8 @@ pub struct RTri {
 /// One paintable item in scene order: either a world-space
 /// triangle (projected at emit) or a screen-space one
 /// (sky, stars, glow, vignette — already canvas points).
-@derive(Copy)
+/// Affine (no Copy): items are built once and consumed by
+/// value; see the "affine" list in blood-lint.json.
 pub struct Item {
     pub a: V3,
     pub b: V3,
@@ -94,7 +95,7 @@ pub struct Sink {
 }
 
 /// Offers one item to the sink window.
-priv fn push_item(mut sk: Sink, it: Item) {
+priv fn push_item(mut sk: Sink, move it: Item) {
     if sk.ix >= sk.lo && sk.ix < sk.hi {
         sk.items.push(it)
     }
@@ -729,7 +730,7 @@ pub fn paint_part(s: Game, mut c: ui.canvas.Ctx, t: ui.Time, vw: f32, vh: f32, p
     build_scene(mut sk, s, f, center, tt, t)
     let i: u64 = 0
     while i < sk.items.len() {
-        let it: Item = sk.items[i]
+        let it = sk.items[i]
         if it.screen {
             c.tri(it.pa, it.pb, it.pc, it.ia, it.ib, it.ic, 0u32)
         } else {
