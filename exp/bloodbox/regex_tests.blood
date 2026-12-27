@@ -21,10 +21,19 @@ test "grep.Main.Dash E regex dash F fixed and bad pattern" {
             "grep", ["-F", "a.c"], .Some(std.bytes.of_str("abc\na.c\n")),
         )
         assert out_text(fixed) == "a.c\n"
-        let plain = run_applet(
+        let bre_default = run_applet(
             "grep", ["a.c"], .Some(std.bytes.of_str("abc\na.c\n")),
         )
-        assert out_text(plain) == "a.c\n"
+        assert out_text(bre_default) == "abc\na.c\n"
+        let bre_bounds = run_applet(
+            "grep", ["a\\{2\\}"],
+            .Some(std.bytes.of_str("a\naa\naaa\n")),
+        )
+        assert out_text(bre_bounds) == "aa\naaa\n"
+        let bre_backref = run_applet(
+            "grep", ["\\(ab\\)\\1"], .Some(std.bytes.of_str("abab\n")),
+        )
+        assert bre_backref.code == 2u8
         let bad = run_applet(
             "grep", ["-E", "(unclosed"], .Some(std.bytes.of_str("x\n")),
         )
@@ -75,9 +84,13 @@ test "sed.Main.Dash E regex groups whole-match address and global" {
             "sed", ["-E", "s/(unclosed/x/"], .Some(std.bytes.of_str("x\n")),
         )
         assert bad.code == 1u8
-        let literal_default = run_applet(
+        let bre_default = run_applet(
             "sed", ["s/a.c/X/"], .Some(std.bytes.of_str("abc a.c\n")),
         )
-        assert out_text(literal_default) == "abc X\n"
+        assert out_text(bre_default) == "X a.c\n"
+        let bre_bounds = run_applet(
+            "sed", ["s/a\\{2\\}/X/"], .Some(std.bytes.of_str("aaa\n")),
+        )
+        assert out_text(bre_bounds) == "Xa\n"
     }
 }

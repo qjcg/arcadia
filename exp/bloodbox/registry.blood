@@ -167,7 +167,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: getopt [-au] [-o OPTSTRING] [-l LOPTS] [-n NAME] [--] OPTSTRING PARAMS\nNormalize PARAMS against OPTSTRING for shell eval (-u unquoted, -q quiet errors, -T exits 4).\n"
     }
     if name == "grep" {
-        return "Usage: grep [-ivcnqEF] PATTERN [FILE...]\nFixed-string search by default (-F); -E is a POSIX ERE (leftmost-longest, \\d is a literal d). Exit 0 when a line is selected, 1 when none, 2 on error.\n"
+        return "Usage: grep [-ivcnqEF] PATTERN [FILE...]\nPOSIX BRE search by default (leftmost-longest); -E is ERE, -F fixed string. Exit 0 when a line is selected, 1 when none, 2 on error.\n"
     }
     if name == "head" {
         return "Usage: head [-n N] [-c N] [FILE...]\nPrint the first N lines (default 10) or bytes of the input.\n"
@@ -227,7 +227,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: rmdir [-pv] DIR...\nRemove empty directories; -p removes parents as they empty.\n"
     }
     if name == "sed" {
-        return "Usage: sed [-nE] [-e SCRIPT] [SCRIPT] [FILE...]\nLiteral substitution by default: [ /ADDR/ ]s/OLD/NEW/[gp]. With -E, OLD and ADDR are POSIX EREs and NEW expands &, \\0-\\9 and \\n. Not a full sed.\n"
+        return "Usage: sed [-nE] [-e SCRIPT] [SCRIPT] [FILE...]\nPOSIX BRE substitution by default: [ /ADDR/ ]s/OLD/NEW/[gp] with & and \\0-\\9 expansion in NEW; -E uses ERE. Not a full sed.\n"
     }
     if name == "seq" {
         return "Usage: seq [-w] [FIRST [INCR]] LAST\nPrint integers; -w zero-pads to a common width.\n"

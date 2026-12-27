@@ -30,12 +30,12 @@ Text and filters:
 | `cut`     | Fields/chars by list (`-d`, `-f`, `-c`)|
 | `echo`    | Print arguments (`-n`, `-e` escapes)  |
 | `expr`    | Evaluate expressions, BRE `:` match   |
-| `grep`    | Fixed-string search, `-E` regex       |
+| `grep`    | BRE search, `-E` ERE, `-F` fixed      |
 | `head`    | First N lines/bytes (`-n`, `-c`)      |
 | `hexdump` | Offset/hex/ASCII dump (like `xxd`)    |
 | `printf`  | C-style formatted printing            |
 | `rev`     | Reverse each line                     |
-| `sed`     | Literal `s/old/new/[gp]`, `-E` regex  |
+| `sed`     | BRE `s/old/new/[gp]`, `-E` ERE        |
 | `seq`     | Integer sequences (`-w` zero-pad)     |
 | `sort`    | Line sort (`-r`, `-n`, `-u`, `-f`)    |
 | `split`   | Split into prefixed LINE/BYTE chunks  |
@@ -144,11 +144,11 @@ Deliberate v1 limits, vs. upstream BusyBox:
   binary data (including through `sh` pipelines). The
   char-semantic filters `rev`, `tr`, `cut -c` and `sed` still
   decode lossily.
-- `grep` is fixed-string by default (`-F`); `-E` matches a
-  POSIX ERE via the `regex` package (POSIX
-  leftmost-longest; `\d` is a literal `d`). `sed` stays
-  literal by default; `-E` makes pattern and address EREs
-  with `&`/`\0`–`\9` replacement expansion.
+- `grep` and `sed` default to POSIX BRE via the `regex`
+  package (POSIX leftmost-longest; `\d` is a literal `d`,
+  backreferences in patterns are refused). `-E` switches
+  both to ERE; `grep -F` keeps fixed-string search. `sed`
+  replacement expands `&`/`\0`–`\9` in both modes.
 - `date` is UTC-only; `uname -r/-v` print empty (std
   exposes no kernel release); `ls -l` has no owner/group
   columns; `cp` does not preserve modes; `chmod` symbolic

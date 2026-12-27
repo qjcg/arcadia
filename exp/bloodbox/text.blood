@@ -683,14 +683,22 @@ priv fn grep_bytes(
     (out, selected)
 }
 
-/// Compiles a POSIX ERE pattern (leftmost-longest spans)
-/// via the `regex` package, or returns the refusal reason.
-priv fn compile_ere(pattern: str) -> Result<regex.Matcher, str> {
+/// Compiles a POSIX pattern in `dialect` (leftmost-longest
+/// spans) via the `regex` package, or returns the refusal
+/// reason.
+priv fn compile_re(
+    pattern: str, dialect: regex.Dialect,
+) -> Result<regex.Matcher, str> {
     try {
-        .Ok(regex.Matcher.compile(pattern, dialect: .PosixEre, longest: true)?)
+        .Ok(regex.Matcher.compile(pattern, dialect: dialect, longest: true)?)
     } catch {
         regex.Refused { why, .. } => .Err(why),
     }
+}
+
+/// Compiles a POSIX ERE pattern (see `compile_re`).
+priv fn compile_ere(pattern: str) -> Result<regex.Matcher, str> {
+    compile_re(pattern, .PosixEre)
 }
 
 /// `grep -E` over raw bytes with a compiled matcher: the
@@ -2038,9 +2046,9 @@ needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-/// `grep [-ivcnqEF] PATTERN [FILE...]`: fixed-string by
-/// default (`-F`), POSIX ERE with `-E` (last of `-E`/`-F`
-/// wins).
+/// `grep [-ivcnqEF] PATTERN [FILE...]`: POSIX BRE by
+/// default, ERE with `-E`, fixed-string with `-F` (last of
+/// `-E`/`-F` wins).
 priv fn applet_grep(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Stdio } {
     let ignore_case: bool = false
@@ -2048,7 +2056,8 @@ needs { std.sys.Fs, std.sys.Stdio } {
     let count_only: bool = false
     let numbered: bool = false
     let quiet: bool = false
-    let regex_mode: bool = false
+    let ere_mode: bool = false
+    let fixed_mode: bool = false
     let positionals: Vec<str> = []
     let stop_flags: bool = false
     let i: u64 = 0
@@ -2075,9 +2084,11 @@ needs { std.sys.Fs, std.sys.Stdio } {
                 } else if f == 'q' {
                     quiet = true
                 } else if f == 'E' {
-                    regex_mode = true
+                    ere_mode = true
+                    fixed_mode = false
                 } else if f == 'F' {
-                    regex_mode = false
+                    fixed_mode = true
+                    ere_mode = false
                 } else {
                     bad = true
                 }
@@ -2098,13 +2109,14 @@ needs { std.sys.Fs, std.sys.Stdio } {
     let pattern: Vec<u8> = std.bytes.of_str(pattern_text)
     let files: Vec<str> = positionals.slice(1, positionals.len())
     let compiled: Option<regex.Matcher> = .None
-    if regex_mode {
+    if !fixed_mode {
         let pat_str: str = if ignore_case {
             ascii_lower(pattern_text)
         } else {
             pattern_text
         }
-        match compile_ere(pat_str) {
+        let dialect: regex.Dialect = if ere_mode { .PosixEre } else { .PosixBre }
+        match compile_re(pat_str, dialect) {
             .Ok(m) => compiled = .Some(m),
             .Err(e) => return err_out(2, "bloodbox: grep: $e\n"),
         }
@@ -2207,34 +2219,6 @@ priv fn parse_sed_script(script: str) -> Result<SedScript, str> {
     })
 }
 
-/// Applies one parsed sed script (with `-n` semantics).
-priv fn sed_apply(text: str, script: SedScript, quiet_n: bool) -> str {
-    let out: str = ""
-    for line in text.lines() {
-        let addr_hit: bool = script.addr.is_empty() || line.contains(script.addr)
-        if !addr_hit {
-            if !quiet_n {
-                out.push(line)
-                out.push("\n")
-            }
-            continue
-        }
-        let done_line: (str, bool) = sed_line(
-            line, script.old, script.new, script.global,
-        )
-        if quiet_n {
-            if script.print_flag && done_line.1 {
-                out.push(done_line.0)
-                out.push("\n")
-            }
-        } else {
-            out.push(done_line.0)
-            out.push("\n")
-        }
-    }
-    out
-}
-
 /// The chars of `text` as a vector.
 priv fn chars_of(text: str) -> Vec<std.text.Char> {
     let codes: Vec<std.text.Char> = []
@@ -2244,7 +2228,7 @@ priv fn chars_of(text: str) -> Vec<std.text.Char> {
     codes
 }
 
-/// Expands a `sed -E` replacement template against one
+/// Expands a `sed` replacement template against one
 /// match's captures: `&` and `\0` are the whole match,
 /// `\1`..`\9` capture groups (absent groups expand empty),
 /// `\n`/`\t`/`\r` are escapes, `\&`/`\\` literal, and any
@@ -2309,7 +2293,7 @@ priv fn expand_sed_repl(repl: str, line: str, caps: regex.Captures) -> str {
     out
 }
 
-/// One regex substitution on one line (`sed -E`); reports
+/// One regex substitution on one line (`sed`); reports
 /// whether it hit. Matches come from the matcher's capture
 /// iterator (empty matches advance one scalar, never repeat
 /// at the previous match's end).
@@ -2343,7 +2327,7 @@ priv fn sed_line_re(
 }
 
 /// Applies one parsed sed script with regex pattern and
-/// address (`-E` mode; `has_addr` false passes a spare
+/// address (regex mode; `has_addr` false passes a spare
 /// matcher that is never consulted).
 priv fn sed_apply_re(
     text: str, script: SedScript, quiet_n: bool,
@@ -2379,8 +2363,9 @@ priv fn sed_apply_re(
     out
 }
 
-/// `sed [-nE] [-e SCRIPT] [SCRIPT] [FILE...]`: literal
-/// `s///` by default, POSIX ERE `s///` with `-E`.
+/// `sed [-nE] [-e SCRIPT] [SCRIPT] [FILE...]`: POSIX BRE
+/// `s///` by default, ERE with `-E` (replacement `&` and
+/// `\1`..`\9` expand in both modes).
 priv fn applet_sed(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Stdio } {
     let quiet_n: bool = false
@@ -2426,30 +2411,31 @@ needs { std.sys.Fs, std.sys.Stdio } {
             while idx < scripts.len() {
                 match parse_sed_script(scripts[idx].clone()) {
                     .Ok(parsed) => {
-                        if regex_mode {
-                            match compile_ere(parsed.old) {
-                                .Ok(matcher) => {
-                                    if parsed.addr.is_empty() {
-                                        text = sed_apply_re(
-                                            text, parsed, quiet_n, matcher, matcher, false,
-                                        )
-                                    } else {
-                                        match compile_ere(parsed.addr) {
-                                            .Ok(am) => {
-                                                text = sed_apply_re(
-                                                    text, parsed, quiet_n, matcher, am, true,
-                                                )
-                                            }
-                                            .Err(e) => {
-                                                return err_out(1, "bloodbox: sed: $e\n")
-                                            }
+                        let dialect: regex.Dialect = if regex_mode {
+                            .PosixEre
+                        } else {
+                            .PosixBre
+                        }
+                        match compile_re(parsed.old, dialect) {
+                            .Ok(matcher) => {
+                                if parsed.addr.is_empty() {
+                                    text = sed_apply_re(
+                                        text, parsed, quiet_n, matcher, matcher, false,
+                                    )
+                                } else {
+                                    match compile_re(parsed.addr, dialect) {
+                                        .Ok(am) => {
+                                            text = sed_apply_re(
+                                                text, parsed, quiet_n, matcher, am, true,
+                                            )
+                                        }
+                                        .Err(e) => {
+                                            return err_out(1, "bloodbox: sed: $e\n")
                                         }
                                     }
                                 }
-                                .Err(e) => return err_out(1, "bloodbox: sed: $e\n"),
                             }
-                        } else {
-                            text = sed_apply(text, parsed, quiet_n)
+                            .Err(e) => return err_out(1, "bloodbox: sed: $e\n"),
                         }
                     }
                     .Err(e) => return err_out(1, "bloodbox: sed: $e\n"),
