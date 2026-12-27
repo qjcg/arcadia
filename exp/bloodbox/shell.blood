@@ -739,7 +739,7 @@ needs { std.sys.Env } {
         let n: std.text.Char = codes[i + 1u64]
         if n == '{' {
             let close: u64 = i + 2u64
-            let mut found: bool = false
+            let found: bool = false
             while close < codes.len() {
                 if codes[close] == '}' {
                     found = true
