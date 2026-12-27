@@ -3945,7 +3945,7 @@ priv fn applet_getopt(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
         } else {
             ""
         }
-        let mut consumed_next: bool = false
+        let consumed_next: bool = false
         if !long_body.is_empty() {
             let eq_at: Option<u64> = try { .Some(long_body.find("=")?) } catch {
                 std.NotFound { .. } => .None,
