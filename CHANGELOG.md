@@ -5,23 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.64.0] - 2026-12-27
+
+### Added
+- 1422d0b - native CLI and Blood HTTP serve
+- 0ff339a - software 3D renderer, HUD and Wasm frame
+- 87eaef2 - pure Blood puzzle model, levels and tests
+
+### Changed
+- f495f5b - README with play, CLI and architecture notes
+
 ## [v0.63.0] - 2026-12-27
 
 ### Added
-- 6c6a3f9 - implement Phase 0 conformance harness and corpus
-- 05632f8 - port cue tool to Blood at exp/blue
+- 6c6a3f98 - implement Phase 0 conformance harness and corpus
+- 05632f8f - port cue tool to Blood at exp/blue
 
 ### Changed
-- e265a8a - state the no-Python tooling policy
-- 08cc993 - replace Python conformance tooling with Blood
-- 84fa9f7 - add plan for feature parity with upstream cue
-- 6637555 - update workspace references after the fold
-- 97a1e21 - fold bmacs frontends into the root workspace
-- 9ef7db6 - clear lint advice in gui and web frontends
-- 20a5779 - drop clang-filter wrapper after Blood 0.0.24
-- 19f628e - bump toolchain to 0.0.24
-- 79abd61 - clear remaining blood lint advice
-- 8e6be5a - drop needless clones flagged by blood lint
+- e265a8ac - state the no-Python tooling policy
+- 08cc993f - replace Python conformance tooling with Blood
+- 84fa9f7b - add plan for feature parity with upstream cue
+- 66375557 - update workspace references after the fold
+- 97a1e21c - fold bmacs frontends into the root workspace
+- 9ef7db60 - clear lint advice in gui and web frontends
+- 20a57798 - drop clang-filter wrapper after Blood 0.0.24
+- 19f628ec - bump toolchain to 0.0.24
+- 79abd611 - clear remaining blood lint advice
+- 8e6be5a5 - drop needless clones flagged by blood lint
 
 ## [v0.62.1] - 2026-12-26
 
