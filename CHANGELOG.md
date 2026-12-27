@@ -5,15 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.63.0] - 2026-12-27
+
+### Added
+- 6c6a3f9 - implement Phase 0 conformance harness and corpus
+- 05632f8 - port cue tool to Blood at exp/blue
+
+### Changed
+- e265a8a - state the no-Python tooling policy
+- 08cc993 - replace Python conformance tooling with Blood
+- 84fa9f7 - add plan for feature parity with upstream cue
+- 6637555 - update workspace references after the fold
+- 97a1e21 - fold bmacs frontends into the root workspace
+- 9ef7db6 - clear lint advice in gui and web frontends
+- 20a5779 - drop clang-filter wrapper after Blood 0.0.24
+- 19f628e - bump toolchain to 0.0.24
+- 79abd61 - clear remaining blood lint advice
+- 8e6be5a - drop needless clones flagged by blood lint
+
 ## [v0.62.1] - 2026-12-26
 
 ### Changed
-- 6dbe117 - nest gui/web in exp/ workspace
-- a077cbe - move clang-filter wrapper to core package
-- f2f04fd - add headless frontend tests
+- 6dbe1176 - nest gui/web in exp/ workspace
+- a077cbed - move clang-filter wrapper to core package
+- f2f04fd1 - add headless frontend tests
 
 ### Fixed
-- 4a24eac - vendor pkg/ui with asm-free deplibs header
+- 4a24eac7 - vendor pkg/ui with asm-free deplibs header
 
 ## [v0.62.0] - 2026-12-26
 
