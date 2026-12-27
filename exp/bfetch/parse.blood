@@ -250,12 +250,17 @@ pub fn parse_os_release(text: str) -> OsInfo {
     os
 }
 
-/// Appends `$before$value$after` to `out` when `value` is
-/// non-empty and not already shown in `shown_in`.
+/// Appends ` $value` to `out` when `value` is non-empty
+/// and not already shown in `shown_in`; parenthesized
+/// when `braced`.
 priv fn append_unseen(mut out: str, shown_in: str, value: str,
-                      before: str, after: str) {
+                      braced: bool) {
     if !value.is_empty() && !contains_icase(shown_in, value) {
-        out.push("$before$value$after")
+        if braced {
+            out.push(" ($value)")
+        } else {
+            out.push(" $value")
+        }
     }
 }
 
@@ -271,16 +276,18 @@ pub fn os_display(os: OsInfo, arch: str) -> str {
         os.id.clone()
     }
     let out: str = base.clone()
-    append_unseen(mut out, base.clone(), os.codename.clone(), " ", "")
-    append_unseen(mut out, base.clone(), os.version_id.clone(), " ", "")
+    append_unseen(mut out, base, os.codename, false)
+    append_unseen(mut out, base, os.version_id, false)
     if os.version_id.is_empty() {
-        append_unseen(mut out, base.clone(), os.version.clone(), " ", "")
+        append_unseen(mut out, base, os.version, false)
     }
-    append_unseen(mut out, base.clone(), os.variant.clone(), " (", ")")
+    append_unseen(mut out, base, os.variant, true)
     if os.variant.is_empty() {
-        append_unseen(mut out, base.clone(), os.variant_id.clone(), " (", ")")
+        append_unseen(mut out, base, os.variant_id, true)
     }
-    append_unseen(mut out, out.clone(), arch, " ", "")
+    if !arch.is_empty() && !contains_icase(out, arch) {
+        out.push(" $arch")
+    }
     out
 }
 
