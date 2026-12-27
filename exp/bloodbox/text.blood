@@ -707,9 +707,9 @@ priv fn grep_re_bytes(
     for line in byte_lines(data) {
         lineno += 1u64
         let hit: bool = if ignore_case {
-            matcher.is_match_bytes(lower_bytes(line.clone()).view_of())
+            regex.is_match_bytes(matcher, lower_bytes(line.clone()).view_of())
         } else {
-            matcher.is_match_bytes(line.view_of())
+            regex.is_match_bytes(matcher, line.view_of())
         }
         if hit != invert {
             selected += 1u64
@@ -2340,7 +2340,7 @@ priv fn sed_apply_re(
     let out: str = ""
     for line in text.lines() {
         let addr_hit: bool = if has_addr {
-            addr_matcher.is_match(line)
+            regex.is_match(addr_matcher, line)
         } else {
             true
         }
