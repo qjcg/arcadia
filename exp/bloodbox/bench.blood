@@ -257,7 +257,7 @@ priv fn bench_spawn_run(
     program: str, input_path: str,
 ) -> Option<std.sys.Output> needs { std.sys.Process } {
     let cmd: std.sys.Command = std.sys.command(program)
-    cmd.args = ["cat", input_path]
+    cmd.args = ["cat", input_path.clone()]
     try { .Some(std.sys.Process.run(cmd)?) } catch {
         std.sys.IoError { .. } | std.sys.Nonzero { .. } => .None,
     }
@@ -267,7 +267,7 @@ priv fn bench_spawn_run(
 /// (spawn + capture both sides; run `task bench` from
 /// exp/bloodbox so `./bin/bloodbox` resolves).
 pub fn bench_spawn_bloodbox_cat(mut b: std.perf.Bencher) -> u64 {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
         bench_write_spawn_input()
         let acc: u64 = 0
         while b.step() {
@@ -284,7 +284,7 @@ pub fn bench_spawn_bloodbox_cat(mut b: std.perf.Bencher) -> u64 {
 /// (`$BUSYBOX`, default `/usr/lib/initcpio/busybox`) on the
 /// same input file as `bench_spawn_bloodbox_cat`.
 pub fn bench_spawn_busybox_cat(mut b: std.perf.Bencher) -> u64 {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
         bench_write_spawn_input()
         let bb: str = std.sys.Env.var("BUSYBOX") ?? "/usr/lib/initcpio/busybox"
         let acc: u64 = 0
