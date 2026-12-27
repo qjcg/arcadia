@@ -1,0 +1,258 @@
+// Micro-benchmarks for the pure applet helpers, run with
+// `blood bench` (see BENCHMARKS.md). Every `pub fn bench_*`
+// takes the Bencher cursor and returns an accumulator the
+// harness keeps alive; inputs are built once before the
+// timed loop and are deterministic (LCG-generated).
+namespace bloodbox
+
+/// `n` lines of `line<i>\n` as bytes.
+priv fn bench_lines_text(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < n {
+        out.append_move(std.bytes.of_str("line"))
+        out.append_move(std.bytes.of_str("$i"))
+        out.push('\n')
+        i += 1u64
+    }
+    out
+}
+
+/// `n` lines, each repeated twice (`uniq` fodder).
+priv fn bench_dup_lines_text(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < n {
+        out.append_move(std.bytes.of_str("dup"))
+        out.append_move(std.bytes.of_str("$i"))
+        out.push('\n')
+        out.append_move(std.bytes.of_str("dup"))
+        out.append_move(std.bytes.of_str("$i"))
+        out.push('\n')
+        i += 1u64
+    }
+    out
+}
+
+/// `n` pseudo-random bytes (splitmix-style LCG).
+priv fn bench_binary(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let state: u64 = 0x12345678
+    let i: u64 = 0
+    while i < n {
+        state = state.wrapping_mul(6364136223846793005)
+        state = state.wrapping_add(1442695040888963407)
+        out.push(((state >> 33u64) & 255u64).to_u8())
+        i += 1u64
+    }
+    out
+}
+
+/// `n` lines of `n<lcg>\n` in unsorted order (`sort` fodder).
+priv fn bench_shuffled_lines(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let state: u64 = 0x2545F491
+    let i: u64 = 0
+    while i < n {
+        state = state.wrapping_mul(6364136223846793005)
+        state = state.wrapping_add(1442695040888963407)
+        let v: u64 = (state >> 33u64) % 1000000u64
+        out.append_move(std.bytes.of_str("n"))
+        out.append_move(std.bytes.of_str("$v"))
+        out.push('\n')
+        i += 1u64
+    }
+    out
+}
+
+/// `byte_lines` + `join_lines_bytes` round-trip, 1M lines.
+pub fn bench_byte_lines_join(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_lines_text(1000000)
+    let acc: u64 = 0
+    while b.step() {
+        let joined: Vec<u8> = join_lines_bytes(byte_lines(data))
+        acc = acc.wrapping_add(joined.len())
+    }
+    acc
+}
+
+/// `cat -n` numbering over 100k lines.
+pub fn bench_cat_numbered(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_lines_text(100000)
+    let acc: u64 = 0
+    while b.step() {
+        let numbered: Vec<u8> = cat_numbered_bytes(data, false)
+        acc = acc.wrapping_add(numbered.len())
+    }
+    acc
+}
+
+/// Fixed-string `grep_bytes` over 1M lines (rare needle).
+pub fn bench_grep_fixed(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_lines_text(1000000)
+    let needle: Vec<u8> = std.bytes.of_str("line999983")
+    let acc: u64 = 0
+    while b.step() {
+        let got: (Vec<u8>, u64) = grep_bytes(data, needle, false, false, [], false)
+        acc = acc.wrapping_add(got.0.len() + got.1)
+    }
+    acc
+}
+
+/// Regex `grep_re_bytes` (compiled ERE) over 1M lines.
+pub fn bench_grep_regex(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_lines_text(1000000)
+    let matcher: regex.Matcher = match compile_ere("^line99[0-9]+$") {
+        .Ok(m) => m,
+        .Err(_) => return 0u64,
+    }
+    let acc: u64 = 0
+    while b.step() {
+        let got: (Vec<u8>, u64) = grep_re_bytes(data, matcher, false, false, [], false)
+        acc = acc.wrapping_add(got.0.len() + got.1)
+    }
+    acc
+}
+
+/// `sort_bytes` over 100k shuffled lines.
+pub fn bench_sort_lines(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_shuffled_lines(100000)
+    let acc: u64 = 0
+    while b.step() {
+        let sorted: Vec<u8> = sort_bytes(data, false, false, false, false)
+        acc = acc.wrapping_add(sorted.len())
+    }
+    acc
+}
+
+/// `uniq_bytes` over 100k duplicated line pairs.
+pub fn bench_uniq_lines(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_dup_lines_text(100000)
+    let acc: u64 = 0
+    while b.step() {
+        let deduped: Vec<u8> = uniq_bytes(data, false, false, false)
+        acc = acc.wrapping_add(deduped.len())
+    }
+    acc
+}
+
+/// `tac` (byte lines reversed + joined) over 1M lines.
+pub fn bench_tac_lines(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_lines_text(1000000)
+    let acc: u64 = 0
+    while b.step() {
+        let lines: Vec<Vec<u8>> = byte_lines(data)
+        lines.reverse()
+        let joined: Vec<u8> = join_lines_bytes(lines)
+        acc = acc.wrapping_add(joined.len())
+    }
+    acc
+}
+
+/// IEEE CRC-32 over 10 MB.
+pub fn bench_crc32(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_binary(10000000)
+    let acc: u64 = 0
+    while b.step() {
+        acc = acc.wrapping_add(crc32_ieee(data.view_of()).to_u64())
+    }
+    acc
+}
+
+/// POSIX cksum CRC over 10 MB.
+pub fn bench_posix_cksum(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_binary(10000000)
+    let acc: u64 = 0
+    while b.step() {
+        acc = acc.wrapping_add(posix_cksum(data.view_of()).to_u64())
+    }
+    acc
+}
+
+/// MD5 hex over 10 MB.
+pub fn bench_md5(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_binary(10000000)
+    let acc: u64 = 0
+    while b.step() {
+        acc = acc.wrapping_add(digest_hex("md5sum", data.view_of()).len())
+    }
+    acc
+}
+
+/// SHA-256 hex over 10 MB.
+pub fn bench_sha256(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_binary(10000000)
+    let acc: u64 = 0
+    while b.step() {
+        acc = acc.wrapping_add(digest_hex("sha256sum", data.view_of()).len())
+    }
+    acc
+}
+
+/// `printf_format` with mixed conversions.
+pub fn bench_printf_format(mut b: std.perf.Bencher) -> u64 {
+    let fmt: str = "%s=%03d %x %f %%\n"
+    let pargs: Vec<str> = ["key", "42", "255", "1.5"]
+    let acc: u64 = 0
+    while b.step() {
+        match printf_format(fmt, pargs) {
+            .Ok(s) => acc = acc.wrapping_add(s.len()),
+            .Err(_) => acc = acc.wrapping_add(1u64),
+        }
+    }
+    acc
+}
+
+/// `expr` parsing/evaluation of a mixed expression.
+pub fn bench_expr_parse(mut b: std.perf.Bencher) -> u64 {
+    let eargs: Vec<str> = ["1", "+", "2", "*", "3", "=", "7"]
+    let acc: u64 = 0
+    while b.step() {
+        match expr_parse_or(eargs, 0u64) {
+            .Ok(parsed) => {
+                match parsed.0 {
+                    .ExprInt(v) => acc = acc.wrapping_add(v.to_u64()),
+                    .ExprStr(_) => acc = acc.wrapping_add(1u64),
+                }
+            }
+            .Err(_) => acc = acc.wrapping_add(1u64),
+        }
+    }
+    acc
+}
+
+/// Base64 encode of 1 MB.
+pub fn bench_base64_encode(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_binary(1000000)
+    let acc: u64 = 0
+    while b.step() {
+        acc = acc.wrapping_add(base64_encode(data.view_of(), 76).len())
+    }
+    acc
+}
+
+/// Base32 encode of 1 MB.
+pub fn bench_base32_encode(mut b: std.perf.Bencher) -> u64 {
+    let data: Vec<u8> = bench_binary(1000000)
+    let acc: u64 = 0
+    while b.step() {
+        acc = acc.wrapping_add(base32_encode(data.view_of(), 76).len())
+    }
+    acc
+}
+
+/// Regex substitution (`sed_line_re`) on one line.
+pub fn bench_sed_line_re(mut b: std.perf.Bencher) -> u64 {
+    let matcher: regex.Matcher = match compile_ere("([a-z]+)([0-9]+)") {
+        .Ok(m) => m,
+        .Err(_) => return 0u64,
+    }
+    let acc: u64 = 0
+    while b.step() {
+        let done_line: (str, bool) = sed_line_re(
+            "abc123 def456 ghi789", matcher, "\\2_\\1", true,
+        )
+        acc = acc.wrapping_add(done_line.0.len())
+    }
+    acc
+}

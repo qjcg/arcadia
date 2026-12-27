@@ -56,6 +56,11 @@ tasks:
     cmds:
       - "{{.BLOOD}} lint ."
 
+  bench:
+    desc: Run blood bench over the pure helpers (see BENCHMARKS.md)
+    cmds:
+      - "{{.BLOOD}} bench ."
+
   run:
     desc: Run the built binary (args after -- pass through)
     deps: [build]
