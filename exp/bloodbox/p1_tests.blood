@@ -1,0 +1,169 @@
+namespace bloodbox
+
+test "base32.Main.Vectors round-trip and invalid" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let enc = run_applet("base32", [], .Some(std.bytes.of_str("foo")))
+        assert enc.code == 0u8
+        assert out_text(enc) == "MZXW6===\n"
+        let enc2 = run_applet("base32", [], .Some(std.bytes.of_str("foobar")))
+        assert out_text(enc2) == "MZXW6YTBOI======\n"
+        let dec = run_applet("base32", ["-d"], .Some(std.bytes.of_str("MZXW6===\n")))
+        assert dec.out == std.bytes.of_str("foo")
+        let raw: Vec<u8> = [255u8, 0u8, 97u8, 10u8, 66u8]
+        let enc_raw = run_applet("base32", [], .Some(raw.clone()))
+        let dec_raw = run_applet("base32", ["-d"], .Some(enc_raw.out.clone()))
+        assert dec_raw.out == raw
+        let bad = run_applet("base32", ["-d"], .Some(std.bytes.of_str("MZXW6!==\n")))
+        assert bad.code == 1u8
+        let empty = run_applet("base32", [], .Some([]))
+        assert empty.out.is_empty()
+    }
+}
+
+test "expr.Main.Arithmetic comparisons strings and errors" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let sum = run_applet("expr", ["2", "+", "3"], .None)
+        assert sum.code == 0u8
+        assert out_text(sum) == "5\n"
+        let prec = run_applet("expr", ["1", "+", "2", "*", "3"], .None)
+        assert out_text(prec) == "7\n"
+        let paren = run_applet("expr", ["(", "1", "+", "2", ")", "*", "3"], .None)
+        assert out_text(paren) == "9\n"
+        let div = run_applet("expr", ["10", "/", "3"], .None)
+        assert out_text(div) == "3\n"
+        let rem = run_applet("expr", ["10", "%", "3"], .None)
+        assert out_text(rem) == "1\n"
+        let div0 = run_applet("expr", ["10", "/", "0"], .None)
+        assert div0.code == 2u8
+        assert div0.err.contains("division by zero")
+        let nonnum = run_applet("expr", ["abc", "+", "1"], .None)
+        assert nonnum.code == 2u8
+        assert nonnum.err.contains("non-numeric")
+        let eq = run_applet("expr", ["abc", "=", "abc"], .None)
+        assert out_text(eq) == "1\n"
+        let lt = run_applet("expr", ["5", "<", "10"], .None)
+        assert out_text(lt) == "1\n"
+        let slt = run_applet("expr", ["abc", "<", "abd"], .None)
+        assert out_text(slt) == "1\n"
+        let alt = run_applet("expr", ["", "|", "xyz"], .None)
+        assert out_text(alt) == "xyz\n"
+        let alt2 = run_applet("expr", ["0", "|", "xyz"], .None)
+        assert out_text(alt2) == "xyz\n"
+        let both = run_applet("expr", ["abc", "&", "xyz"], .None)
+        assert out_text(both) == "abc\n"
+        let neither = run_applet("expr", ["", "&", "xyz"], .None)
+        assert neither.code == 1u8
+        assert out_text(neither) == "0\n"
+        let syntax = run_applet("expr", ["5", "+"], .None)
+        assert syntax.code == 2u8
+        let trailing = run_applet("expr", ["5", "+", "3", "extra"], .None)
+        assert trailing.code == 2u8
+    }
+}
+
+test "expr.Main.Length substr index and BRE match" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let len_o = run_applet("expr", ["length", "abc"], .None)
+        assert out_text(len_o) == "3\n"
+        let sub = run_applet("expr", ["substr", "hello", "2", "3"], .None)
+        assert out_text(sub) == "ell\n"
+        let sub0 = run_applet("expr", ["substr", "hello", "0", "3"], .None)
+        assert sub0.code == 1u8
+        assert out_text(sub0) == "\n"
+        let sub_clamp = run_applet("expr", ["substr", "hello", "4", "99"], .None)
+        assert out_text(sub_clamp) == "lo\n"
+        let idx_o = run_applet("expr", ["index", "hello", "l"], .None)
+        assert out_text(idx_o) == "3\n"
+        let idx0 = run_applet("expr", ["index", "hello", "xyz"], .None)
+        assert idx0.code == 1u8
+        assert out_text(idx0) == "0\n"
+        let grp = run_applet("expr", ["abc", ":", "a\\(b\\)"], .None)
+        assert out_text(grp) == "b\n"
+        let whole = run_applet("expr", ["abc", ":", "a.*"], .None)
+        assert out_text(whole) == "3\n"
+        let alt = run_applet("expr", ["ab", ":", "a\\|b"], .None)
+        assert out_text(alt) == "1\n"
+        let nomatch = run_applet("expr", ["abc", ":", "x*"], .None)
+        assert nomatch.code == 1u8
+        assert out_text(nomatch) == "0\n"
+    }
+}
+
+test "getopt.Main.Short long quoting errors and passthrough" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let basic = run_applet("getopt", ["-o", "ab", "--", "-a", "-b", "x", "y"], .None)
+        assert basic.code == 0u8
+        assert out_text(basic) == " -a -b -- 'x' 'y'\n"
+        let with_arg = run_applet(
+            "getopt", ["-o", "a:", "--", "-a", "sp ace"], .None,
+        )
+        assert out_text(with_arg) == " -a 'sp ace' --\n"
+        let raw = run_applet(
+            "getopt", ["-u", "-o", "a:", "--", "-a", "sp ace"], .None,
+        )
+        assert out_text(raw) == " -a sp ace --\n"
+        let missing = run_applet("getopt", ["-o", "a:", "--", "-a"], .None)
+        assert missing.code == 1u8
+        assert missing.err.contains("requires an argument")
+        assert out_text(missing) == " --\n"
+        let optional = run_applet(
+            "getopt", ["-o", "a::", "--", "-a", "-ax"], .None,
+        )
+        assert out_text(optional) == " -a '' -a 'x' --\n"
+        let longs = run_applet(
+            "getopt", ["-l", "foo,bar:", "--", "--foo", "--bar", "val", "rest"], .None,
+        )
+        assert out_text(longs) == " --foo --bar 'val' -- 'rest'\n"
+        let attached = run_applet("getopt", ["-o", "a:", "--", "-aval"], .None)
+        assert out_text(attached) == " -a 'val' --\n"
+        let bad_opt = run_applet("getopt", ["-o", "a", "--", "-x"], .None)
+        assert bad_opt.code == 1u8
+        assert bad_opt.err.contains("invalid option")
+        let version = run_applet("getopt", ["-T"], .None)
+        assert version.code == 4u8
+        let none_at_all = run_applet("getopt", [], .None)
+        assert none_at_all.code == 1u8
+        assert none_at_all.err.contains("missing optstring")
+        let passthrough = run_applet("getopt", ["abc", "--", "-a", "val"], .None)
+        assert out_text(passthrough) == " -- -a val\n"
+    }
+}
+
+test "split.Main.Lines bytes prefixes and default" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/in.txt", "l1\nl2\nl3\nl4\nl5\n")?
+        let by_lines = run_applet("split", ["-l", "2", "/in.txt", "out"], .None)
+        assert by_lines.code == 0u8
+        assert std.sys.Fs.read_text("/outaa")? == "l1\nl2\n"
+        assert std.sys.Fs.read_text("/outab")? == "l3\nl4\n"
+        assert std.sys.Fs.read_text("/outac")? == "l5\n"
+        let by_bytes = run_applet(
+            "split", ["-b", "2", "-", "p"], .Some(std.bytes.of_str("abcdef")),
+        )
+        assert by_bytes.code == 0u8
+        assert std.sys.Fs.read_text("/paa")? == "ab"
+        assert std.sys.Fs.read_text("/pab")? == "cd"
+        assert std.sys.Fs.read_text("/pac")? == "ef"
+        let defaulted = run_applet("split", [], .Some(std.bytes.of_str("only\n")))
+        assert defaulted.code == 0u8
+        assert std.sys.Fs.read_text("/xaa")? == "only\n"
+        let bad_num = run_applet("split", ["-l", "zz"], .None)
+        assert bad_num.code == 1u8
+    }
+}
+
+test "tail.Main.Buffered follow equals plain tail and head rejects -f" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let followed = run_applet(
+            "tail", ["-f", "-c", "3"], .Some(std.bytes.of_str("abcdef")),
+        )
+        assert followed.code == 0u8
+        assert out_text(followed) == "def"
+        let plain = run_applet("tail", ["-c", "3"], .Some(std.bytes.of_str("abcdef")))
+        assert out_text(plain) == out_text(followed)
+        let head_f = run_applet("head", ["-f"], .Some(std.bytes.of_str("abc\n")))
+        assert head_f.code == 1u8
+        let delta = follow_new_data(std.bytes.of_str("abcdef"), 4u64)
+        assert delta == [101u8, 102u8]
+    }
+}

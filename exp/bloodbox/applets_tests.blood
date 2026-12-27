@@ -10,7 +10,7 @@ test "registry.Main.Every applet dispatches" {
             }
         }
         assert failures == ""
-        assert applet_names().len() == 57u64
+        assert applet_names().len() == 61u64
         assert root_help().contains("--list")
         assert root_help().starts_with(
             "bloodbox v${VERSION} (Blood) multi-call binary.\n",

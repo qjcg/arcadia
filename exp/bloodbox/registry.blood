@@ -7,13 +7,13 @@ namespace bloodbox
 /// Every applet name, in `--list` order (alphabetical).
 priv fn applet_names() -> Vec<str> {
     [
-        "[", "base64", "basename", "cat", "chmod", "cksum", "cmp", "cp",
-        "crc32", "cut",
-        "date", "dd", "dirname", "du", "echo", "env", "false",
-        "find", "grep", "head", "hexdump", "hostname", "ln", "ls",
+        "[", "base32", "base64", "basename", "cat", "chmod", "cksum",
+        "cmp", "cp", "crc32", "cut",
+        "date", "dd", "dirname", "du", "echo", "env", "expr", "false",
+        "find", "getopt", "grep", "head", "hexdump", "hostname", "ln", "ls",
         "md5sum", "mkdir", "mv", "printf", "printenv", "pwd",
         "rev", "rm", "rmdir", "sed", "seq", "sh", "sha1sum",
-        "sha256sum", "sha512sum", "sleep", "sort", "stat",
+        "sha256sum", "sha512sum", "sleep", "sort", "split", "stat",
         "strings", "tac", "tail", "tee", "test", "touch", "tr", "true",
         "uname", "uniq", "wc", "whoami", "xargs", "xxd", "yes",
     ]
@@ -101,6 +101,9 @@ priv fn applet_help_text(name: str) -> str {
     if name == "[" {
         return "[ EXPRESSION ]\nShell test; see 'bloodbox help test'.\n"
     }
+    if name == "base32" {
+        return "Usage: base32 [-d] [-w COLS] [FILE...]\nBase32 encode (wrap 76) or decode (-d) data.\n"
+    }
     if name == "base64" {
         return "Usage: base64 [-d] [-i] [-w COLS] [FILE...]\nBase64 encode (wrap 76) or decode (-d) data.\n"
     }
@@ -149,8 +152,14 @@ priv fn applet_help_text(name: str) -> str {
     if name == "false" {
         return "Usage: false\nDo nothing successfully never: exit status 1.\n"
     }
+    if name == "expr" {
+        return "Usage: expr EXPRESSION\nPOSIX expression evaluator: | & comparisons + - * / %, length/substr/index string ops, BRE :-match (group 1 or match length). Exit 0 unless the result is null or 0; 2 on error.\n"
+    }
     if name == "find" {
         return "Usage: find [PATH] [-name GLOB] [-type f|d|l] [-maxdepth N]\nPrint matching paths depth-first (links not followed).\n"
+    }
+    if name == "getopt" {
+        return "Usage: getopt [-au] [-o OPTSTRING] [-l LOPTS] [-n NAME] [--] OPTSTRING PARAMS\nNormalize PARAMS against OPTSTRING for shell eval (-u unquoted, -q quiet errors, -T exits 4).\n"
     }
     if name == "grep" {
         return "Usage: grep [-ivcnqEF] PATTERN [FILE...]\nFixed-string search by default (-F); -E is a POSIX ERE (leftmost-longest, \\d is a literal d). Exit 0 when a line is selected, 1 when none, 2 on error.\n"
@@ -220,6 +229,9 @@ priv fn applet_help_text(name: str) -> str {
     }
     if name == "sort" {
         return "Usage: sort [-rnuf] [FILE...]\nSort lines; -n numeric, -r reverse, -u unique, -f fold case.\n"
+    }
+    if name == "split" {
+        return "Usage: split [-l LINES] [-b BYTES] [FILE [PREFIX]]\nSplit FILE (or stdin) into PREFIXaa, PREFIXab, ... chunks of LINES (default 1000) or BYTES (K/M/G suffixes).\n"
     }
     if name == "stat" {
         return "Usage: stat [-c FORMAT] PATH...\nFile metadata; FORMAT tokens %s %n %F %h %i %y %b %%.\n"
