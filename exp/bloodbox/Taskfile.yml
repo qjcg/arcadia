@@ -15,6 +15,8 @@ tasks:
     cmds:
       - mkdir -p {{.BIN_DIR}}
       - "{{.BLOOD}} build -o {{.BIN}} ."
+    sources:
+      - '**/*.blood'
     generates:
       - "{{.BIN}}"
 
@@ -42,17 +44,17 @@ tasks:
   test:
     desc: Run the blood test suites
     cmds:
-      - "{{.BLOOD}} test"
+      - "{{.BLOOD}} test ."
 
   check:
     desc: Type-check (and ownership-check) the package
     cmds:
-      - "{{.BLOOD}} check"
+      - "{{.BLOOD}} check ."
 
   lint:
     desc: Lint the package
     cmds:
-      - "{{.BLOOD}} lint"
+      - "{{.BLOOD}} lint ."
 
   run:
     desc: Run the built binary (args after -- pass through)
@@ -64,3 +66,13 @@ tasks:
     desc: Clean build artifacts
     cmds:
       - rm -rf {{.BIN_DIR}} .blood
+
+  gate:
+    desc: 'Full finish gate: check, lint, test, build, build-static'
+    deps:
+      - check
+      - lint
+      - test
+    cmds:
+      - task: build
+      - task: build-static
