@@ -2202,7 +2202,7 @@ priv fn path_components(path: str) -> Vec<str> {
 /// The absolute working directory (`Fs.resolve`, else
 /// `$PWD`, else `.`).
 priv fn cwd_absolute() -> str needs { std.sys.Fs, std.sys.Env } {
-    let resolved: Option<str> = try { .Some(std.sys.Fs.resolve("."))? } catch {
+    let resolved: Option<str> = try { .Some(std.sys.Fs.resolve(".")?) } catch {
         std.sys.IoError { .. } => .None,
     }
     match resolved {
@@ -2504,15 +2504,20 @@ priv fn mktemp_suffix(value: u64, width: u64) -> str {
     let charset: str =
         "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
     let cbytes: [u8] = charset
-    let out: str = ""
+    let digits: Vec<u64> = []
     let left: u64 = value
     let placed: u64 = 0
     while placed < width {
-        let digit: u64 = left % 62u64
+        digits.push(left % 62u64)
         left /= 62u64
-        let ch: std.text.Char = std.text.Char(cbytes[digit].to_u32())
-        out = "${ch}$out"
         placed += 1u64
+    }
+    let out: str = ""
+    let di: u64 = digits.len()
+    while di > 0u64 {
+        let ch: std.text.Char = std.text.Char(cbytes[digits[di - 1u64]].to_u32())
+        std.text.push_char(mut out, ch)
+        di -= 1u64
     }
     out
 }
@@ -2630,7 +2635,10 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     }
     if !dry_run {
         let made: Result<(), str> = if make_dir {
-            try { std.sys.Fs.create_dir(chosen)? .Ok(()) } catch {
+            try {
+                std.sys.Fs.create_dir(chosen)?
+                .Ok(())
+            } catch {
                 std.sys.IoError { kind, path: p } => .Err(io_message(p, kind)),
             }
         } else {

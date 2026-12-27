@@ -3089,16 +3089,21 @@ priv fn split_name(prefix: str, n: u64) -> str {
         len += 1u64
         span *= 26u64
     }
-    let suffix: str = ""
-    let pos: u64 = len
+    let digits: Vec<u64> = []
     let left: u64 = idx
+    let pos: u64 = len
     while pos > 0u64 {
-        let digit: u64 = left % 26u64
+        digits.push(left % 26u64)
         left /= 26u64
-        let a32: u32 = 'a'
-        let ch: std.text.Char = std.text.Char(a32 + digit.to_u32())
-        suffix = "${ch}$suffix"
         pos -= 1u64
+    }
+    let suffix: str = ""
+    let di: u64 = digits.len()
+    while di > 0u64 {
+        let a32: u32 = 'a'
+        let ch: std.text.Char = std.text.Char(a32 + digits[di - 1u64].to_u32())
+        std.text.push_char(mut suffix, ch)
+        di -= 1u64
     }
     "$prefix$suffix"
 }
@@ -3263,7 +3268,7 @@ priv enum ExprVal {
 priv fn expr_plain(tok: str) -> ExprVal {
     match parse_i64_opt(tok) {
         .Some(v) => ExprVal.ExprInt(v),
-        .None => ExprVal.ExprStr(tok),
+        .None => ExprVal.ExprStr(tok.clone()),
     }
 }
 
@@ -3344,7 +3349,7 @@ priv fn expr_arith(op: str, a: ExprVal, b: ExprVal) -> Result<ExprVal, str> {
     }
     if op == "/" {
         let r: Option<i64> = try { .Some(x.checked_div(y)?) } catch {
-            std.Overflow { .. } => .None,
+            std.DivByZero { .. } => .None,
         }
         match r {
             .Some(v) => return .Ok(ExprVal.ExprInt(v)),
@@ -3352,7 +3357,7 @@ priv fn expr_arith(op: str, a: ExprVal, b: ExprVal) -> Result<ExprVal, str> {
         }
     }
     let r: Option<i64> = try { .Some(x.checked_rem(y)?) } catch {
-        std.Overflow { .. } => .None,
+        std.DivByZero { .. } => .None,
     }
     match r {
         .Some(v) => .Ok(ExprVal.ExprInt(v)),
@@ -3372,9 +3377,9 @@ priv fn expr_compare(op: str, a: ExprVal, b: ExprVal) -> ExprVal {
         .None => expr_as_str(a).cmp(expr_as_str(b)),
     }
     let hit: bool = if op == "=" || op == "==" {
-        cmp == .Eq
+        cmp == .Equal
     } else if op == "!=" {
-        cmp != .Eq
+        cmp != .Equal
     } else if op == "<" {
         cmp == .Less
     } else if op == "<=" {
@@ -3707,15 +3712,14 @@ priv fn getopt_word(w: str, unquoted: bool) -> str {
     if unquoted { w.clone() } else { getopt_quote(w) }
 }
 
-/// The argument kind of short option `f` in `spec` (the
+/// The argument kind of short option `fc` in `spec` (the
 /// part after any leading `-`/`+`): (found, 0 none /
 /// 1 required / 2 optional).
-priv fn getopt_spec_kind(spec: str, f: str) -> (bool, u64) {
+priv fn getopt_spec_kind(spec: str, fc: std.text.Char) -> (bool, u64) {
     let chars: Vec<std.text.Char> = chars_of(spec)
     let i: u64 = 0
     while i < chars.len() {
-        let c: str = "${chars[i]}"
-        if c == f && c != ":" {
+        if chars[i] == fc && chars[i] != ':' {
             let kind: u64 = if i + 1u64 < chars.len() && chars[i + 1u64] == ':' {
                 if i + 2u64 < chars.len() && chars[i + 2u64] == ':' {
                     2
@@ -3801,7 +3805,7 @@ priv fn applet_getopt(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
             while k < flag_bytes.len() && !stop_own {
                 let f: u8 = flag_bytes[k]
                 let fc: std.text.Char = std.text.Char(f.to_u32())
-                let fstr: str = "$fc"
+                let fstr: str = delim_str(f)
                 if f == 'a' {
                     allow_single_dash_long = true
                 } else if f == 'q' {
@@ -4011,8 +4015,8 @@ priv fn applet_getopt(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome {
         while k < flag_bytes.len() && !stop_cluster {
             let f: u8 = flag_bytes[k]
             let fc: std.text.Char = std.text.Char(f.to_u32())
-            let fstr: str = "$fc"
-            let kind_found: (bool, u64) = getopt_spec_kind(spec, fstr)
+            let fstr: str = delim_str(f)
+            let kind_found: (bool, u64) = getopt_spec_kind(spec, fc)
             if !kind_found.0 {
                 had_error = true
                 if !quiet_errs {

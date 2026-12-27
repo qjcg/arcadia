@@ -344,7 +344,7 @@ priv fn tail_args_have_follow(args: Vec<str>) -> bool {
 /// it quietly, as SIGPIPE would). Only the top-level entry
 /// streams; buffered contexts use `applet_tail`.
 priv fn stream_tail_follow(args: Vec<str>) -> u8
-needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } {
     std.sys.Process.ignore_sigpipe()
     let parsed: (bool, u64, Vec<str>, str, bool) = parse_head_tail("tail", args, 0)
     if !parsed.3.is_empty() {
