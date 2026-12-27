@@ -45,6 +45,8 @@
 - Use `task` via `github.com/go-task/task/v3/cmd/task`.
   - Create a `Taskfile.yaml` when needed.
   - Replace `make` and `Makefiles` entirely with `task`.
+- No Python tooling: do not add Python scripts. Use Blood,
+  Go, or shell/`task` instead.
 - Use `air` via `github.com/air-verse/air` for hot reloading.
   - Apply hot reload to Web UIs, Games, and Backend servers.
   - Trigger `air` via `task` (e.g., `task dev` calling `go tool air`).
