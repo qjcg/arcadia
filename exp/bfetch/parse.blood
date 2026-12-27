@@ -215,7 +215,7 @@ priv fn empty_os() -> OsInfo {
 }
 
 /// Assigns the identity os-release keys to `os`.
-priv fn os_assign_a(mut os: OsInfo, key: str, val: str) {
+priv fn os_assign_a(mut os: OsInfo, key: str, move val: str) {
     if key == "NAME" { os.name = val }
     else if key == "PRETTY_NAME" { os.pretty_name = val }
     else if key == "ID" { os.id = val }
@@ -225,7 +225,7 @@ priv fn os_assign_a(mut os: OsInfo, key: str, val: str) {
 }
 
 /// Assigns the remaining os-release keys to `os`.
-priv fn os_assign_b(mut os: OsInfo, key: str, val: str) {
+priv fn os_assign_b(mut os: OsInfo, key: str, move val: str) {
     if key == "VERSION_CODENAME" { os.codename = val }
     else if key == "VARIANT" { os.variant = val }
     else if key == "VARIANT_ID" { os.variant_id = val }
@@ -242,7 +242,7 @@ pub fn parse_os_release(text: str) -> OsInfo {
                 let key: str = line[0..eq].clone()
                 let val: str = unquote(line[eq + 1..].clone())
                 os_assign_a(mut os, key.clone(), val.clone())
-                os_assign_b(mut os, key, val)
+                os_assign_b(mut os, key, move val)
             }
             .None => (),
         }
@@ -421,7 +421,7 @@ pub fn parse_cpuinfo(text: str) -> CpuInfo {
                 let key: str = line[0..c].trim().clone()
                 let val: str = line[c + 1..].trim().clone()
                 cpuinfo_line_a(mut cpu, mut phys_ids, key.clone(), val.clone())
-                let (b2, t2) = cpuinfo_line_b(mut cpu, base, top, key, val)
+                let (b2, t2) = cpuinfo_line_b(mut cpu, mut base, mut top, key, val)
                 base = b2
                 top = t2
             }
