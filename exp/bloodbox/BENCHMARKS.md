@@ -44,10 +44,26 @@ are comparable across machines by size parameters alone.
 
 Pending first run on this machine — paste the
 `blood bench .` table here and commit it as the baseline
-(`--save baseline` after that). Watch `heap_allocs()` and
-`buffer_copies()` staying flat per the perf guide. Known
-structural caveat: these are in-process pure-helper numbers
-(no process startup, no file IO), so they track algorithm
-and allocation behavior rather than end-to-end applet
-latency; whole-process comparisons against BusyBox are a
-separate follow-up (issue #51 keeps that scope).
+(`--save baseline` after that; `--compare baseline` then
+exits 2 if instructions, allocations or copies rise).
+Measure on one machine with old and new runs interleaved
+(what `--compare` does); expect the harness to report
+allocations and buffer copies per op alongside time — for
+the allocating helpers here those are the interesting
+numbers, not noise to flatten.
+
+Guide caveats that apply to these numbers:
+
+- Release builds keep overflow checks on; compare only
+  against rivals built the same way, on the same CPU
+  (`BLOOD_CPU` defaults to `x86-64-v3` here).
+- `--hw` records nothing for this suite yet: counter
+  sampling needs `b.step_hw(hw)` with a caller-owned
+  `std.perf.HwCounters` handle, and these benches use
+  plain `b.step()`. Converting is a follow-up.
+- Known structural caveat: these are in-process
+  pure-helper numbers (no process startup, no file IO),
+  so they track algorithm and allocation behavior rather
+  than end-to-end applet latency; whole-process
+  comparisons against BusyBox are a separate follow-up
+  (issue #51 keeps that scope).
