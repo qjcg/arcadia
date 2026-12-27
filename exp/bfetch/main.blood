@@ -408,7 +408,7 @@ priv fn parse_structure_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: 
     }
     if name == "--pipe" {
         let (v, ni5) = opt_flag_value(args, i, eqval, "true")
-        match parse_bool_flag(v.clone()) {
+        match parse_bool_flag(v) {
             .Some(b) => cli.pipe = .Some(b),
             .None => return .Err("invalid boolean value \"$v\" for flag --pipe: parse error".clone()),
         }
@@ -441,7 +441,7 @@ priv fn parse_color_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: str,
 
 /// Handles accepted-but-ignored upstream flags.
 priv fn parse_ignored_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
-    if is_ignored_value_flag(name.clone()) {
+    if is_ignored_value_flag(name) {
         match flag_value(args, i, eqval, name) {
             .Ok((_v, ni)) => return .Ok(.Some(ni)),
             .Err(e) => return .Err(e.clone()),
@@ -457,7 +457,7 @@ priv fn parse_ignored_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: st
 priv fn parse_override_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
     if name.ends_with("-format") && name.starts_with("--")
         && is_supported(name[2..name.len() - 7].clone()) {
-        match flag_value(args, i, eqval, name.clone()) {
+        match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => {
                 cli.format_overrides.push((lower_ascii(name[2..name.len() - 7].clone()), v))
                 return .Ok(.Some(ni))
@@ -467,7 +467,7 @@ priv fn parse_override_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: s
     }
     if name.ends_with("-key") && name.starts_with("--")
         && is_supported(name[2..name.len() - 4].clone()) {
-        match flag_value(args, i, eqval, name.clone()) {
+        match flag_value(args, i, eqval, name) {
             .Ok((v, ni)) => {
                 cli.key_overrides.push((lower_ascii(name[2..name.len() - 4].clone()), v))
                 return .Ok(.Some(ni))
@@ -480,20 +480,20 @@ priv fn parse_override_flags(args: Vec<str>, i: u64, eqval: Option<str>, name: s
 
 /// Flag dispatch, group A.
 priv fn parse_flags_a(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
-    match parse_help_version_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_help_version_flags(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
-    if parse_bool_list_flags(name.clone(), mut cli) {
+    if parse_bool_list_flags(name, mut cli) {
         return .Ok(.Some(i))
     }
-    match parse_format_flag(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_format_flag(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
-    match parse_json_flags(i, eqval.clone(), name.clone(), mut cli) {
+    match parse_json_flags(i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
@@ -508,17 +508,17 @@ priv fn parse_flags_a(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut
 
 /// Flag dispatch, group B.
 priv fn parse_flags_b(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
-    match parse_config_logo_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_config_logo_flags(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
-    match parse_logo_file_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_logo_file_flags(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
-    match parse_padding_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_padding_flags(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
@@ -533,17 +533,17 @@ priv fn parse_flags_b(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut
 
 /// Flag dispatch, group C.
 priv fn parse_flags_c(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
-    match parse_structure_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_structure_flags(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
-    match parse_color_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_color_flags(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
-    match parse_ignored_flags(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_ignored_flags(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
@@ -558,12 +558,12 @@ priv fn parse_flags_c(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut
 
 /// Tries every flag handler; `.None` means unhandled.
 priv fn parse_any_flag(args: Vec<str>, i: u64, eqval: Option<str>, name: str, mut cli: Cli) -> Result<Option<u64>, str> {
-    match parse_flags_a(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_flags_a(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
     }
-    match parse_flags_b(args.clone(), i, eqval.clone(), name.clone(), mut cli) {
+    match parse_flags_b(args, i, eqval, name, mut cli) {
         .Ok(.Some(ni)) => return .Ok(.Some(ni)),
         .Err(e) => return .Err(e.clone()),
         .Ok(.None) => (),
@@ -577,8 +577,8 @@ pub fn parse_args(args: Vec<str>) -> Result<Cli, str> {
     let i: u64 = 0
     while i < args.len() {
         let arg: str = args[i].clone()
-        let (name, eqval) = split_eq(arg.clone())
-        match parse_any_flag(args.clone(), i, eqval, name.clone(), mut cli) {
+        let (name, eqval) = split_eq(arg)
+        match parse_any_flag(args, i, eqval, name, mut cli) {
             .Ok(.Some(ni)) => {
                 i = ni + 1
                 continue
@@ -792,7 +792,7 @@ needs { std.sys.Fs, std.sys.Env } {
     }
     let found: str = ""
     for c in candidates {
-        if path_exists(c.clone()) {
+        if path_exists(c) {
             found = c.clone()
             break
         }
@@ -800,7 +800,7 @@ needs { std.sys.Fs, std.sys.Env } {
     if cli.config.is_empty() {
         for d2 in config_dirs() {
             let path: str = "$d2/config.jsonc"
-            if path_exists(path.clone()) {
+            if path_exists(path) {
                 found = path.clone()
                 break
             }
@@ -882,7 +882,7 @@ priv fn logo_type_of(cli: Cli, fc: FileConfig) -> str {
 /// A builtin logo by name, or an error entry.
 priv fn builtin_logo_result(name: str, cli: Cli) -> (str, Vec<str>, bool)
 needs { std.sys.Stdio } {
-    match find_logo(name.clone()) {
+    match find_logo(name) {
         .Some(l) => (l.art.clone(), logo_colors_with_overrides(l, cli), false),
         .None => {
             std.sys.Stdio.eprintln("Error: logo not found: $name")
@@ -894,11 +894,11 @@ needs { std.sys.Stdio } {
 /// Auto mode with a name: builtin first, then a file.
 priv fn auto_named_logo(name: str, cli: Cli) -> (str, Vec<str>, bool)
 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
-    match find_logo(name.clone()) {
+    match find_logo(name) {
         .Some(l) => (l.art.clone(), logo_colors_with_overrides(l, cli), false),
         .None => {
-            let path: str = expand_home(name.clone())
-            if path_exists(path.clone()) {
+            let path: str = expand_home(name)
+            if path_exists(path) {
                 return (read_or_empty(path), [], false)
             }
             std.sys.Stdio.eprintln("Error: logo not found: $name")
@@ -923,7 +923,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
         return (name.clone(), [], true)
     }
     if typ == "file" || typ == "file-raw" {
-        let path: str = expand_home(name.clone())
+        let path: str = expand_home(name)
         return (read_or_empty(path), [], typ == "file-raw")
     }
     if typ == "builtin" || typ == "small" {
@@ -933,7 +933,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     if !name.is_empty() {
         return auto_named_logo(name, cli)
     }
-    let auto: Logo = auto_logo(info.os.id.clone())
+    let auto: Logo = auto_logo(info.os.id)
     (auto.art.clone(), logo_colors_with_overrides(auto, cli), false)
 }
 
@@ -1038,7 +1038,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
             let modules: Vec<ModuleSpec> = if cli.structure.is_empty() {
                 default_modules()
             } else {
-                parse_structure(cli.structure.clone())
+                parse_structure(cli.structure)
             }
             let text: str = gen_config_text(modules)
             if dest == "-" {
@@ -1049,7 +1049,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
             } else {
                 expand_home(dest)
             }
-            let parent_opt: Option<str> = try { .Some(std.path.parent(path.clone())?) } catch {
+            let parent_opt: Option<str> = try { .Some(std.path.parent(path)?) } catch {
                 std.NotFound { .. } => .None,
             }
             let parent: str = parent_opt ?? "."
@@ -1057,7 +1057,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
                 std.sys.IoError { .. } => .None,
             }
             let _ = mk
-            let wr: Option<()> = try { std.sys.write_text(path.clone(), text)?; .Some(()) } catch {
+            let wr: Option<()> = try { std.sys.write_text(path, text)?; .Some(()) } catch {
                 std.sys.IoError { kind, path: p } => {
                     std.sys.Stdio.eprintln("Error: $p: ${std.sys.IoKind.message(kind)}")
                     .None
@@ -1104,7 +1104,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         modules = fc.modules.clone()
     }
     if !cli.structure.is_empty() {
-        modules = parse_structure(cli.structure.clone())
+        modules = parse_structure(cli.structure)
     }
     .Ok((fc, apply_overrides(modules, cli)))
 }
@@ -1159,9 +1159,9 @@ needs {
         return write_stdout("${render_json(modules, info)}\n")
     }
     let (art, colors, raw) = resolve_logo(cli, fc, info)
-    let primary: str = logo_primary_color(colors.clone())
-    let key_color: str = color_choice(use_color, cli.color_keys.clone(), cli.color.clone(), primary.clone())
-    let title_color: str = color_choice(use_color, cli.color_title.clone(), cli.color.clone(), primary)
+    let primary: str = logo_primary_color(colors)
+    let key_color: str = color_choice(use_color, cli.color_keys, cli.color, primary)
+    let title_color: str = color_choice(use_color, cli.color_title, cli.color, primary)
     let pad_top: u64 = if cli.logo_pad_top > 0 { cli.logo_pad_top } else { fc.pad_top }
     let opts: RenderOpts = RenderOpts {
         color: use_color && !raw,
