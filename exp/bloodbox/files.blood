@@ -760,40 +760,188 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     .Ok(())
 }
 
-/// One `ls -l` line for `path` (display name `name`).
-priv fn ls_line(path: str, name: str, long: bool) -> Result<str, str>
-needs { std.sys.Fs } {
-    if !long { return .Ok(name.clone()) }
-    let st: std.sys.Stat = match stat_or(path) {
-        .Ok(s) => s,
-        .Err(e) => return .Err(e),
+/// One `ls` row: display name, full path, and the stat
+/// fields sorting and long format need (snapshot taken at
+/// listing time).
+priv struct LsEntry {
+    pub path: str,
+    pub name: str,
+    pub kind: std.sys.FileKind,
+    pub mode: u16,
+    pub len: u64,
+    pub modified: std.time.Timestamp,
+}
+
+/// The `-F` classification suffix for an entry, or `""`.
+/// Symlinks are always `@`, dirs `/`, executables `*`
+/// (mode-0 virtual files count as executable, as in `which`).
+priv fn ls_classify(kind: std.sys.FileKind, mode: u16) -> str {
+    if kind == std.sys.FileKind.Symlink { return "@" }
+    if kind == std.sys.FileKind.Dir { return "/" }
+    if kind == std.sys.FileKind.File &&
+        (mode == 0u16 || (mode & 73u16) != 0u16)
+    {
+        return "*"
     }
-    let kind_char: str = match st.kind {
+    ""
+}
+
+/// -1/0/1 comparison of two names (byte order).
+priv fn ls_name_cmp(a: str, b: str) -> i64 {
+    if a < b {
+        -1i64
+    } else if b < a {
+        1i64
+    } else {
+        0i64
+    }
+}
+
+/// -1/0/1 comparison of two timestamps (nanoseconds).
+priv fn ls_time_cmp(a: i64, b: i64) -> i64 {
+    if a < b {
+        -1i64
+    } else if a > b {
+        1i64
+    } else {
+        0i64
+    }
+}
+
+/// -1/0/1 comparison of two sizes.
+priv fn ls_size_cmp(a: u64, b: u64) -> i64 {
+    if a < b {
+        -1i64
+    } else if a > b {
+        1i64
+    } else {
+        0i64
+    }
+}
+
+/// Entry order for `mode` ("" = name, "t" = mtime newest
+/// first, "S" = size largest first; name breaks ties,
+/// ascending before any `-r` flip).
+priv fn ls_entry_cmp(
+    a: LsEntry, b: LsEntry, mode: str, reverse: bool,
+) -> i64 {
+    let base: i64 = if mode == "t" {
+        let by_time: i64 = ls_time_cmp(b.modified.ns, a.modified.ns)
+        if by_time != 0i64 {
+            by_time
+        } else {
+            ls_name_cmp(a.name, b.name)
+        }
+    } else if mode == "S" {
+        let by_size: i64 = ls_size_cmp(b.len, a.len)
+        if by_size != 0i64 {
+            by_size
+        } else {
+            ls_name_cmp(a.name, b.name)
+        }
+    } else {
+        ls_name_cmp(a.name, b.name)
+    }
+    if reverse { -base } else { base }
+}
+
+/// Insertion-sorts `entries` by `ls_entry_cmp`, flipping
+/// the whole order (tie-breaks included) when `reverse`.
+priv fn ls_sorted(
+    move entries: Vec<LsEntry>, mode: str, reverse: bool,
+) -> Vec<LsEntry> {
+    let i: u64 = 1
+    while i < entries.len() {
+        let j: u64 = i
+        while j > 0u64 &&
+            ls_entry_cmp(entries[j], entries[j - 1u64], mode, reverse) < 0i64
+        {
+            let tmp: LsEntry = entries[j].clone()
+            entries[j] = entries[j - 1u64].clone()
+            entries[j - 1u64] = tmp
+            j -= 1u64
+        }
+        i += 1u64
+    }
+    entries
+}
+
+/// An `LsEntry` from a snapshot stat.
+priv fn ls_entry_of_stat(
+    path: str, name: str, st: std.sys.Stat,
+) -> LsEntry {
+    LsEntry {
+        path: path.clone(),
+        name: name.clone(),
+        kind: st.kind,
+        mode: st.mode,
+        len: st.len,
+        modified: st.modified,
+    }
+}
+
+/// An `LsEntry` for `path`, statting it; on stat failure a
+/// zeroed entry with the directory-listing `fallback` kind
+/// (the name still lists, as in `ls` on a racy entry).
+priv fn ls_entry_of(
+    path: str, name: str, fallback: std.sys.FileKind,
+) -> LsEntry
+needs { std.sys.Fs } {
+    match stat_or(path) {
+        .Ok(st) => ls_entry_of_stat(path, name, st),
+        .Err(_) => LsEntry {
+            path: path.clone(),
+            name: name.clone(),
+            kind: fallback,
+            mode: 0u16,
+            len: 0u64,
+            modified: std.time.Timestamp { ns: 0 },
+        },
+    }
+}
+
+/// One `ls` line for `e` (long format plus optional `-F`
+/// suffix; symlink targets shown after ` -> `).
+priv fn ls_line(e: LsEntry, long: bool, classify: bool) -> str
+needs { std.sys.Fs } {
+    let suffix: str = if classify {
+        ls_classify(e.kind, e.mode)
+    } else {
+        ""
+    }
+    if !long { return "${e.name}$suffix" }
+    let kind_char: str = match e.kind {
         std.sys.FileKind.Dir => "d",
         std.sys.FileKind.File => "-",
         std.sys.FileKind.Symlink => "l",
         std.sys.FileKind.Other => "?",
     }
     let stamp: str = std.time.format_civil(
-        std.time.utc(st.modified), "%b %d %H:%M",
+        std.time.utc(e.modified), "%b %d %H:%M",
     )
-    let size_s: str = pad_left("${st.len}", 8)
-    let line: str = "$kind_char${perms_string(st.mode)} $size_s $stamp $name"
-    if st.kind == std.sys.FileKind.Symlink {
-        let target: Option<str> = try { .Some(std.sys.Fs.read_link(path)?) } catch {
+    let size_s: str = pad_left("${e.len}", 8)
+    let line: str =
+        "$kind_char${perms_string(e.mode)} $size_s $stamp ${e.name}$suffix"
+    if e.kind == std.sys.FileKind.Symlink {
+        let target: Option<str> = try {
+            .Some(std.sys.Fs.read_link(e.path)?)
+        } catch {
             std.sys.IoError { .. } => .None,
         }
         match target {
-            .Some(t) => return .Ok("$line -> $t"),
-            .None => return .Ok(line),
+            .Some(t) => return "$line -> $t",
+            .None => return line,
         }
     }
-    .Ok(line)
+    line
 }
 
-/// Recursive `ls` listing appended to `out` (for `-R`).
+/// Recursive `ls` listing appended to `out` (for `-R`),
+/// entries ordered by (`sort_mode`, `reverse`).
 priv fn ls_walk(
-    dir: str, show_all: bool, long: bool, header: str, recurse: bool, mut out: str,
+    dir: str, show_all: bool, long: bool, classify: bool,
+    sort_mode: str, reverse: bool, header: str, recurse: bool,
+    mut out: str,
 ) -> Result<(), str>
 needs { std.sys.Fs } {
     if !header.is_empty() {
@@ -808,57 +956,33 @@ needs { std.sys.Fs } {
         .Ok(list) => list,
         .Err(e) => return .Err(e),
     }
-    let names: Vec<str> = []
-    let kinds: Vec<std.sys.FileKind> = []
+    let built: Vec<LsEntry> = []
     let idx: u64 = 0
     while idx < entries.len() {
         let entry_name: str = entries[idx].name.clone()
         if show_all || !entry_name.starts_with(".") {
-            names.push(entry_name)
-            kinds.push(entries[idx].kind)
+            let child: str = std.path.join(dir, entry_name.clone())
+            built.push(ls_entry_of(child, entry_name, entries[idx].kind))
         }
         idx += 1u64
     }
-    let order: Vec<u64> = []
-    let sidx: u64 = 0
-    while sidx < names.len() {
-        order.push(sidx)
-        sidx += 1u64
-    }
-    // Entries arrive sorted from SystemFs; sort names directly
-    // and rebuild kinds by re-statting is wasteful, so sort the
-    // parallel pair with a simple insertion pass on indices.
-    let a: u64 = 1
-    while a < order.len() {
-        let b: u64 = a
-        while b > 0u64 && names[order[b]] < names[order[b - 1u64]] {
-            let tmp: u64 = order[b]
-            order[b] = order[b - 1u64]
-            order[b - 1u64] = tmp
-            b -= 1u64
-        }
-        a += 1u64
-    }
+    let sorted: Vec<LsEntry> = ls_sorted(move built, sort_mode, reverse)
     let k: u64 = 0
-    while k < order.len() {
-        let at: u64 = order[k]
-        let child: str = std.path.join(dir, names[at].clone())
-        match ls_line(child, names[at].clone(), long) {
-            .Ok(line) => {
-                out.push(line)
-                out.push("\n")
-            }
-            .Err(e) => return .Err(e),
-        }
+    while k < sorted.len() {
+        let e: LsEntry = sorted[k].clone()
+        out.push(ls_line(e, long, classify))
+        out.push("\n")
         k += 1u64
     }
     let m: u64 = 0
-    while m < order.len() {
-        let at: u64 = order[m]
-        if recurse && kinds[at] == std.sys.FileKind.Dir {
-            let child: str = std.path.join(dir, names[at].clone())
+    while m < sorted.len() {
+        if recurse && sorted[m].kind == std.sys.FileKind.Dir {
+            let child: str = sorted[m].path.clone()
             out.push("\n")
-            match ls_walk(child, show_all, long, child, recurse, mut out) {
+            match ls_walk(
+                child, show_all, long, classify, sort_mode, reverse,
+                child, recurse, mut out,
+            ) {
                 .Ok(()) => (),
                 .Err(e) => return .Err(e),
             }
@@ -868,14 +992,18 @@ needs { std.sys.Fs } {
     .Ok(())
 }
 
-/// `ls [-al1dR] [PATH...]` (one entry per line; `-l` shows
-/// kind+perms, size and mtime, no owner/group columns).
+/// `ls [-al1dRFtrS] [PATH...]` (one entry per line; `-l`
+/// shows kind+perms, size and mtime, no owner/group
+/// columns — std has no uid/gid lookup).
 priv fn applet_ls(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs } {
     let show_all: bool = false
     let long: bool = false
     let recursive: bool = false
     let dir_only: bool = false
+    let classify: bool = false
+    let reverse: bool = false
+    let sort_mode: str = ""
     let paths: Vec<str> = []
     let stop_flags: bool = false
     let i: u64 = 0
@@ -899,6 +1027,14 @@ needs { std.sys.Fs } {
                     recursive = true
                 } else if f == 'd' {
                     dir_only = true
+                } else if f == 'F' {
+                    classify = true
+                } else if f == 't' {
+                    sort_mode = "t"
+                } else if f == 'S' {
+                    sort_mode = "S"
+                } else if f == 'r' {
+                    reverse = true
                 } else if f == '1' {
                     // one per line is our only layout
                 } else {
@@ -918,35 +1054,20 @@ needs { std.sys.Fs } {
     let out: str = ""
     let err_text: str = ""
     let had_error: bool = false
+    // Classify operands: files (and `-d` dirs) print first,
+    // sorted; directory sections follow, themselves sorted.
+    let file_entries: Vec<LsEntry> = []
+    let dir_entries: Vec<LsEntry> = []
     let idx: u64 = 0
     while idx < targets.len() {
         let path: str = targets[idx].clone()
         match stat_or(path) {
             .Ok(st) => {
+                let e: LsEntry = ls_entry_of_stat(path, path, st)
                 if st.kind == std.sys.FileKind.Dir && !dir_only {
-                    let header: str = if recursive || targets.len() > 1u64 {
-                        path.clone()
-                    } else {
-                        ""
-                    }
-                    match ls_walk(path, show_all, long, header, recursive, mut out) {
-                        .Ok(()) => (),
-                        .Err(e) => {
-                            had_error = true
-                            err_text.push("bloodbox: ls: $e\n")
-                        }
-                    }
+                    dir_entries.push(e)
                 } else {
-                    match ls_line(path, path, long) {
-                        .Ok(line) => {
-                            out.push(line)
-                            out.push("\n")
-                        }
-                        .Err(e) => {
-                            had_error = true
-                            err_text.push("bloodbox: ls: $e\n")
-                        }
-                    }
+                    file_entries.push(e)
                 }
             }
             .Err(e) => {
@@ -955,6 +1076,42 @@ needs { std.sys.Fs } {
             }
         }
         idx += 1u64
+    }
+    let have_files: bool = !file_entries.is_empty()
+    let sorted_files: Vec<LsEntry> = ls_sorted(
+        move file_entries, sort_mode, reverse,
+    )
+    let printed: bool = false
+    let fi: u64 = 0
+    while fi < sorted_files.len() {
+        let e: LsEntry = sorted_files[fi].clone()
+        out.push(ls_line(e, long, classify))
+        out.push("\n")
+        printed = true
+        fi += 1u64
+    }
+    let sorted_dirs: Vec<LsEntry> = ls_sorted(
+        move dir_entries, sort_mode, reverse,
+    )
+    let show_headers: bool = recursive || sorted_dirs.len() > 1u64 ||
+        have_files
+    let di: u64 = 0
+    while di < sorted_dirs.len() {
+        let e: LsEntry = sorted_dirs[di].clone()
+        if printed { out.push("\n") }
+        let header: str = if show_headers { e.path.clone() } else { "" }
+        match ls_walk(
+            e.path.clone(), show_all, long, classify, sort_mode,
+            reverse, header, recursive, mut out,
+        ) {
+            .Ok(()) => (),
+            .Err(e2) => {
+                had_error = true
+                err_text.push("bloodbox: ls: $e2\n")
+            }
+        }
+        printed = true
+        di += 1u64
     }
     let code: u8 = if had_error { 1 } else { 0 }
     Outcome { code, out: std.bytes.of_str(out), err: err_text }

@@ -99,6 +99,104 @@ test "ls_applet.Main.Listing hidden long missing" {
     }
 }
 
+test "ls_applet.Main.Classify and sort orders" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/d/sub")?
+        std.sys.write_text("/d/a.txt", "hello")?
+        std.sys.write_text("/d/b.txt", "hi")?
+        std.sys.write_text("/d/sub/c.txt", "x")?
+        applet_ln(["-s", "/d/a.txt", "/d/link"], .None)
+        // -F classification (MemFs mode-0 files count as
+        // executable, per the which precedent)
+        let classified = applet_ls(["-F", "/d"], .None)
+        assert classified.code == 0u8
+        assert out_text(classified) == "a.txt*\nb.txt*\nlink@\nsub/\n"
+        let long_classified = applet_ls(["-lF", "/d/a.txt"], .None)
+        assert out_text(long_classified).contains("a.txt*")
+        let long_link = applet_ls(["-lF", "/d/link"], .None)
+        assert out_text(long_link).contains("link@ -> /d/a.txt")
+        // -S on file operands: largest first; -r flips
+        let sized = applet_ls(["-S", "/d/b.txt", "/d/a.txt"], .None)
+        assert out_text(sized) == "a.txt\nb.txt\n"
+        let sized_rev = applet_ls(["-rS", "/d/b.txt", "/d/a.txt"], .None)
+        assert out_text(sized_rev) == "b.txt\na.txt\n"
+        // -t with equal MemFs timestamps falls back to name
+        // order; -r reverses tie-breaks too
+        let timed = applet_ls(["-t", "/d/b.txt", "/d/a.txt"], .None)
+        assert out_text(timed) == "a.txt\nb.txt\n"
+        let timed_rev = applet_ls(["-tr", "/d/b.txt", "/d/a.txt"], .None)
+        assert out_text(timed_rev) == "b.txt\na.txt\n"
+        // File operands print first, then the dir section
+        // behind a blank line and its header
+        let mixed = applet_ls(["-F", "/d/a.txt", "/d/sub"], .None)
+        assert out_text(mixed) == "/d/a.txt*\n\n/d/sub:\nc.txt*\n"
+        // Pure comparator specs over fabricated entries
+        assert ls_classify(std.sys.FileKind.Symlink, 511u16) == "@"
+        assert ls_classify(std.sys.FileKind.Dir, 493u16) == "/"
+        assert ls_classify(std.sys.FileKind.File, 493u16) == "*"
+        assert ls_classify(std.sys.FileKind.File, 420u16) == ""
+        assert ls_classify(std.sys.FileKind.File, 0u16) == "*"
+        assert ls_classify(std.sys.FileKind.Other, 493u16) == ""
+        let e_old: LsEntry = LsEntry {
+            path: "/x/old", name: "old",
+            kind: std.sys.FileKind.File, mode: 420u16, len: 9u64,
+            modified: std.time.Timestamp { ns: 100 },
+        }
+        let e_mid: LsEntry = LsEntry {
+            path: "/x/mid", name: "mid",
+            kind: std.sys.FileKind.File, mode: 420u16, len: 1u64,
+            modified: std.time.Timestamp { ns: 200 },
+        }
+        let e_new: LsEntry = LsEntry {
+            path: "/x/new", name: "new",
+            kind: std.sys.FileKind.File, mode: 420u16, len: 5u64,
+            modified: std.time.Timestamp { ns: 300 },
+        }
+        let by_time: Vec<LsEntry> = ls_sorted(
+            [e_old.clone(), e_mid.clone(), e_new.clone()], "t", false,
+        )
+        assert by_time[0].name == "new"
+        assert by_time[1].name == "mid"
+        assert by_time[2].name == "old"
+        let by_time_rev: Vec<LsEntry> = ls_sorted(
+            [e_old.clone(), e_mid.clone(), e_new.clone()], "t", true,
+        )
+        assert by_time_rev[0].name == "old"
+        assert by_time_rev[2].name == "new"
+        let by_size: Vec<LsEntry> = ls_sorted(
+            [e_old.clone(), e_mid.clone(), e_new.clone()], "S", false,
+        )
+        assert by_size[0].name == "old"
+        assert by_size[1].name == "new"
+        assert by_size[2].name == "mid"
+        let by_name_rev: Vec<LsEntry> = ls_sorted(
+            [e_old.clone(), e_mid.clone(), e_new.clone()], "", true,
+        )
+        assert by_name_rev[0].name == "old"
+        assert by_name_rev[1].name == "new"
+        assert by_name_rev[2].name == "mid"
+        // Equal keys: name ascending, flipped by -r
+        let e_bravo: LsEntry = LsEntry {
+            path: "/x/bravo", name: "bravo",
+            kind: std.sys.FileKind.File, mode: 420u16, len: 5u64,
+            modified: std.time.Timestamp { ns: 200 },
+        }
+        let e_alpha: LsEntry = LsEntry {
+            path: "/x/alpha", name: "alpha",
+            kind: std.sys.FileKind.File, mode: 420u16, len: 5u64,
+            modified: std.time.Timestamp { ns: 200 },
+        }
+        let tied: Vec<LsEntry> = ls_sorted(
+            [e_bravo.clone(), e_alpha.clone()], "t", false,
+        )
+        assert tied[0].name == "alpha"
+        let tied_rev: Vec<LsEntry> = ls_sorted(
+            [e_bravo.clone(), e_alpha.clone()], "t", true,
+        )
+        assert tied_rev[0].name == "bravo"
+    }
+}
+
 test "cp_mv_rm.Main.Tree operations in MemFs" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.make_dir_all("/src/dir")?

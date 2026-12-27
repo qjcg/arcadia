@@ -188,7 +188,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: ln [-sfv] TARGET LINKNAME\nCreate a hard link, or a symbolic link with -s. -f replaces LINKNAME.\n"
     }
     if name == "ls" {
-        return "Usage: ls [-al1dR] [PATH...]\nList entries one per line; -l adds kind, perms, size and mtime (no owner).\n"
+        return "Usage: ls [-al1dRFrSt] [PATH...]\nList entries one per line, sorted by name (-t/-S change key, -r reverses); -F classifies (/ * @); -l adds kind, perms, size and mtime (no owner/group: std has no uid/gid lookup).\n"
     }
     if name == "md5sum" {
         return "Usage: md5sum [FILE...]\nMD5 digest and name per file (stdin name '-').\n"
