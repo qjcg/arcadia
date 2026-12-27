@@ -1330,12 +1330,8 @@ priv fn base64_decode(text: str) -> Result<Vec<u8>, str> {
         }
         g += 4u64
     }
-    if pads == 1u64 && !out.is_empty() {
-        out.truncate(out.len() - 1u64)
-    }
-    if pads == 2u64 && out.len() >= 2u64 {
-        out.truncate(out.len() - 2u64)
-    }
+    // Partial final groups already emit the exact byte count
+    // (take 2 -> 1 byte, take 3 -> 2 bytes); nothing to trim.
     .Ok(out)
 }
 
@@ -2099,7 +2095,8 @@ needs { std.sys.Fs, std.sys.Stdio } {
         }
     }
     let sources: Vec<str> = if files.is_empty() { ["-"] } else { files }
-    let multi: bool = sources.len() > 1u64
+    let multi: bool = sources.len() > 1u64 && !files.is_empty()
+    let have_files: bool = !files.is_empty()
     let out: Vec<u8> = []
     let err_text: str = ""
     let any_selected: bool = false
@@ -2109,7 +2106,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
         let path: str = sources[idx].clone()
         match slurp_input([path.clone()], supplied) {
             .Ok(data) => {
-                let name_prefix: Vec<u8> = if multi && path != "-" {
+                let name_prefix: Vec<u8> = if multi {
                     std.bytes.of_str("$path:")
                 } else {
                     []
@@ -2124,7 +2121,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
                 }
                 if got.1 > 0u64 { any_selected = true }
                 if count_only && !quiet {
-                    if multi && path != "-" {
+                    if have_files {
                         out.append_move(std.bytes.of_str("$path:${got.1}\n"))
                     } else {
                         out.append_move(std.bytes.of_str("${got.1}\n"))
