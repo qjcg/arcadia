@@ -241,7 +241,7 @@ pub fn parse_os_release(text: str) -> OsInfo {
             .Some(eq) => {
                 let key: str = line[0..eq].clone()
                 let val: str = unquote(line[eq + 1..].clone())
-                os_assign_a(mut os, key.clone(), val.clone())
+                os_assign_a(mut os, key, val.clone())
                 os_assign_b(mut os, key, move val)
             }
             .None => (),
@@ -395,7 +395,7 @@ priv fn cpuinfo_line_a(mut cpu: CpuInfo, mut phys_ids: Vec<str>,
 priv fn cpuinfo_line_b(mut cpu: CpuInfo, mut base: u64, mut top: u64,
                        key: str, val: str) -> (u64, u64) {
     if key == "cpu cores" && cpu.physical == 0 {
-        match parse_u64_opt(val.clone()) {
+        match parse_u64_opt(val) {
             .Some(n) => cpu.physical = n,
             .None => (),
         }
@@ -427,7 +427,7 @@ pub fn parse_cpuinfo(text: str) -> CpuInfo {
             .Some(c) => {
                 let key: str = line[0..c].trim().clone()
                 let val: str = line[c + 1..].trim().clone()
-                cpuinfo_line_a(mut cpu, mut phys_ids, key.clone(), val.clone())
+                cpuinfo_line_a(mut cpu, mut phys_ids, key, val)
                 let (b2, t2) = cpuinfo_line_b(mut cpu, mut base, mut top, key, val)
                 base = b2
                 top = t2
@@ -760,7 +760,7 @@ pub fn pci_lookup(text: str, vendor: str, device: str) -> str {
     for line in text.lines() {
         if line.starts_with("\t") {
             if in_vendor {
-                let name: str = pci_device_name(line, device.clone())
+                let name: str = pci_device_name(line, device)
                 if !name.is_empty() { return name }
             }
         } else if !line.is_empty() {
