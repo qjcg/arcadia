@@ -16,6 +16,34 @@ blood bench --save baseline .    # save a baseline tag
 blood bench --compare baseline . # exit 2 if instructions/allocs rise
 ```
 
+## Duel baseline (whole-process vs BusyBox)
+
+First duel, 2026-12-27 on this machine (zen4), input =
+1M lines (`line0`…`line999999`):
+
+```sh
+blood profile --bin bin/bloodbox \
+  --against "/usr/lib/initcpio/busybox cat /tmp/bloodbox-bench-input.txt" \
+  --runs 6 --warmup 1 -- cat /tmp/bloodbox-bench-input.txt
+```
+
+| Side    | Wall    | Insns  | Cycles | IPC  | RSS     | Binary  |
+| ------- | ------- | ------ | ------ | ---- | ------- | ------- |
+| blood   | 8.40 ms | 469.5K | 1.03M  | 0.46 | 13.6MiB | 1.9MiB  |
+| busybox | 6.53 ms | 303.7K | 720.0K | 0.42 | 1.9MiB  | 524KiB  |
+
+Ratio (rival/blood): wall 0.83x [0.72..0.95] (noisy —
+inconclusive at 6 runs), insns 0.65x, cycles 0.70x,
+rss 0.14x, bin 0.27x. Stdout checksums verified equal.
+
+Per-applet duel pattern (same input file both sides):
+
+```sh
+blood profile --bin bin/bloodbox \
+  --against "/usr/lib/initcpio/busybox grep line999983 /tmp/bloodbox-bench-input.txt" \
+  --runs 6 --warmup 1 -- grep line999983 /tmp/bloodbox-bench-input.txt
+```
+
 ## Coverage
 
 | Benchmark     | Helper(s)                                |
@@ -69,8 +97,9 @@ Guide caveats that apply to these numbers:
   tried and is refused by the harness: bench functions
   cannot declare `needs`, and layers can only be provided
   by a function that already holds the service (program
-  roots and tests). The remaining blood-native rival path
-  is `blood profile --bin bin/bloodbox --against CMD`
-  (paired interleaved runs with stdout checksums) —
-  untested for applet-vs-applet use; shell-timed BusyBox
-  columns remain the fallback (issue #51).
+  roots and tests). Whole-process rival comparisons use
+  `blood profile --bin bin/bloodbox --against CMD`
+  instead: paired interleaved (ABBA) runs with stdout
+  checksum equality, PMU counters, RSS and binary size
+  per side — see Duel baseline above. No shell timing
+  harness needed (issue #51).
