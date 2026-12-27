@@ -248,7 +248,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: sleep NUMBER[smhd]...\nWait; operands sum. Units: s (default), m, h, d. Fractional values allowed.\n"
     }
     if name == "sort" {
-        return "Usage: sort [-rnuf] [FILE...]\nSort lines; -n numeric, -r reverse, -u unique, -f fold case.\n"
+        return "Usage: sort [-rnufshM] [-t SEP] [-k KEY]... [-o FILE] [FILE...]\nSort lines; -n numeric, -h human-numeric, -M month, -r reverse, -u unique, -f fold case, -s stable. -k F[.C][flags][,F[.C][flags]] with per-key flags n/h/M/r/b/f; last-resort whole-line compare after keys (unless -s).\n"
     }
     if name == "split" {
         return "Usage: split [-l LINES] [-b BYTES] [FILE [PREFIX]]\nSplit FILE (or stdin) into PREFIXaa, PREFIXab, ... chunks of LINES (default 1000) or BYTES (K/M/G suffixes).\n"

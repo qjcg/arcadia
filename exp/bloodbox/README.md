@@ -37,7 +37,7 @@ Text and filters:
 | `rev`     | Reverse each line                     |
 | `sed`     | BRE `s/old/new/[gp]`, `-E` ERE        |
 | `seq`     | Integer sequences (`-w` zero-pad)     |
-| `sort`    | Line sort (`-r`, `-n`, `-u`, `-f`)    |
+| `sort`    | Line sort (`-k` keys, `-o` file)    |
 | `split`   | Split into prefixed LINE/BYTE chunks  |
 | `strings` | Printable runs of at least N bytes    |
 | `tac`     | Print lines in reverse order          |

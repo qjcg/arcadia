@@ -73,6 +73,167 @@ test "sort_text.Main.Lex numeric reverse unique fold" {
     assert sort_text("B\na\nC\n", false, false, false, true) == "a\nB\nC\n"
 }
 
+test "sort_keys.Main.Keyed -k -t -h -M -o" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // -k with global and per-key numeric
+        let by_field = applet_sort(
+            ["-k2", "-n"],
+            .Some(std.bytes.of_str("b 2\na 10\nc 1\n")),
+        )
+        assert out_text(by_field) == "c 1\nb 2\na 10\n"
+        let by_key_num = applet_sort(
+            ["-k2,2n"],
+            .Some(std.bytes.of_str("b 2\na 10\nc 1\n")),
+        )
+        assert out_text(by_key_num) == "c 1\nb 2\na 10\n"
+        // Last-resort whole-line compare: per-key -r does not
+        // flip it, global -r does, -s disables it
+        let lr = applet_sort(
+            ["-k2,2"], .Some(std.bytes.of_str("z b\nx b\n")),
+        )
+        assert out_text(lr) == "x b\nz b\n"
+        let lr_key_rev = applet_sort(
+            ["-k2,2r"], .Some(std.bytes.of_str("z b\nx b\n")),
+        )
+        assert out_text(lr_key_rev) == "x b\nz b\n"
+        let lr_glob_rev = applet_sort(
+            ["-rk2,2"], .Some(std.bytes.of_str("z b\nx b\n")),
+        )
+        assert out_text(lr_glob_rev) == "z b\nx b\n"
+        let stable = applet_sort(
+            ["-s", "-k2,2"], .Some(std.bytes.of_str("z b\nx b\n")),
+        )
+        assert out_text(stable) == "z b\nx b\n"
+        // Char positions; end position inclusive
+        let chars = applet_sort(
+            ["-k1.3"], .Some(std.bytes.of_str("aa9\nbb1\n")),
+        )
+        assert out_text(chars) == "bb1\naa9\n"
+        let end_incl = applet_sort(
+            ["-k1.2,1.2r"], .Some(std.bytes.of_str("aay\nabx\n")),
+        )
+        assert out_text(end_incl) == "abx\naay\n"
+        // -t separator: missing field is empty (numeric 0);
+        // char positions may cross separators
+        let sep = applet_sort(
+            ["-t:", "-k2", "-n"],
+            .Some(std.bytes.of_str("nocolon\na:1\nb:2\n")),
+        )
+        assert out_text(sep) == "nocolon\na:1\nb:2\n"
+        let sep_chars = applet_sort(
+            ["-t:", "-k2.3"],
+            .Some(std.bytes.of_str("a:xy:1\nb:x:2\n")),
+        )
+        assert out_text(sep_chars) == "b:x:2\na:xy:1\n"
+        // -h and -M whole-line forms
+        let human = applet_sort(
+            ["-h"],
+            .Some(std.bytes.of_str("1K\n999\n2M\n1.5K\n")),
+        )
+        assert out_text(human) == "999\n1K\n1.5K\n2M\n"
+        let months = applet_sort(
+            ["-M"],
+            .Some(std.bytes.of_str("Mar\nJan\nDec\nFoo\n")),
+        )
+        assert out_text(months) == "Foo\nJan\nMar\nDec\n"
+        let month_key = applet_sort(
+            ["-k2,2M"],
+            .Some(std.bytes.of_str("x Mar\ny Jan\n")),
+        )
+        assert out_text(month_key) == "y Jan\nx Mar\n"
+        // -u dedups by key equality, not whole line
+        let uniq = applet_sort(
+            ["-k2", "-u"],
+            .Some(std.bytes.of_str("a 1\nb 1\nc 2\n")),
+        )
+        assert out_text(uniq) == "a 1\nc 2\n"
+        // -o writes the file; the input is read fully first
+        std.sys.write_text("/s.txt", "b\na\n")?
+        let written = applet_sort(["-o", "/s.txt", "/s.txt"], .None)
+        assert written.code == 0u8
+        assert out_text(written) == ""
+        assert std.sys.Fs.read_text("/s.txt")? == "a\nb\n"
+        // Parse errors
+        let bad_key = applet_sort(
+            ["-k0"], .Some(std.bytes.of_str("x\n")),
+        )
+        assert bad_key.code == 1u8
+        let bad_char = applet_sort(
+            ["-k1.0"], .Some(std.bytes.of_str("x\n")),
+        )
+        assert bad_char.code == 1u8
+        let bad_flag = applet_sort(
+            ["-k2q"], .Some(std.bytes.of_str("x\n")),
+        )
+        assert bad_flag.code == 1u8
+        let bad_sep = applet_sort(
+            ["-t", ""], .Some(std.bytes.of_str("x\n")),
+        )
+        assert bad_sep.code == 1u8
+        let missing = applet_sort(["-k"], .None)
+        assert missing.code == 1u8
+    }
+}
+
+test "sort_keyspec.Main.Parse numeric human month" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let plain: SortKey = parse_sort_key("2")?
+        assert plain.f1 == 2u64
+        assert plain.c1 == 1u64
+        assert plain.have_end == false
+        let ranged: SortKey = parse_sort_key("2.3,4.5n")?
+        assert ranged.f1 == 2u64
+        assert ranged.c1 == 3u64
+        assert ranged.f2 == 4u64
+        assert ranged.c2 == 5u64
+        assert ranged.have_end == true
+        assert ranged.numeric == true
+        let open_end: SortKey = parse_sort_key("2,4r")?
+        assert open_end.c2 == 0u64
+        assert open_end.reverse == true
+        assert parse_sort_key("0") == .Err("invalid key '0'")
+        assert parse_sort_key("1.0") == .Err("invalid key '1.0'")
+        assert parse_sort_key("1.2.3") == .Err("invalid key '1.2.3'")
+        assert parse_sort_key("3,2") == .Err("invalid key '3,2'")
+        assert parse_sort_key("2q") == .Err("invalid key '2q'")
+        assert parse_sort_key("") == .Err("invalid key ''")
+        // GNU-style numeric compare
+        assert sort_cmp_numeric("10", "2") == .Greater
+        assert sort_cmp_numeric("2", "10") == .Less
+        assert sort_cmp_numeric("1", "01") == .Equal
+        assert sort_cmp_numeric("-3", "2") == .Less
+        assert sort_cmp_numeric("1.5", "1.25") == .Greater
+        assert sort_cmp_numeric("", "0") == .Equal
+        assert sort_cmp_numeric(" 7", "6") == .Greater
+        assert sort_cmp_numeric("-.5", "0") == .Less
+        assert sort_cmp_numeric("0.5", "0.50") == .Equal
+        assert sort_cmp_numeric("9007199254740993", "9007199254740992") == .Greater
+        // Human compare (1024 powers, fractional, case-free)
+        assert sort_cmp_human("1K", "999") == .Greater
+        assert sort_cmp_human("1.5K", "1K") == .Greater
+        assert sort_cmp_human("1k", "1024") == .Equal
+        assert sort_cmp_human("2M", "1500K") == .Greater
+        assert sort_cmp_human("2KB", "2K") == .Equal
+        // Month numbers: blanks skipped, first 3 letters
+        assert sort_month_of(" March") == 3i64
+        assert sort_month_of("january") == 1i64
+        assert sort_month_of("FEB") == 2i64
+        assert sort_month_of("Sept") == 9i64
+        assert sort_month_of("Foo") == 0i64
+        assert sort_month_of("") == 0i64
+        // Field starts with -t and with default blanks
+        let data: Vec<u8> = std.bytes.of_str("a:bb:ccc")
+        assert sort_field_start(data, 0u64, 8u64, ':', true, 1u64) == 0u64
+        assert sort_field_start(data, 0u64, 8u64, ':', true, 2u64) == 2u64
+        assert sort_field_start(data, 0u64, 8u64, ':', true, 3u64) == 5u64
+        assert sort_field_start(data, 0u64, 8u64, ':', true, 4u64) == 8u64
+        let blanks: Vec<u8> = std.bytes.of_str("a  bb c")
+        assert sort_field_start(blanks, 0u64, 7u64, 0u8, false, 1u64) == 0u64
+        assert sort_field_start(blanks, 0u64, 7u64, 0u8, false, 2u64) == 3u64
+        assert sort_field_start(blanks, 0u64, 7u64, 0u8, false, 3u64) == 6u64
+    }
+}
+
 test "uniq_text.Main.Runs counts dups unique" {
     assert uniq_text("a\na\nb\nb\nb\nc\n", false, false, false) == "a\nb\nc\n"
     assert uniq_text("a\na\nb\n", true, false, false) == "2 a\n1 b\n"

@@ -503,6 +503,575 @@ priv fn sort_text(
     join_lines(final_lines)
 }
 
+/// One `-k` key specification: 1-based field/char start and
+/// inclusive end (`c2` 0 = end of field `f2`), type flags,
+/// per-key reverse. `whole_line` marks the implicit key used
+/// when no `-k` is given but `-h`/`-M` select a type.
+@derive(Copy)
+priv struct SortKey {
+    pub f1: u64,
+    pub c1: u64,
+    pub f2: u64,
+    pub c2: u64,
+    pub have_end: bool,
+    pub numeric: bool,
+    pub human: bool,
+    pub month: bool,
+    pub reverse: bool,
+    pub ignore_blanks: bool,
+    pub fold: bool,
+    pub whole_line: bool,
+}
+
+/// Parsed `sort` key options for the keyed comparator.
+priv struct SortOpts {
+    pub keys: Vec<SortKey>,
+    pub sep: u8,
+    pub have_sep: bool,
+    pub global_reverse: bool,
+    pub global_type: str,
+    pub fold: bool,
+    pub stable: bool,
+    pub unique: bool,
+}
+
+/// Flips an ordering (for `-r`).
+priv fn sort_flip(o: Ordering) -> Ordering {
+    match o {
+        .Less => .Greater,
+        .Greater => .Less,
+        .Equal => .Equal,
+    }
+}
+
+/// Whether `b` is a blank for key purposes (space or tab).
+priv fn sort_is_blank(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+/// Start offset of 1-based `field` within data[lo..hi]:
+/// with `-t`, after `field - 1` separators (the end when
+/// past the last field); otherwise after that many
+/// blank-separated fields.
+priv fn sort_field_start(
+    data: Vec<u8>, lo: u64, hi: u64, sep: u8, have_sep: bool,
+    field: u64,
+) -> u64 {
+    let p: u64 = lo
+    let f: u64 = 1
+    if have_sep {
+        while f < field && p < hi {
+            if data[p] == sep { f += 1u64 }
+            p += 1u64
+        }
+        p
+    } else {
+        while f < field && p < hi {
+            while p < hi && sort_is_blank(data[p]) { p += 1u64 }
+            while p < hi && !sort_is_blank(data[p]) { p += 1u64 }
+            f += 1u64
+        }
+        while p < hi && sort_is_blank(data[p]) { p += 1u64 }
+        p
+    }
+}
+
+/// Exclusive end of the field starting at `start`: the next
+/// separator (with `-t`) or blank run, else `hi`.
+priv fn sort_field_end(
+    data: Vec<u8>, start: u64, hi: u64, sep: u8, have_sep: bool,
+) -> u64 {
+    let p: u64 = start
+    if have_sep {
+        while p < hi && data[p] != sep { p += 1u64 }
+        p
+    } else {
+        while p < hi && !sort_is_blank(data[p]) { p += 1u64 }
+        p
+    }
+}
+
+/// The byte range of `key` within the line data[lo..hi].
+/// Char offsets count from the field start and, with `-t`,
+/// may cross separators (GNU rule); with the default blank
+/// separator they stay inside the field. `b` on the start
+/// position skips leading blanks (with `-t` only).
+priv fn sort_key_range(
+    data: Vec<u8>, lo: u64, hi: u64, key: SortKey, sep: u8,
+    have_sep: bool,
+) -> (u64, u64) {
+    if key.whole_line { return (lo, hi) }
+    let start: u64 = sort_field_start(
+        data, lo, hi, sep, have_sep, key.f1,
+    )
+    let adv: u64 = if key.c1 > 0u64 { key.c1 - 1u64 } else { 0u64 }
+    let ks: u64 = if have_sep {
+        if adv >= hi - start { hi } else { start + adv }
+    } else {
+        let fend: u64 = sort_field_end(data, start, hi, sep, false)
+        if adv >= fend - start { fend } else { start + adv }
+    }
+    if have_sep && key.ignore_blanks {
+        while ks < hi && sort_is_blank(data[ks]) { ks += 1u64 }
+    }
+    if !key.have_end { return (ks, hi) }
+    let estart: u64 = sort_field_start(
+        data, lo, hi, sep, have_sep, key.f2,
+    )
+    let ke: u64 = if key.c2 == 0u64 {
+        sort_field_end(data, estart, hi, sep, have_sep)
+    } else if have_sep {
+        if key.c2 >= hi - estart { hi } else { estart + key.c2 }
+    } else {
+        let fend: u64 = sort_field_end(data, estart, hi, sep, false)
+        if key.c2 >= fend - estart { fend } else { estart + key.c2 }
+    }
+    if ke < ks { (ks, ks) } else { (ks, ke) }
+}
+
+/// A parsed leading numeric prefix within a key slice.
+@derive(Copy)
+priv struct SortNum {
+    pub neg: bool,
+    pub int_lo: u64,
+    pub int_hi: u64,
+    pub frac_lo: u64,
+    pub frac_hi: u64,
+}
+
+/// Parses the leading numeric prefix of `s` (blanks skipped,
+/// optional `-`, digits, optional `.` + digits).
+priv fn sort_num_parse(s: [u8]) -> SortNum {
+    let i: u64 = 0
+    while i < s.len() && sort_is_blank(s[i]) { i += 1u64 }
+    let neg: bool = false
+    if i < s.len() && s[i] == '-' {
+        neg = true
+        i += 1u64
+    }
+    let int_lo: u64 = i
+    while i < s.len() && s[i] >= '0' && s[i] <= '9' { i += 1u64 }
+    let int_hi: u64 = i
+    let frac_lo: u64 = i
+    let frac_hi: u64 = i
+    if i < s.len() && s[i] == '.' {
+        frac_lo = i + 1u64
+        i += 1u64
+        while i < s.len() && s[i] >= '0' && s[i] <= '9' { i += 1u64 }
+        frac_hi = i
+    }
+    SortNum { neg, int_lo, int_hi, frac_lo, frac_hi }
+}
+
+/// Whether a parsed numeric prefix reads as exactly zero.
+priv fn sort_num_is_zero(s: [u8], n: SortNum) -> bool {
+    let i: u64 = n.int_lo
+    while i < n.int_hi {
+        if s[i] != '0' { return false }
+        i += 1u64
+    }
+    let j: u64 = n.frac_lo
+    while j < n.frac_hi {
+        if s[j] != '0' { return false }
+        j += 1u64
+    }
+    true
+}
+
+/// Magnitude comparison of two parsed numeric prefixes.
+priv fn sort_num_mag_cmp(
+    a: [u8], na: SortNum, b: [u8], nb: SortNum,
+) -> Ordering {
+    let alo: u64 = na.int_lo
+    while alo < na.int_hi && a[alo] == '0' { alo += 1u64 }
+    let blo: u64 = nb.int_lo
+    while blo < nb.int_hi && b[blo] == '0' { blo += 1u64 }
+    let alen: u64 = na.int_hi - alo
+    let blen: u64 = nb.int_hi - blo
+    if alen != blen { return alen.cmp(blen) }
+    let i: u64 = 0
+    while i < alen {
+        if a[alo + i] != b[blo + i] {
+            return a[alo + i].cmp(b[blo + i])
+        }
+        i += 1u64
+    }
+    let fa_len: u64 = na.frac_hi - na.frac_lo
+    let fb_len: u64 = nb.frac_hi - nb.frac_lo
+    let m: u64 = if fa_len > fb_len { fa_len } else { fb_len }
+    let j: u64 = 0
+    while j < m {
+        let da: u8 = if j < fa_len { a[na.frac_lo + j] } else { '0' }
+        let db: u8 = if j < fb_len { b[nb.frac_lo + j] } else { '0' }
+        if da != db { return da.cmp(db) }
+        j += 1u64
+    }
+    .Equal
+}
+
+/// GNU `-n` comparison of two key slices.
+priv fn sort_cmp_numeric(a: [u8], b: [u8]) -> Ordering {
+    let na: SortNum = sort_num_parse(a)
+    let nb: SortNum = sort_num_parse(b)
+    let zero_a: bool = sort_num_is_zero(a, na)
+    let zero_b: bool = sort_num_is_zero(b, nb)
+    if zero_a && zero_b { return .Equal }
+    if zero_a {
+        return if nb.neg { .Greater } else { .Less }
+    }
+    if zero_b {
+        return if na.neg { .Less } else { .Greater }
+    }
+    if na.neg != nb.neg {
+        return if na.neg { .Less } else { .Greater }
+    }
+    let mag: Ordering = sort_num_mag_cmp(a, na, b, nb)
+    if na.neg { sort_flip(mag) } else { mag }
+}
+
+/// 1024-power of a human suffix byte (0 when none/other).
+/// A bare `B` reads as plain bytes (GNU `-h` also accepts
+/// `KB`-style suffixes; the trailing `B` is then ignored).
+priv fn sort_suffix_exp(b: u8) -> u64 {
+    let c: u8 = if b >= 'a' && b <= 'z' { b - 32u8 } else { b }
+    if c == 'K' { return 1u64 }
+    if c == 'M' { return 2u64 }
+    if c == 'G' { return 3u64 }
+    if c == 'T' { return 4u64 }
+    if c == 'P' { return 5u64 }
+    if c == 'E' { return 6u64 }
+    if c == 'Y' { return 7u64 }
+    if c == 'Z' { return 8u64 }
+    0u64
+}
+
+/// The `-h` value of a key slice: numeric prefix times its
+/// 1024-power suffix.
+priv fn sort_human_value(s: [u8]) -> f64 {
+    let n: SortNum = sort_num_parse(s)
+    let v: f64 = 0.0
+    let i: u64 = n.int_lo
+    while i < n.int_hi {
+        v = v * 10.0 + (s[i] - '0').to_f64()
+        i += 1u64
+    }
+    let place: f64 = 0.1
+    let j: u64 = n.frac_lo
+    while j < n.frac_hi {
+        v = v + (s[j] - '0').to_f64() * place
+        place = place / 10.0
+        j += 1u64
+    }
+    if n.neg { v = -v }
+    let exp: u64 = if n.frac_hi < s.len() {
+        sort_suffix_exp(s[n.frac_hi])
+    } else {
+        0u64
+    }
+    let mult: f64 = 1.0
+    let k: u64 = 0
+    while k < exp {
+        mult = mult * 1024.0
+        k += 1u64
+    }
+    v * mult
+}
+
+/// GNU `-h` comparison of two key slices.
+priv fn sort_cmp_human(a: [u8], b: [u8]) -> Ordering {
+    let va: f64 = sort_human_value(a)
+    let vb: f64 = sort_human_value(b)
+    if va < vb { .Less } else if va > vb { .Greater } else { .Equal }
+}
+
+/// Month number (1-12) of the first three letters of `s`
+/// (blanks skipped, case-insensitive; "Sept" reads as Sep);
+/// 0 when unknown (sorts before January).
+priv fn sort_month_of(s: [u8]) -> i64 {
+    let i: u64 = 0
+    while i < s.len() && sort_is_blank(s[i]) { i += 1u64 }
+    let letters: [u8; 3] = ['0', '0', '0']
+    let n: u64 = 0
+    while n < 3u64 && i + n < s.len() {
+        let c: u8 = s[i + n]
+        if c >= 'a' && c <= 'z' {
+            letters[n] = c - 32u8
+        } else if c >= 'A' && c <= 'Z' {
+            letters[n] = c
+        } else {
+            break
+        }
+        n += 1u64
+    }
+    if n < 3u64 { return 0i64 }
+    let months: Vec<str> = [
+        "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+    ]
+    let m: u64 = 0
+    while m < 12u64 {
+        let mb: [u8] = months[m]
+        if mb[0] == letters[0] && mb[1] == letters[1] &&
+            mb[2] == letters[2]
+        {
+            return (m + 1u64).to_i64()
+        }
+        m += 1u64
+    }
+    0i64
+}
+
+/// Compares one key of two lines (the key's own type flag
+/// wins, else the global type; flipped by per-key or
+/// global `-r`).
+priv fn sort_key_cmp(
+    data: Vec<u8>, a: (u64, u64), b: (u64, u64), key: SortKey,
+    opts: SortOpts,
+) -> Ordering {
+    let ra: (u64, u64) = sort_key_range(
+        data, a.0, a.1, key, opts.sep, opts.have_sep,
+    )
+    let rb: (u64, u64) = sort_key_range(
+        data, b.0, b.1, key, opts.sep, opts.have_sep,
+    )
+    let sa: [u8] = data[ra.0..ra.1]
+    let sb: [u8] = data[rb.0..rb.1]
+    let c: Ordering = if key.numeric {
+        sort_cmp_numeric(sa, sb)
+    } else if key.human {
+        sort_cmp_human(sa, sb)
+    } else if key.month {
+        sort_month_of(sa).cmp(sort_month_of(sb))
+    } else if opts.global_type == "n" {
+        sort_cmp_numeric(sa, sb)
+    } else if opts.global_type == "h" {
+        sort_cmp_human(sa, sb)
+    } else if opts.global_type == "M" {
+        sort_month_of(sa).cmp(sort_month_of(sb))
+    } else if key.fold || opts.fold {
+        cmp_bytes(
+            lower_bytes(data.slice(ra.0, ra.1)).view_of(),
+            lower_bytes(data.slice(rb.0, rb.1)).view_of(),
+        )
+    } else {
+        cmp_bytes(sa, sb)
+    }
+    if key.reverse || opts.global_reverse { sort_flip(c) } else { c }
+}
+
+/// Key-only comparison (no last-resort): Equal iff every
+/// key compares equal (drives `-u` runs and the last-resort).
+priv fn sort_keys_cmp(
+    data: Vec<u8>, a: (u64, u64), b: (u64, u64),
+    keys: Vec<SortKey>, opts: SortOpts,
+) -> Ordering {
+    let i: u64 = 0
+    while i < keys.len() {
+        let c: Ordering = sort_key_cmp(data, a, b, keys[i], opts)
+        if c != .Equal { return c }
+        i += 1u64
+    }
+    .Equal
+}
+
+/// Full keyed line comparison: keys, then (unless `-s`) the
+/// whole-line last-resort, flipped only by global `-r`.
+priv fn compare_lines_keyed(
+    data: Vec<u8>, a: (u64, u64), b: (u64, u64),
+    keys: Vec<SortKey>, opts: SortOpts,
+) -> Ordering {
+    let kc: Ordering = sort_keys_cmp(data, a, b, keys, opts)
+    if kc != .Equal { return kc }
+    if opts.stable { return .Equal }
+    let lr: Ordering = if opts.fold {
+        cmp_bytes(
+            lower_bytes(data.slice(a.0, a.1)).view_of(),
+            lower_bytes(data.slice(b.0, b.1)).view_of(),
+        )
+    } else {
+        cmp_bytes(data[a.0..a.1], data[b.0..b.1])
+    }
+    if opts.global_reverse { sort_flip(lr) } else { lr }
+}
+
+/// `-u` for keyed sort: keep the first line of each run of
+/// key-equal lines.
+priv fn sort_dedup_keyed(
+    data: Vec<u8>, sorted: Vec<(u64, u64)>, keys: Vec<SortKey>,
+    opts: SortOpts,
+) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < sorted.len() {
+        if out.is_empty() ||
+            sort_keys_cmp(
+                data, sorted[i], out[out.len() - 1u64], keys, opts,
+            ) != .Equal
+        {
+            out.push(sorted[i])
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Keyed `sort` over raw bytes. With no `-k` keys an
+/// implicit whole-line key carries the global type (the
+/// `-h`/`-M` whole-line forms).
+priv fn sort_bytes_keyed(data: Vec<u8>, opts: SortOpts) -> Vec<u8> {
+    let keys: Vec<SortKey> = opts.keys.clone()
+    if keys.is_empty() {
+        keys.push(SortKey {
+            f1: 1u64, c1: 1u64, f2: 0u64, c2: 0u64,
+            have_end: false, numeric: false, human: false,
+            month: false, reverse: false, ignore_blanks: false,
+            fold: false, whole_line: true,
+        })
+    }
+    let sorted: Vec<(u64, u64)> = byte_line_ranges(data)
+    sorted.sort_by { a, b => compare_lines_keyed(data, a, b, keys, opts) }
+    let final_ranges: Vec<(u64, u64)> = if opts.unique {
+        sort_dedup_keyed(data, sorted, keys, opts)
+    } else {
+        sorted
+    }
+    join_ranges_bytes(data, final_ranges)
+}
+
+/// Whether `b` is an ASCII digit.
+priv fn sort_digit_at(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+/// Parses one `F[.C][flags]` position of a `-k` spec into
+/// (field, char, have_char, flags). Fields and chars (when
+/// the `.` is present) must be ≥ 1 — GNU rejects `.0`.
+priv fn parse_sort_pos(
+    part: str,
+) -> Result<(u64, u64, bool, str), str> {
+    let bytes: [u8] = part
+    let i: u64 = 0
+    let ndigits: u64 = 0
+    let field: u64 = 0
+    while i < bytes.len() && sort_digit_at(bytes[i]) {
+        ndigits += 1u64
+        if ndigits > 9u64 { return .Err("invalid key '$part'") }
+        field = field * 10u64 + (bytes[i].to_u64() - 48u64)
+        i += 1u64
+    }
+    if ndigits == 0u64 || field == 0u64 {
+        return .Err("invalid key '$part'")
+    }
+    let ch: u64 = 0
+    let have_char: bool = false
+    if i < bytes.len() && bytes[i] == '.' {
+        have_char = true
+        i += 1u64
+        let cdigits: u64 = 0
+        while i < bytes.len() && sort_digit_at(bytes[i]) {
+            cdigits += 1u64
+            if cdigits > 9u64 { return .Err("invalid key '$part'") }
+            ch = ch * 10u64 + (bytes[i].to_u64() - 48u64)
+            i += 1u64
+        }
+        if cdigits == 0u64 || ch == 0u64 {
+            return .Err("invalid key '$part'")
+        }
+    }
+    let flags: str = part[i..].clone()
+    let fb: [u8] = flags
+    let j: u64 = 0
+    while j < fb.len() {
+        let f: u8 = fb[j]
+        if f != 'n' && f != 'r' && f != 'h' && f != 'M' &&
+            f != 'b' && f != 'f'
+        {
+            return .Err("invalid key '$part'")
+        }
+        j += 1u64
+    }
+    .Ok((field, ch, have_char, flags))
+}
+
+/// Applies `-k` flag letters to a key (`b` counts only on
+/// the start position).
+priv fn sort_key_flags(
+    move key: SortKey, flags: str, is_start: bool,
+) -> SortKey {
+    let fb: [u8] = flags
+    let i: u64 = 0
+    while i < fb.len() {
+        let f: u8 = fb[i]
+        if f == 'n' {
+            key.numeric = true
+        } else if f == 'h' {
+            key.human = true
+        } else if f == 'M' {
+            key.month = true
+        } else if f == 'r' {
+            key.reverse = true
+        } else if f == 'f' {
+            key.fold = true
+        } else if f == 'b' && is_start {
+            key.ignore_blanks = true
+        }
+        i += 1u64
+    }
+    key
+}
+
+/// Parses one `sort -k` argument:
+/// `F[.C][flags][,F[.C][flags]]`. Type/reverse flags from
+/// either position apply to the key.
+priv fn parse_sort_key(spec: str) -> Result<SortKey, str> {
+    let bytes: [u8] = spec
+    let comma: u64 = bytes.len()
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == ',' && comma == bytes.len() {
+            comma = i
+        }
+        i += 1u64
+    }
+    let start_part: str = if comma < bytes.len() {
+        spec[..comma].clone()
+    } else {
+        spec.clone()
+    }
+    let sp: (u64, u64, bool, str) = match parse_sort_pos(start_part) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let key: SortKey = SortKey {
+        f1: sp.0,
+        c1: if sp.2 { sp.1 } else { 1u64 },
+        f2: 0u64,
+        c2: 0u64,
+        have_end: false,
+        numeric: false,
+        human: false,
+        month: false,
+        reverse: false,
+        ignore_blanks: false,
+        fold: false,
+        whole_line: false,
+    }
+    let key1: SortKey = sort_key_flags(key, sp.3, true)
+    if comma == bytes.len() { return .Ok(key1) }
+    let end_part: str = spec[comma + 1u64..].clone()
+    if end_part.is_empty() { return .Err("invalid key '$spec'") }
+    let ep: (u64, u64, bool, str) = match parse_sort_pos(end_part) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    if ep.0 < sp.0 { return .Err("invalid key '$spec'") }
+    let key2: SortKey = sort_key_flags(key1, ep.3, false)
+    key2.f2 = ep.0
+    key2.c2 = if ep.2 { ep.1 } else { 0u64 }
+    key2.have_end = true
+    .Ok(key2)
+}
+
 /// `uniq [-c] [-d] [-u]` over adjacent runs in `data`.
 priv fn uniq_bytes(
     data: Vec<u8>, count: bool, dups_only: bool, unique_only: bool,
@@ -2406,6 +2975,14 @@ needs { std.sys.Fs, std.sys.Stdio } {
     let numeric: bool = false
     let unique: bool = false
     let fold: bool = false
+    let stable: bool = false
+    let human: bool = false
+    let month: bool = false
+    let global_type: str = ""
+    let sep: u8 = 0u8
+    let have_sep: bool = false
+    let keys: Vec<SortKey> = []
+    let outfile: str = ""
     let files: Vec<str> = []
     let stop_flags: bool = false
     let i: u64 = 0
@@ -2423,10 +3000,59 @@ needs { std.sys.Fs, std.sys.Stdio } {
                     reverse = true
                 } else if f == 'n' {
                     numeric = true
+                    global_type = "n"
                 } else if f == 'u' {
                     unique = true
                 } else if f == 'f' {
                     fold = true
+                } else if f == 's' {
+                    stable = true
+                } else if f == 'h' {
+                    human = true
+                    global_type = "h"
+                } else if f == 'M' {
+                    month = true
+                    global_type = "M"
+                } else if f == 't' || f == 'k' || f == 'o' {
+                    // Option with argument: rest of the cluster
+                    // when present, else the next argv element.
+                    let opt: str = if f == 't' {
+                        "-t"
+                    } else if f == 'k' {
+                        "-k"
+                    } else {
+                        "-o"
+                    }
+                    let value: str = if k + 1u64 < flag_bytes.len() {
+                        a[k + 1u64..].clone()
+                    } else {
+                        i += 1u64
+                        if i >= args.len() {
+                            return usage_err(
+                                "sort",
+                                "option requires an argument: '$opt'",
+                            )
+                        }
+                        args[i].clone()
+                    }
+                    if f == 't' {
+                        if value.len() != 1u64 {
+                            return usage_err(
+                                "sort",
+                                "'-t' requires a single character",
+                            )
+                        }
+                        sep = value.byte(0)
+                        have_sep = true
+                    } else if f == 'k' {
+                        match parse_sort_key(value) {
+                            .Ok(key) => keys.push(key),
+                            .Err(m) => return usage_err("sort", m),
+                        }
+                    } else {
+                        outfile = value
+                    }
+                    k = flag_bytes.len()
                 } else {
                     bad = true
                 }
@@ -2441,7 +3067,29 @@ needs { std.sys.Fs, std.sys.Stdio } {
         i += 1u64
     }
     match slurp_input(files, supplied) {
-        .Ok(data) => ok_out(sort_bytes(data, reverse, numeric, unique, fold)),
+        .Ok(data) => {
+            let keyed: bool = !keys.is_empty() || human || month
+            let result: Vec<u8> = if keyed {
+                sort_bytes_keyed(
+                    data,
+                    SortOpts {
+                        keys, sep, have_sep,
+                        global_reverse: reverse, global_type,
+                        fold, stable, unique,
+                    },
+                )
+            } else {
+                sort_bytes(data, reverse, numeric, unique, fold)
+            }
+            if outfile.is_empty() || outfile == "-" {
+                ok_out(result)
+            } else {
+                match write_bytes_or(outfile, result) {
+                    .Ok(()) => ok_text(""),
+                    .Err(e) => err_out(1, "bloodbox: sort: $e\n"),
+                }
+            }
+        }
         .Err(e) => err_out(1, "bloodbox: sort: $e\n"),
     }
 }
