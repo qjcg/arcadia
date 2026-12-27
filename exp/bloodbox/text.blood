@@ -2205,61 +2205,93 @@ priv fn b64_val(b: u8) -> Option<u64> {
 
 /// Base64 decoding: whitespace ignored, padding required to
 /// be trailing only.
-priv fn base64_decode(text: str) -> Result<Vec<u8>, str> {
+/// Decodes base64 with BusyBox's streaming rules; returns
+/// (bytes, truncated). Symbols are alphabet sextets and `=`
+/// pads (whitespace and all other bytes are skipped). A
+/// 4-symbol quantum with k sextets emits k-1 bytes (k=1 is
+/// truncated, k=0 emits nothing); a pad-ended quantum ends
+/// the stream — any later symbol truncates. EOF mid-quantum
+/// truncates. Complete quanta always emit.
+priv fn base64_decode(text: str) -> (Vec<u8>, bool) {
     let bytes: [u8] = text
+    let out: Vec<u8> = []
     let sextets: Vec<u64> = []
+    let sym: u64 = 0
     let pads: u64 = 0
+    let done: bool = false
+    let truncated: bool = false
+    let stopped: bool = false
     let i: u64 = 0
-    let saw_pad: bool = false
-    while i < bytes.len() {
+    while i < bytes.len() && !stopped {
         let b: u8 = bytes[i]
+        i += 1u64
         if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
-            i += 1u64
             continue
-        }
-        if b == '=' {
-            pads += 1u64
-            saw_pad = true
-            i += 1u64
-            continue
-        }
-        if saw_pad {
-            return .Err("data after padding")
         }
         match b64_val(b) {
-            .Some(v) => sextets.push(v),
-            .None => return .Err("invalid input"),
+            .Some(v) => {
+                if done || pads > 0u64 {
+                    truncated = true
+                    stopped = true
+                } else {
+                    sextets.push(v)
+                    sym += 1u64
+                    if sym == 4u64 {
+                        out.push(
+                            ((sextets[0] << 2) | (sextets[1] >> 4)).to_u8(),
+                        )
+                        out.push(
+                            (((sextets[1] & 15u64) << 4) |
+                                (sextets[2] >> 2)).to_u8(),
+                        )
+                        out.push(
+                            (((sextets[2] & 3u64) << 6) |
+                                sextets[3]).to_u8(),
+                        )
+                        sextets = []
+                        sym = 0
+                    }
+                }
+            }
+            .None => {
+                if b == '=' {
+                    if done {
+                        truncated = true
+                        stopped = true
+                    } else {
+                        pads += 1u64
+                        sym += 1u64
+                        if sym == 4u64 {
+                            let k: u64 = sextets.len()
+                            if k == 1u64 {
+                                truncated = true
+                                stopped = true
+                            } else {
+                                if k >= 2u64 {
+                                    out.push(
+                                        ((sextets[0] << 2) |
+                                            (sextets[1] >> 4)).to_u8(),
+                                    )
+                                }
+                                if k >= 3u64 {
+                                    out.push(
+                                        (((sextets[1] & 15u64) << 4) |
+                                            (sextets[2] >> 2)).to_u8(),
+                                    )
+                                }
+                                done = true
+                                sextets = []
+                                sym = 0
+                                pads = 0
+                            }
+                        }
+                    }
+                }
+            }
         }
-        i += 1u64
     }
-    if pads > 2u64 {
-        return .Err("invalid padding")
-    }
-    let n: u64 = sextets.len()
-    if n % 4u64 == 1u64 {
-        return .Err("invalid length")
-    }
-    let out: Vec<u8> = []
-    let g: u64 = 0
-    while g < n {
-        let left: u64 = n - g
-        let take: u64 = if left < 4u64 { left } else { 4u64 }
-        let s0: u64 = sextets[g]
-        let s1: u64 = sextets[g + 1u64]
-        let s2: u64 = if take > 2u64 { sextets[g + 2u64] } else { 0 }
-        let s3: u64 = if take > 3u64 { sextets[g + 3u64] } else { 0 }
-        out.push(((s0 << 2) | (s1 >> 4)).to_u8())
-        if take > 2u64 {
-            out.push((((s1 & 15u64) << 4) | (s2 >> 2)).to_u8())
-        }
-        if take > 3u64 {
-            out.push((((s2 & 3u64) << 6) | s3).to_u8())
-        }
-        g += 4u64
-    }
-    // Partial final groups already emit the exact byte count
-    // (take 2 -> 1 byte, take 3 -> 2 bytes); nothing to trim.
-    .Ok(out)
+    if !truncated && sym > 0u64 { truncated = true }
+    (out, truncated)
 }
 
 /// One xxd-style line body: hex field padded, then ASCII.
@@ -4032,9 +4064,15 @@ needs { std.sys.Fs, std.sys.Stdio } {
             if decode {
                 let text: str = std.text.from_utf8_lossy(data.view_of())
                 let cleaned: str = if ignore_garbage { b64_filter(text) } else { text }
-                match base64_decode(cleaned) {
-                    .Ok(bytes) => ok_out(bytes),
-                    .Err(e) => err_out(1, "bloodbox: base64: $e\n"),
+                let decoded: (Vec<u8>, bool) = base64_decode(cleaned)
+                if decoded.1 {
+                    Outcome {
+                        code: 1,
+                        out: decoded.0,
+                        err: "bloodbox: base64: truncated input\n",
+                    }
+                } else {
+                    ok_out(decoded.0)
                 }
             } else {
                 let enc: str = base64_encode(data.view_of(), width)
@@ -4387,18 +4425,22 @@ priv fn parse_size_with_suffix(s: str) -> Option<u64> {
 
 /// The nth split output name: `prefix` + base-26 suffix
 /// (`aa`..`az`, `ba`.., then `aaa` after `zz`).
-priv fn split_name(prefix: str, n: u64) -> str {
-    let len: u64 = 2
-    let idx: u64 = n
-    let span: u64 = 26 * 26
-    while idx >= span {
-        idx -= span
-        len += 1u64
+/// Chunk name for index `n`: `prefix` plus a fixed-width
+/// base-26 odometer suffix (`aa`, `ab`, ...; width 0 = no
+/// suffix, chunks overwrite). `.None` once the suffix space
+/// is exhausted (BusyBox: `split: suffixes exhausted`).
+priv fn split_name(prefix: str, n: u64, width: u64) -> Option<str> {
+    if width == 0u64 { return .Some(prefix.clone()) }
+    let span: u64 = 1
+    let wi: u64 = 0
+    while wi < width && wi < 13u64 {
         span *= 26u64
+        wi += 1u64
     }
+    if n >= span { return .None }
     let digits: Vec<u64> = []
-    let left: u64 = idx
-    let pos: u64 = len
+    let left: u64 = n
+    let pos: u64 = width
     while pos > 0u64 {
         digits.push(left % 26u64)
         left /= 26u64
@@ -4412,7 +4454,7 @@ priv fn split_name(prefix: str, n: u64) -> str {
         std.text.push_char(mut suffix, ch)
         di -= 1u64
     }
-    "$prefix$suffix"
+    .Some("$prefix$suffix")
 }
 
 /// Writes one split chunk; records failures in `err_text`.
@@ -4434,6 +4476,7 @@ priv fn applet_split(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Stdio } {
     let lines_per: u64 = 1000
     let bytes_per: u64 = 0
+    let suffix_len: u64 = 2
     let operands: Vec<str> = []
     let stop_flags: bool = false
     let i: u64 = 0
@@ -4482,6 +4525,20 @@ needs { std.sys.Fs, std.sys.Stdio } {
                 }
                 .None => return usage_err("split", "invalid number '${a[2..]}'"),
             }
+        } else if !stop_flags && a == "-a" {
+            i += 1u64
+            if i >= args.len() {
+                return usage_err("split", "option requires an argument: '-a'")
+            }
+            match parse_u64_opt(args[i].clone()) {
+                .Some(v) => suffix_len = v,
+                .None => return usage_err("split", "invalid number '${args[i]}'"),
+            }
+        } else if !stop_flags && a.starts_with("-a") && a.len() > 2u64 {
+            match parse_u64_opt(a[2..].clone()) {
+                .Some(v) => suffix_len = v,
+                .None => return usage_err("split", "invalid number '${a[2..]}'"),
+            }
         } else if !stop_flags && a.starts_with("-") && a != "-" &&
             a.len() > 1u64 && operands.is_empty()
         {
@@ -4517,15 +4574,34 @@ needs { std.sys.Fs, std.sys.Stdio } {
                     } else {
                         data.len()
                     }
-                    if !split_write_chunk(split_name(prefix, n), data.slice(at, end), mut err_text) {
-                        had_error = true
+                    match split_name(prefix, n, suffix_len) {
+                        .Some(chunk_name) => {
+                            if !split_write_chunk(
+                                chunk_name, data.slice(at, end), mut err_text,
+                            ) {
+                                had_error = true
+                            }
+                        }
+                        .None => {
+                            err_text.push("bloodbox: split: suffixes exhausted\n")
+                            had_error = true
+                            break
+                        }
                     }
                     at = end
                     n += 1u64
                 }
                 if n == 0u64 {
-                    if !split_write_chunk(split_name(prefix, 0), [], mut err_text) {
-                        had_error = true
+                    match split_name(prefix, 0, suffix_len) {
+                        .Some(chunk_name) => {
+                            if !split_write_chunk(chunk_name, [], mut err_text) {
+                                had_error = true
+                            }
+                        }
+                        .None => {
+                            err_text.push("bloodbox: split: suffixes exhausted\n")
+                            had_error = true
+                        }
                     }
                 }
             } else {
@@ -4533,14 +4609,28 @@ needs { std.sys.Fs, std.sys.Stdio } {
                 let seen: u64 = 0
                 let n: u64 = 0
                 let at: u64 = 0
-                while at < data.len() {
+                let exhausted: bool = false
+                while at < data.len() && !exhausted {
                     if data[at] == '\n' {
                         seen += 1u64
                         if seen == lines_per {
-                            if !split_write_chunk(
-                                split_name(prefix, n), data.slice(start, at + 1u64), mut err_text,
-                            ) {
-                                had_error = true
+                            match split_name(prefix, n, suffix_len) {
+                                .Some(chunk_name) => {
+                                    if !split_write_chunk(
+                                        chunk_name,
+                                        data.slice(start, at + 1u64),
+                                        mut err_text,
+                                    ) {
+                                        had_error = true
+                                    }
+                                }
+                                .None => {
+                                    err_text.push(
+                                        "bloodbox: split: suffixes exhausted\n",
+                                    )
+                                    had_error = true
+                                    exhausted = true
+                                }
                             }
                             start = at + 1u64
                             seen = 0
@@ -4549,11 +4639,21 @@ needs { std.sys.Fs, std.sys.Stdio } {
                     }
                     at += 1u64
                 }
-                if start < data.len() || n == 0u64 {
-                    if !split_write_chunk(
-                        split_name(prefix, n), data.slice(start, data.len()), mut err_text,
-                    ) {
-                        had_error = true
+                if !exhausted && (start < data.len() || n == 0u64) {
+                    match split_name(prefix, n, suffix_len) {
+                        .Some(chunk_name) => {
+                            if !split_write_chunk(
+                                chunk_name,
+                                data.slice(start, data.len()),
+                                mut err_text,
+                            ) {
+                                had_error = true
+                            }
+                        }
+                        .None => {
+                            err_text.push("bloodbox: split: suffixes exhausted\n")
+                            had_error = true
+                        }
                     }
                 }
             }

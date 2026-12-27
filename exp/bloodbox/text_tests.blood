@@ -339,22 +339,29 @@ test "base64.Main.Rfc4648 vectors wrap decode errors" {
     assert base64_encode(std.bytes.of_str("foobar").view_of(), 0) == "Zm9vYmFy"
     let wrapped: str = base64_encode(std.bytes.of_str("foobar").view_of(), 5)
     assert wrapped == "Zm9vY\nmFy"
-    match base64_decode("Zm9v\nYmFy") {
-        .Ok(b) => assert std.text.from_utf8_lossy(b.view_of()) == "foobar",
-        .Err(_) => assert false,
-    }
-    match base64_decode("Zg==") {
-        .Ok(b) => assert std.text.from_utf8_lossy(b.view_of()) == "f",
-        .Err(_) => assert false,
-    }
-    match base64_decode("Zm9!") {
-        .Ok(_) => assert false,
-        .Err(e) => assert e.contains("invalid"),
-    }
-    match base64_decode("Z====") {
-        .Ok(_) => assert false,
-        .Err(_) => assert true,
-    }
+    let plain: (Vec<u8>, bool) = base64_decode("Zm9v\nYmFy")
+    assert plain.1 == false
+    assert std.text.from_utf8_lossy(plain.0.view_of()) == "foobar"
+    let one: (Vec<u8>, bool) = base64_decode("Zg==")
+    assert one.1 == false
+    assert std.text.from_utf8_lossy(one.0.view_of()) == "f"
+    // BusyBox truncation model: a partial quantum at EOF
+    // truncates (complete quanta already emitted stay), a
+    // pad-ended quantum finishes the stream.
+    let tail: (Vec<u8>, bool) = base64_decode("aGVsbG8")
+    assert tail.1 == true
+    assert std.text.from_utf8_lossy(tail.0.view_of()) == "hel"
+    let junk: (Vec<u8>, bool) = base64_decode("Zm9!")
+    assert junk.1 == true
+    assert junk.0.is_empty()
+    let single: (Vec<u8>, bool) = base64_decode("Z====")
+    assert single.1 == true
+    let after_pad: (Vec<u8>, bool) = base64_decode("YQ==YQ==")
+    assert after_pad.1 == true
+    assert std.text.from_utf8_lossy(after_pad.0.view_of()) == "a"
+    let only_pads: (Vec<u8>, bool) = base64_decode("====")
+    assert only_pads.1 == false
+    assert only_pads.0.is_empty()
 }
 
 test "xxd_format.Main.Canonical plain empty" {

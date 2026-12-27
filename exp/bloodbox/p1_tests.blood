@@ -151,6 +151,26 @@ test "split.Main.Lines bytes prefixes and default" {
         assert std.sys.Fs.read_text("xaa")? == "only\n"
         let bad_num = run_applet("split", ["-l", "zz"], .None)
         assert bad_num.code == 1u8
+        // -a suffix length, and exhaustion past 26^N chunks
+        let suffixed = run_applet(
+            "split", ["-a", "1", "-l", "1", "/in.txt", "/q"], .None,
+        )
+        assert suffixed.code == 0u8
+        assert std.sys.Fs.read_text("/qa")? == "l1\n"
+        assert std.sys.Fs.read_text("/qe")? == "l5\n"
+        let many: str = ""
+        let li: u64 = 0
+        while li < 27u64 {
+            many.push("x\n")
+            li += 1u64
+        }
+        std.sys.write_text("/many.txt", many)?
+        let exhausted = run_applet(
+            "split", ["-a", "1", "-l", "1", "/many.txt", "/m"], .None,
+        )
+        assert exhausted.code == 1u8
+        assert exhausted.err.contains("suffixes exhausted")
+        assert std.sys.Fs.read_text("/mz")? == "x\n"
     }
 }
 
