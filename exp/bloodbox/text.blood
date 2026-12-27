@@ -683,6 +683,47 @@ priv fn grep_bytes(
     (out, selected)
 }
 
+/// Compiles a POSIX ERE pattern (leftmost-longest spans)
+/// via the `regex` package, or returns the refusal reason.
+priv fn compile_ere(pattern: str) -> Result<regex.Matcher, str> {
+    try {
+        .Ok(regex.Matcher.compile(pattern, dialect: .PosixEre, longest: true)?)
+    } catch {
+        regex.Refused { why, .. } => .Err(why),
+    }
+}
+
+/// `grep -E` over raw bytes with a compiled matcher: the
+/// selected lines and how many were selected (after `-v`
+/// inversion). The pattern is pre-folded when `ignore_case`
+/// (POSIX ERE has no `(?i)`), and lines fold ASCII-wise.
+priv fn grep_re_bytes(
+    data: Vec<u8>, matcher: regex.Matcher, ignore_case: bool,
+    invert: bool, name_prefix: Vec<u8>, numbered: bool,
+) -> (Vec<u8>, u64) {
+    let out: Vec<u8> = []
+    let selected: u64 = 0
+    let lineno: u64 = 0
+    for line in byte_lines(data) {
+        lineno += 1u64
+        let hit: bool = if ignore_case {
+            matcher.is_match_bytes(lower_bytes(line.clone()).view_of())
+        } else {
+            matcher.is_match_bytes(line.view_of())
+        }
+        if hit != invert {
+            selected += 1u64
+            out.append_move(name_prefix.clone())
+            if numbered {
+                out.append_move(std.bytes.of_str("$lineno:"))
+            }
+            out.append_move(line.clone())
+            out.push('\n')
+        }
+    }
+    (out, selected)
+}
+
 /// One sed substitution on one line; reports whether it hit.
 priv fn sed_line(
     line: str, old: str, new: str, global: bool,
@@ -1986,7 +2027,9 @@ needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-/// `grep [-ivcnq] PATTERN [FILE...]` (fixed-string pattern).
+/// `grep [-ivcnqEF] PATTERN [FILE...]`: fixed-string by
+/// default (`-F`), POSIX ERE with `-E` (last of `-E`/`-F`
+/// wins).
 priv fn applet_grep(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Stdio } {
     let ignore_case: bool = false
@@ -1994,6 +2037,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
     let count_only: bool = false
     let numbered: bool = false
     let quiet: bool = false
+    let regex_mode: bool = false
     let positionals: Vec<str> = []
     let stop_flags: bool = false
     let i: u64 = 0
@@ -2019,6 +2063,10 @@ needs { std.sys.Fs, std.sys.Stdio } {
                     numbered = true
                 } else if f == 'q' {
                     quiet = true
+                } else if f == 'E' {
+                    regex_mode = true
+                } else if f == 'F' {
+                    regex_mode = false
                 } else {
                     bad = true
                 }
@@ -2035,21 +2083,52 @@ needs { std.sys.Fs, std.sys.Stdio } {
     if positionals.is_empty() {
         return usage_err("grep", "missing pattern")
     }
-    let pattern: Vec<u8> = std.bytes.of_str(positionals[0].clone())
+    let pattern_text: str = positionals[0].clone()
+    let pattern: Vec<u8> = std.bytes.of_str(pattern_text.clone())
     let files: Vec<str> = positionals.slice(1, positionals.len())
+    let compiled: Option<regex.Matcher> = .None
+    if regex_mode {
+        let pat_str: str = if ignore_case {
+            ascii_lower(pattern_text.clone())
+        } else {
+            pattern_text.clone()
+        }
+        match compile_ere(pat_str) {
+            .Ok(m) => compiled = .Some(m),
+            .Err(e) => return err_out(2, "bloodbox: grep: $e\n"),
+        }
+    }
+    let sources: Vec<str> = if files.is_empty() { ["-"] } else { files }
+    let multi: bool = sources.len() > 1u64
     let out: Vec<u8> = []
     let err_text: str = ""
     let any_selected: bool = false
     let had_error: bool = false
-    if files.is_empty() {
-        match slurp_input([], supplied) {
+    let idx: u64 = 0
+    while idx < sources.len() {
+        let path: str = sources[idx].clone()
+        match slurp_input([path.clone()], supplied) {
             .Ok(data) => {
-                let got: (Vec<u8>, u64) = grep_bytes(
-                    data, pattern, ignore_case, invert, [], numbered,
-                )
+                let name_prefix: Vec<u8> = if multi && path != "-" {
+                    std.bytes.of_str("$path:")
+                } else {
+                    []
+                }
+                let got: (Vec<u8>, u64) = match compiled {
+                    .Some(m) => grep_re_bytes(
+                        data, m, ignore_case, invert, name_prefix, numbered,
+                    ),
+                    .None => grep_bytes(
+                        data, pattern, ignore_case, invert, name_prefix, numbered,
+                    ),
+                }
                 if got.1 > 0u64 { any_selected = true }
                 if count_only && !quiet {
-                    out.append_move(std.bytes.of_str("${got.1}\n"))
+                    if multi && path != "-" {
+                        out.append_move(std.bytes.of_str("$path:${got.1}\n"))
+                    } else {
+                        out.append_move(std.bytes.of_str("${got.1}\n"))
+                    }
                 } else if !quiet {
                     out.append_move(got.0)
                 }
@@ -2059,34 +2138,7 @@ needs { std.sys.Fs, std.sys.Stdio } {
                 err_text.push("bloodbox: grep: $e\n")
             }
         }
-    } else {
-        let idx: u64 = 0
-        while idx < files.len() {
-            let path: str = files[idx].clone()
-            match slurp_input([path.clone()], supplied) {
-                .Ok(data) => {
-                    let name_prefix: Vec<u8> = if files.len() > 1u64 {
-                        std.bytes.of_str("$path:")
-                    } else {
-                        []
-                    }
-                    let got: (Vec<u8>, u64) = grep_bytes(
-                        data, pattern.clone(), ignore_case, invert, name_prefix, numbered,
-                    )
-                    if got.1 > 0u64 { any_selected = true }
-                    if count_only && !quiet {
-                        out.append_move(std.bytes.of_str("$path:${got.1}\n"))
-                    } else if !quiet {
-                        out.append_move(got.0)
-                    }
-                }
-                .Err(e) => {
-                    had_error = true
-                    err_text.push("bloodbox: grep: $e\n")
-                }
-            }
-            idx += 1u64
-        }
+        idx += 1u64
     }
     let code: u8 = if had_error { 2 } else if any_selected { 0 } else { 1 }
     Outcome { code, out, err: err_text }
@@ -2171,10 +2223,156 @@ priv fn sed_apply(text: str, script: SedScript, quiet_n: bool) -> str {
     out
 }
 
-/// `sed [-n] [-e SCRIPT] [SCRIPT] [FILE...]` (literal s///).
+/// The chars of `text` as a vector.
+priv fn chars_of(text: str) -> Vec<std.text.Char> {
+    let codes: Vec<std.text.Char> = []
+    for c in text.chars() {
+        codes.push(c)
+    }
+    codes
+}
+
+/// Expands a `sed -E` replacement template against one
+/// match's captures: `&` and `\0` are the whole match,
+/// `\1`..`\9` capture groups (absent groups expand empty),
+/// `\n`/`\t`/`\r` are escapes, `\&`/`\\` literal, and any
+/// other `\x` is the literal `x`.
+priv fn expand_sed_repl(repl: str, line: str, caps: regex.Captures) -> str {
+    let out: str = ""
+    let rcodes: Vec<std.text.Char> = chars_of(repl)
+    let j: u64 = 0
+    while j < rcodes.len() {
+        let c: std.text.Char = rcodes[j]
+        if c == '&' {
+            out.push(caps.text(line, 0) ?? "")
+            j += 1u64
+            continue
+        }
+        if c == '\\' && j + 1u64 < rcodes.len() {
+            let e: std.text.Char = rcodes[j + 1u64]
+            if e >= '1' && e <= '9' {
+                let ev: u32 = e.to_u64().to_u32()
+                let num: u64 = (ev - '0').to_u64()
+                out.push(caps.text(line, num) ?? "")
+                j += 2u64
+                continue
+            }
+            if e == '0' {
+                out.push(caps.text(line, 0) ?? "")
+                j += 2u64
+                continue
+            }
+            if e == 'n' {
+                out.push("\n")
+                j += 2u64
+                continue
+            }
+            if e == 't' {
+                out.push("\t")
+                j += 2u64
+                continue
+            }
+            if e == 'r' {
+                out.push("\r")
+                j += 2u64
+                continue
+            }
+            if e == '&' {
+                out.push("&")
+                j += 2u64
+                continue
+            }
+            if e == '\\' {
+                out.push("\\")
+                j += 2u64
+                continue
+            }
+            std.text.push_char(mut out, e)
+            j += 2u64
+            continue
+        }
+        std.text.push_char(mut out, c)
+        j += 1u64
+    }
+    out
+}
+
+/// One regex substitution on one line (`sed -E`); reports
+/// whether it hit. Matches come from the matcher's capture
+/// iterator (empty matches advance one scalar, never repeat
+/// at the previous match's end).
+priv fn sed_line_re(
+    line: str, matcher: regex.Matcher, repl: str, global: bool,
+) -> (str, bool) {
+    let all_caps: Vec<regex.Captures> = matcher.captures_all(line)
+    if all_caps.is_empty() || all_caps[0].get(0).is_none() {
+        return (line.clone(), false)
+    }
+    let out: str = ""
+    let replaced: bool = false
+    let pos: u64 = 0
+    let i: u64 = 0
+    while i < all_caps.len() && (global || i == 0u64) {
+        match all_caps[i].get(0) {
+            .Some(span) => {
+                if span.lo >= pos {
+                    out.push(line[pos..span.lo].clone())
+                    out.push(expand_sed_repl(repl, line, all_caps[i]))
+                    pos = span.hi
+                    replaced = true
+                }
+            }
+            .None => (),
+        }
+        i += 1u64
+    }
+    out.push(line[pos..].clone())
+    (out, replaced)
+}
+
+/// Applies one parsed sed script with regex pattern and
+/// address (`-E` mode; `has_addr` false passes a spare
+/// matcher that is never consulted).
+priv fn sed_apply_re(
+    text: str, script: SedScript, quiet_n: bool,
+    matcher: regex.Matcher, addr_matcher: regex.Matcher, has_addr: bool,
+) -> str {
+    let out: str = ""
+    for line in text.lines() {
+        let addr_hit: bool = if has_addr {
+            addr_matcher.is_match(line)
+        } else {
+            true
+        }
+        if !addr_hit {
+            if !quiet_n {
+                out.push(line)
+                out.push("\n")
+            }
+            continue
+        }
+        let done_line: (str, bool) = sed_line_re(
+            line, matcher, script.new, script.global,
+        )
+        if quiet_n {
+            if script.print_flag && done_line.1 {
+                out.push(done_line.0)
+                out.push("\n")
+            }
+        } else {
+            out.push(done_line.0)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// `sed [-nE] [-e SCRIPT] [SCRIPT] [FILE...]`: literal
+/// `s///` by default, POSIX ERE `s///` with `-E`.
 priv fn applet_sed(args: Vec<str>, supplied: Option<Vec<u8>>) -> Outcome
 needs { std.sys.Fs, std.sys.Stdio } {
     let quiet_n: bool = false
+    let regex_mode: bool = false
     let scripts: Vec<str> = []
     let files: Vec<str> = []
     let stop_flags: bool = false
@@ -2185,6 +2383,8 @@ needs { std.sys.Fs, std.sys.Stdio } {
             stop_flags = true
         } else if !stop_flags && a == "-n" {
             quiet_n = true
+        } else if !stop_flags && a == "-E" {
+            regex_mode = true
         } else if !stop_flags && a == "-e" {
             i += 1u64
             if i >= args.len() {
@@ -2214,7 +2414,31 @@ needs { std.sys.Fs, std.sys.Stdio } {
             while idx < scripts.len() {
                 match parse_sed_script(scripts[idx].clone()) {
                     .Ok(parsed) => {
-                        text = sed_apply(text, parsed, quiet_n)
+                        if regex_mode {
+                            match compile_ere(parsed.old) {
+                                .Ok(matcher) => {
+                                    if parsed.addr.is_empty() {
+                                        text = sed_apply_re(
+                                            text, parsed, quiet_n, matcher, matcher, false,
+                                        )
+                                    } else {
+                                        match compile_ere(parsed.addr) {
+                                            .Ok(am) => {
+                                                text = sed_apply_re(
+                                                    text, parsed, quiet_n, matcher, am, true,
+                                                )
+                                            }
+                                            .Err(e) => {
+                                                return err_out(1, "bloodbox: sed: $e\n")
+                                            }
+                                        }
+                                    }
+                                }
+                                .Err(e) => return err_out(1, "bloodbox: sed: $e\n"),
+                            }
+                        } else {
+                            text = sed_apply(text, parsed, quiet_n)
+                        }
                     }
                     .Err(e) => return err_out(1, "bloodbox: sed: $e\n"),
                 }

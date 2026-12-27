@@ -6,5 +6,8 @@ Package {
     version: "0.1.0"
     src: "."
     entry: "bloodbox.main"
+    deps: [
+        Dep { name: "regex", source: .Blood },
+    ]
     ffi: Ffi {}
 }

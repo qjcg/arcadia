@@ -1,0 +1,83 @@
+namespace bloodbox
+
+test "grep.Main.Dash E regex dash F fixed and bad pattern" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let anchored = run_applet(
+            "grep", ["-E", "^a.c$"],
+            .Some(std.bytes.of_str("abc\naxc\nab\nxabc\n")),
+        )
+        assert anchored.code == 0u8
+        assert out_text(anchored) == "abc\naxc\n"
+        let classes = run_applet(
+            "grep", ["-E", "[0-9]{2}-"], .Some(std.bytes.of_str("a42-x\nb1-y\n")),
+        )
+        assert out_text(classes) == "a42-x\n"
+        let folded = run_applet(
+            "grep", ["-Ei", "^HELLO$"],
+            .Some(std.bytes.of_str("hello\nbye\n")),
+        )
+        assert out_text(folded) == "hello\n"
+        let fixed = run_applet(
+            "grep", ["-F", "a.c"], .Some(std.bytes.of_str("abc\na.c\n")),
+        )
+        assert out_text(fixed) == "a.c\n"
+        let plain = run_applet(
+            "grep", ["a.c"], .Some(std.bytes.of_str("abc\na.c\n")),
+        )
+        assert out_text(plain) == "a.c\n"
+        let bad = run_applet(
+            "grep", ["-E", "(unclosed"], .Some(std.bytes.of_str("x\n")),
+        )
+        assert bad.code == 2u8
+    }
+}
+
+test "grep.Main.Dash E prefixes across files" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/g1.txt", "foo1\nbar\n")?
+        std.sys.write_text("/g2.txt", "foo2\nfoo3\n")?
+        let per_file = run_applet(
+            "grep", ["-E", "foo[0-9]", "/g1.txt", "/g2.txt"], .None,
+        )
+        assert per_file.code == 0u8
+        assert out_text(per_file) == "/g1.txt:foo1\n/g2.txt:foo2\n/g2.txt:foo3\n"
+    }
+}
+
+test "sed.Main.Dash E regex groups whole-match address and global" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let swapped = run_applet(
+            "sed", ["-E", "s/([0-9]+)-([0-9]+)/\\2.\\1/"],
+            .Some(std.bytes.of_str("12-34\n")),
+        )
+        assert swapped.code == 0u8
+        assert out_text(swapped) == "34.12\n"
+        let whole = run_applet(
+            "sed", ["-E", "s/world/(&)/"],
+            .Some(std.bytes.of_str("hello world\n")),
+        )
+        assert out_text(whole) == "hello (world)\n"
+        let glob = run_applet(
+            "sed", ["-E", "s/x*/-/g"], .Some(std.bytes.of_str("ab\n")),
+        )
+        assert out_text(glob) == "-a-b-\n"
+        let negated = run_applet(
+            "sed", ["-E", "/^b/s/x/y/"],
+            .Some(std.bytes.of_str("bx\nax\n")),
+        )
+        assert out_text(negated) == "by\nax\n"
+        let classy = run_applet(
+            "sed", ["-E", "s/[aeiou]/_/g"],
+            .Some(std.bytes.of_str("banana\n")),
+        )
+        assert out_text(classy) == "b_n_n_\n"
+        let bad = run_applet(
+            "sed", ["-E", "s/(unclosed/x/"], .Some(std.bytes.of_str("x\n")),
+        )
+        assert bad.code == 1u8
+        let literal_default = run_applet(
+            "sed", ["s/a.c/X/"], .Some(std.bytes.of_str("abc a.c\n")),
+        )
+        assert out_text(literal_default) == "abc X\n"
+    }
+}

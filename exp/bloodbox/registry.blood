@@ -150,7 +150,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: find [PATH] [-name GLOB] [-type f|d|l] [-maxdepth N]\nPrint matching paths depth-first (links not followed).\n"
     }
     if name == "grep" {
-        return "Usage: grep [-ivcnq] PATTERN [FILE...]\nFixed-string line search; exit 0 when a line is selected, 1 when none, 2 on error.\n"
+        return "Usage: grep [-ivcnqEF] PATTERN [FILE...]\nFixed-string search by default (-F); -E is a POSIX ERE (leftmost-longest, \\d is a literal d). Exit 0 when a line is selected, 1 when none, 2 on error.\n"
     }
     if name == "head" {
         return "Usage: head [-n N] [-c N] [FILE...]\nPrint the first N lines (default 10) or bytes of the input.\n"
@@ -195,7 +195,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: rmdir [-pv] DIR...\nRemove empty directories; -p removes parents as they empty.\n"
     }
     if name == "sed" {
-        return "Usage: sed [-n] [-e SCRIPT] [SCRIPT] [FILE...]\nLiteral substitution only: [ /ADDR/ ]s/OLD/NEW/[gp]. Not a regex engine.\n"
+        return "Usage: sed [-nE] [-e SCRIPT] [SCRIPT] [FILE...]\nLiteral substitution by default: [ /ADDR/ ]s/OLD/NEW/[gp]. With -E, OLD and ADDR are POSIX EREs and NEW expands &, \\0-\\9 and \\n. Not a full sed.\n"
     }
     if name == "seq" {
         return "Usage: seq [-w] [FIRST [INCR]] LAST\nPrint integers; -w zero-pads to a common width.\n"

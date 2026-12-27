@@ -28,12 +28,12 @@ Text and filters:
 | `cat`     | Concatenate files (`-n`/`-b` numbers) |
 | `cut`     | Fields/chars by list (`-d`, `-f`, `-c`)|
 | `echo`    | Print arguments (`-n`, `-e` escapes)  |
-| `grep`    | Fixed-string search (`-ivcnq`)        |
+| `grep`    | Fixed-string search, `-E` regex       |
 | `head`    | First N lines/bytes (`-n`, `-c`)      |
 | `hexdump` | Offset/hex/ASCII dump (like `xxd`)    |
 | `printf`  | C-style formatted printing            |
 | `rev`     | Reverse each line                     |
-| `sed`     | Literal `s/old/new/[gp]` substitution |
+| `sed`     | Literal `s/old/new/[gp]`, `-E` regex  |
 | `seq`     | Integer sequences (`-w` zero-pad)     |
 | `sort`    | Line sort (`-r`, `-n`, `-u`, `-f`)    |
 | `strings` | Printable runs of at least N bytes    |
@@ -124,10 +124,17 @@ Deliberate v1 limits, vs. upstream BusyBox:
 - 56 of BusyBox's ~400 applets (no networking, archives,
   init, `awk`, `vi`, …). The registry table in
   `registry.blood` makes adding one a small change.
-- Text is lossy UTF-8: filters read bytes and decode with
-  replacement, so `cat` on binary files does not round-trip.
-- `grep -F`-only fixed strings and literal `sed s///`:
-  no regular expressions (`pkg/regex` is the upgrade path).
+- Stdout is byte-oriented (`Outcome.out` is `Vec<u8>`), so
+  `cat`, `head`/`tail`, `tac`, `wc`, `grep`, `sort`, `uniq`,
+  `cut -f`, `strings`, `tee`, `dd` and `base64 -d` round-trip
+  binary data (including through `sh` pipelines). The
+  char-semantic filters `rev`, `tr`, `cut -c` and `sed` still
+  decode lossily.
+- `grep` is fixed-string by default (`-F`); `-E` matches a
+  POSIX ERE via the `regex` package (POSIX
+  leftmost-longest; `\d` is a literal `d`). `sed` stays
+  literal by default; `-E` makes pattern and address EREs
+  with `&`/`\0`–`\9` replacement expansion.
 - `date` is UTC-only; `uname -r/-v` print empty (std
   exposes no kernel release); `ls -l` has no owner/group
   columns; `cp` does not preserve modes; `chmod` symbolic
