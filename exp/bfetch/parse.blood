@@ -214,6 +214,24 @@ priv fn empty_os() -> OsInfo {
     }
 }
 
+/// Assigns the identity os-release keys to `os`.
+priv fn os_assign_a(mut os: OsInfo, key: str, val: str) {
+    if key == "NAME" { os.name = val }
+    else if key == "PRETTY_NAME" { os.pretty_name = val }
+    else if key == "ID" { os.id = val }
+    else if key == "ID_LIKE" { os.id_like = val }
+    else if key == "VERSION" { os.version = val }
+    else if key == "VERSION_ID" { os.version_id = val }
+}
+
+/// Assigns the remaining os-release keys to `os`.
+priv fn os_assign_b(mut os: OsInfo, key: str, val: str) {
+    if key == "VERSION_CODENAME" { os.codename = val }
+    else if key == "VARIANT" { os.variant = val }
+    else if key == "VARIANT_ID" { os.variant_id = val }
+    else if key == "BUILD_ID" { os.build_id = val }
+}
+
 /// Parses os-release text into an `OsInfo`.
 pub fn parse_os_release(text: str) -> OsInfo {
     let os: OsInfo = empty_os()
@@ -223,21 +241,22 @@ pub fn parse_os_release(text: str) -> OsInfo {
             .Some(eq) => {
                 let key: str = line[0..eq].clone()
                 let val: str = unquote(line[eq + 1..].clone())
-                if key == "NAME" { os.name = val }
-                else if key == "PRETTY_NAME" { os.pretty_name = val }
-                else if key == "ID" { os.id = val }
-                else if key == "ID_LIKE" { os.id_like = val }
-                else if key == "VERSION" { os.version = val }
-                else if key == "VERSION_ID" { os.version_id = val }
-                else if key == "VERSION_CODENAME" { os.codename = val }
-                else if key == "VARIANT" { os.variant = val }
-                else if key == "VARIANT_ID" { os.variant_id = val }
-                else if key == "BUILD_ID" { os.build_id = val }
+                os_assign_a(mut os, key.clone(), val.clone())
+                os_assign_b(mut os, key, val)
             }
             .None => (),
         }
     }
     os
+}
+
+/// Appends `$before$value$after` to `out` when `value` is
+/// non-empty and not already shown in `shown_in`.
+priv fn append_unseen(mut out: str, shown_in: str, value: str,
+                      before: str, after: str) {
+    if !value.is_empty() && !contains_icase(shown_in, value) {
+        out.push("$before$value$after")
+    }
 }
 
 /// The display string for the OS module: pretty name (or
@@ -252,24 +271,16 @@ pub fn os_display(os: OsInfo, arch: str) -> str {
         os.id.clone()
     }
     let out: str = base.clone()
-    if !os.codename.is_empty() && !contains_icase(base, os.codename) {
-        out.push(" ${os.codename}")
+    append_unseen(mut out, base.clone(), os.codename.clone(), " ", "")
+    append_unseen(mut out, base.clone(), os.version_id.clone(), " ", "")
+    if os.version_id.is_empty() {
+        append_unseen(mut out, base.clone(), os.version.clone(), " ", "")
     }
-    if !os.version_id.is_empty() && !contains_icase(base, os.version_id) {
-        out.push(" ${os.version_id}")
-    } else if os.version_id.is_empty() && !os.version.is_empty()
-        && !contains_icase(base, os.version) {
-        out.push(" ${os.version}")
+    append_unseen(mut out, base.clone(), os.variant.clone(), " (", ")")
+    if os.variant.is_empty() {
+        append_unseen(mut out, base.clone(), os.variant_id.clone(), " (", ")")
     }
-    if !os.variant.is_empty() && !contains_icase(base, os.variant) {
-        out.push(" (${os.variant})")
-    } else if os.variant.is_empty() && !os.variant_id.is_empty()
-        && !contains_icase(base, os.variant_id) {
-        out.push(" (${os.variant_id})")
-    }
-    if !arch.is_empty() && !contains_icase(out, arch) {
-        out.push(" $arch")
-    }
+    append_unseen(mut out, out.clone(), arch, " ", "")
     out
 }
 
@@ -353,6 +364,47 @@ priv fn cpu_clean_name(name: str) -> str {
     }
 }
 
+/// Handles the identity/count cpuinfo keys.
+priv fn cpuinfo_line_a(mut cpu: CpuInfo, mut phys_ids: Vec<str>,
+                       key: str, val: str) {
+    if key == "model name" && cpu.name.is_empty() {
+        cpu.name = cpu_clean_name(val)
+    } else if key == "Hardware" && cpu.name.is_empty() {
+        cpu.name = val.clone()
+    } else if key == "vendor_id" && cpu.vendor.is_empty() {
+        cpu.vendor = val.clone()
+    } else if key == "processor" {
+        cpu.logical += 1
+    } else if key == "physical id" {
+        if !phys_ids.contains(val.clone()) {
+            phys_ids.push(val.clone())
+            cpu.packages += 1
+        }
+    }
+}
+
+/// Handles the cores/frequency cpuinfo keys; returns the
+/// updated (base, top) MHz bounds.
+priv fn cpuinfo_line_b(mut cpu: CpuInfo, mut base: u64, mut top: u64,
+                       key: str, val: str) -> (u64, u64) {
+    if key == "cpu cores" && cpu.physical == 0 {
+        match parse_u64_opt(val.clone()) {
+            .Some(n) => cpu.physical = n,
+            .None => (),
+        }
+    } else if key == "cpu MHz" {
+        match parse_f64_opt(val) {
+            .Some(mhz) => {
+                let m: u64 = (mhz + 0.5).to_u64()
+                if base == 0 || m < base { base = m }
+                if m > top { top = m }
+            }
+            .None => (),
+        }
+    }
+    (base, top)
+}
+
 /// Parses cpuinfo text. Frequency base/max come from the
 /// min/max `cpu MHz` readings across processors.
 pub fn parse_cpuinfo(text: str) -> CpuInfo {
@@ -368,34 +420,10 @@ pub fn parse_cpuinfo(text: str) -> CpuInfo {
             .Some(c) => {
                 let key: str = line[0..c].trim().clone()
                 let val: str = line[c + 1..].trim().clone()
-                if key == "model name" && cpu.name.is_empty() {
-                    cpu.name = cpu_clean_name(val)
-                } else if key == "Hardware" && cpu.name.is_empty() {
-                    cpu.name = val.clone()
-                } else if key == "vendor_id" && cpu.vendor.is_empty() {
-                    cpu.vendor = val.clone()
-                } else if key == "processor" {
-                    cpu.logical += 1
-                } else if key == "physical id" {
-                    if !phys_ids.contains(val.clone()) {
-                        phys_ids.push(val.clone())
-                        cpu.packages += 1
-                    }
-                } else if key == "cpu cores" && cpu.physical == 0 {
-                    match parse_u64_opt(val) {
-                        .Some(n) => cpu.physical = n,
-                        .None => (),
-                    }
-                } else if key == "cpu MHz" {
-                    match parse_f64_opt(val) {
-                        .Some(mhz) => {
-                            let m: u64 = (mhz + 0.5).to_u64()
-                            if base == 0 || m < base { base = m }
-                            if m > top { top = m }
-                        }
-                        .None => (),
-                    }
-                }
+                cpuinfo_line_a(mut cpu, mut phys_ids, key.clone(), val.clone())
+                let (b2, t2) = cpuinfo_line_b(mut cpu, base, top, key, val)
+                base = b2
+                top = t2
             }
             .None => (),
         }
@@ -707,6 +735,17 @@ priv fn is_hex(s: str, digits: u64) -> bool {
     true
 }
 
+/// The product name on a `device` line, or empty.
+priv fn pci_device_name(line: str, device: str) -> str {
+    let t: str = line.trim().clone()
+    let f: Vec<str> = fields_of(t)
+    if f.len() >= 2 && f[0] == device {
+        join_spaces(f.slice(1, f.len()))
+    } else {
+        ""
+    }
+}
+
 /// Looks `vendor:device` up in pci.ids text ("10de  1f05  GeForce...").
 /// Returns the product name, or empty when not found.
 pub fn pci_lookup(text: str, vendor: str, device: str) -> str {
@@ -714,13 +753,8 @@ pub fn pci_lookup(text: str, vendor: str, device: str) -> str {
     for line in text.lines() {
         if line.starts_with("\t") {
             if in_vendor {
-                let t: str = line.trim().clone()
-                let f: Vec<str> = fields_of(t)
-                if f.len() >= 2 && f[0] == device {
-                    // name is the rest of the line after the id
-                    let rest: Vec<str> = f.slice(1, f.len())
-                    return join_spaces(rest)
-                }
+                let name: str = pci_device_name(line, device.clone())
+                if !name.is_empty() { return name }
             }
         } else if !line.is_empty() {
             let f: Vec<str> = fields_of(line)
