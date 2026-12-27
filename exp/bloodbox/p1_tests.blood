@@ -170,6 +170,45 @@ test "tail.Main.Buffered follow equals plain tail and head rejects -f" {
     }
 }
 
+test "head_tail.Main.Headers offsets suffixes and missing files" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.write_text("/a.txt", "a1\na2\na3\n")?
+        std.sys.write_text("/b.txt", "b1\nb2\n")?
+        let headed = run_applet("head", ["-n", "2", "/a.txt", "/b.txt"], .None)
+        assert headed.code == 0u8
+        assert out_text(headed) ==
+            "==> /a.txt <==\na1\na2\n\n==> /b.txt <==\nb1\nb2\n"
+        let quiet = run_applet("head", ["-q", "-n", "1", "/a.txt", "/b.txt"], .None)
+        assert out_text(quiet) == "a1\nb1\n"
+        let verbose = run_applet("tail", ["-v", "-n", "1", "/a.txt"], .None)
+        assert out_text(verbose) == "==> /a.txt <==\na3\n"
+        let stdin_v = run_applet(
+            "tail", ["-v", "-n", "1"], .Some(std.bytes.of_str("x\ny\n")),
+        )
+        assert out_text(stdin_v) == "==> standard input <==\ny\n"
+        let from2 = run_applet("tail", ["-n", "+2", "/a.txt"], .None)
+        assert out_text(from2) == "a2\na3\n"
+        let from0 = run_applet("tail", ["-n", "+0", "/a.txt"], .None)
+        assert out_text(from0) == "a1\na2\na3\n"
+        let from_bytes = run_applet("tail", ["-c", "+3"], .Some(std.bytes.of_str("abcdef")))
+        assert out_text(from_bytes) == "cdef"
+        let beyond = run_applet("tail", ["-n", "+99", "/a.txt"], .None)
+        assert beyond.code == 0u8
+        assert out_text(beyond) == ""
+        let head_plus = run_applet("head", ["-n", "+2", "/a.txt"], .None)
+        assert head_plus.code == 1u8
+        assert head_plus.err.contains("invalid number")
+        let suffix = run_applet("tail", ["-c", "1b"], .Some(std.bytes.of_str("abcdef")))
+        assert out_text(suffix) == "abcdef"
+        let missing = run_applet(
+            "tail", ["-n", "1", "/a.txt", "/nope", "/b.txt"], .None,
+        )
+        assert missing.code == 1u8
+        assert out_text(missing) == "==> /a.txt <==\na3\n\n==> /b.txt <==\nb2\n"
+        assert missing.err.contains("/nope")
+    }
+}
+
 test "truncate.Main.Shrink grow create and suffixes" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         std.sys.write_text("/t.txt", "hello world\n")?

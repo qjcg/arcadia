@@ -170,7 +170,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: grep [-ivcnqEF] PATTERN [FILE...]\nPOSIX BRE search by default (leftmost-longest); -E is ERE, -F fixed string. Exit 0 when a line is selected, 1 when none, 2 on error.\n"
     }
     if name == "head" {
-        return "Usage: head [-n N] [-c N] [FILE...]\nPrint the first N lines (default 10) or bytes of the input.\n"
+        return "Usage: head [-n N] [-c N] [-qv] [FILE...]\nPrint the first N lines (default 10) or bytes (N suffixes b/k/m allowed); headers with multiple files unless -q, always with -v.\n"
     }
     if name == "hexdump" {
         return "Usage: hexdump [-p] [-c COLS] [-l LEN] [-s OFF] [FILE...]\nCanonical offset/hex/ASCII dump, or plain hex with -p.\n"
@@ -263,7 +263,7 @@ priv fn applet_help_text(name: str) -> str {
         return "Usage: tac [FILE...]\nPrint lines in reverse order.\n"
     }
     if name == "tail" {
-        return "Usage: tail [-n N] [-c N] [FILE...]\nPrint the last N lines (default 10) or bytes of the input.\n"
+        return "Usage: tail [-n [+]N] [-c [+]N] [-f] [-qv] [FILE...]\nPrint the last N lines/bytes (default 10; +N starts at N; b/k/m suffixes allowed). -f follows (top-level streaming).\n"
     }
     if name == "tee" {
         return "Usage: tee [-a] FILE...\nCopy stdin to stdout and to each file (-a appends).\n"

@@ -346,7 +346,8 @@ priv fn tail_args_have_follow(args: Vec<str>) -> bool {
 priv fn stream_tail_follow(args: Vec<str>) -> u8
 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } {
     std.sys.Process.ignore_sigpipe()
-    let parsed: (bool, u64, Vec<str>, str, bool) = parse_head_tail("tail", args, 0)
+    let parsed: (bool, u64, Vec<str>, str, bool, bool, u64) =
+        parse_head_tail("tail", args, 0)
     if !parsed.3.is_empty() {
         std.sys.Stdio.eprintln("bloodbox: ${parsed.3}")
         return 1u8
@@ -356,6 +357,13 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env }
         return emit(run_applet("tail", args, .None))
     }
     let multi: bool = files.len() > 1u64
+    let show_headers: bool = if parsed.6 == 2u64 {
+        true
+    } else if parsed.6 == 1u64 {
+        false
+    } else {
+        multi
+    }
     let offsets: Vec<u64> = []
     let idx: u64 = 0
     while idx < files.len() {
@@ -367,7 +375,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env }
                 return 1u8
             }
         }
-        if multi {
+        if show_headers {
             if idx > 0u64 {
                 let w0: Option<u8> = try {
                     std.sys.Stdio.write_out(std.bytes.of_str("\n").view_of())?
@@ -386,11 +394,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env }
             }
             if w1.is_none() { return 0u8 }
         }
-        let picked: Vec<u8> = if parsed.0 {
-            tail_bytes(data, parsed.1)
-        } else {
-            join_lines_bytes(tail_lines_bytes(byte_lines(data), parsed.1))
-        }
+        let picked: Vec<u8> = head_tail_picked(data, true, parsed.0, parsed.1, parsed.5)
         let w2: Option<u8> = try {
             std.sys.Stdio.write_out(picked.view_of())?
             .Some(0u8)
@@ -402,7 +406,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env }
         idx += 1u64
     }
     let printed_from: i64 = -1
-    let printed_any: bool = multi
+    let printed_any: bool = show_headers
     loop {
         std.sys.Clock.sleep(std.time.millis(250))
         let fi: u64 = 0
@@ -417,7 +421,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env }
                         follow_new_data(data, off)
                     }
                     if !delta.is_empty() {
-                        if multi && printed_from != fi.to_i64() {
+                        if show_headers && printed_from != fi.to_i64() {
                             if printed_any {
                                 let wb: Option<u8> = try {
                                     std.sys.Stdio.write_out(std.bytes.of_str("\n").view_of())?
