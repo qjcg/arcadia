@@ -1750,7 +1750,7 @@ priv fn json_custom(spec: ModuleSpec) -> Option<str> {
 /// JSON result for the `command` module.
 priv fn json_command(spec: ModuleSpec) -> Option<str>
 needs { std.sys.Process } {
-    .Some(json_str(run_command_module(spec.text.clone())))
+    .Some(json_str(run_command_module(spec.text)))
 }
 
 /// `module_json_result` dispatch, group A.
