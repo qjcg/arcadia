@@ -1,0 +1,7 @@
+.blood/
+bin/
+package.lock
+web/*.wasm
+dist/
+.tmp/
+.gitobjects/

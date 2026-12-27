@@ -1,0 +1,18 @@
+/// `swords`: a 3D puzzle game in pure Blood. The whole game —
+/// puzzle model, software 3D renderer, input handling and HUD —
+/// is Blood code compiled to a zero-import Wasm cdylib over
+/// `pkg/ui.web` and driven by the vendored upstream browser
+/// host (the `exp/bmacs-web` pattern). The same package also
+/// builds a native binary with a CLI (`levels`, `scramble`,
+/// `check`) and a small static HTTP server (`serve`).
+Package {
+    name: "swords"
+    version: "0.1.0"
+    src: "."
+    entry: "swords.main"
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "read_surface_*"] }
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.web", source: .Blood },
+    ]
+}

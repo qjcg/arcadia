@@ -1,0 +1,52 @@
+// The four seals: campaign levels of increasing size and
+// scramble depth. Seeds are fixed so every player faces the
+// same puzzle (and the golden tests pin them); a daily seal
+// derives its seed from the calendar date.
+namespace swords
+
+/// One campaign level.
+pub struct Level {
+    pub numeral: str,
+    pub name: str,
+    pub size: u64,
+    pub scramble_len: u64,
+    pub seed: u64,
+    pub par: u64,
+}
+
+/// The campaign, easiest first.
+pub fn level_list() -> Vec<Level> {
+    [
+        Level {
+            numeral: "I", name: "First Seal",
+            size: 2, scramble_len: 6, seed: 20260614, par: 6,
+        },
+        Level {
+            numeral: "II", name: "Knight's Vault",
+            size: 3, scramble_len: 12, seed: 424242, par: 14,
+        },
+        Level {
+            numeral: "III", name: "Warlord's Crown",
+            size: 3, scramble_len: 20, seed: 777001, par: 22,
+        },
+        Level {
+            numeral: "IV", name: "Dragon's Hoard",
+            size: 4, scramble_len: 16, seed: 987654, par: 18,
+        },
+    ]
+}
+
+/// The daily-seal seed for a date packed as YYYYMMDD.
+pub fn daily_seed(date_int: u64) -> u64 {
+    (date_int * 1103515245u64 + 12345u64) % 2147483648u64
+}
+
+/// The daily seal for a date packed as YYYYMMDD: a 3x3x3 cube
+/// with a 14-turn scramble.
+pub fn daily_level(date_int: u64) -> Level {
+    Level {
+        numeral: "*", name: "Daily Seal",
+        size: 3, scramble_len: 14, seed: daily_seed(date_int),
+        par: 16,
+    }
+}

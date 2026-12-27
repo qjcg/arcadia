@@ -1,0 +1,9 @@
+// Native program entry. The browser build is the Wasm
+// cdylib in frame.blood over game.blood; this native binary
+// adds the CLI and the static file server (serve.blood).
+namespace swords
+
+/// The program entry (expanded with the CLI in main's run).
+pub fn main() -> u8 {
+    0
+}

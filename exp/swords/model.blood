@@ -1,0 +1,442 @@
+// The SWORDS puzzle model: a cube of identical sword-bearing
+// cubies. Twisting a layer permutes cubies and rotates them;
+// the seal breaks (the puzzle is solved) when every visible
+// sword points along its face's crown direction. All math is
+// exact integer arithmetic on doubled coordinates, so the
+// model is bit-for-bit the same in native tests, the CLI and
+// the browser Wasm build. Frames: x right, y up, z toward the
+// viewer (the renderer's world frame — one convention
+// everywhere; see render.blood).
+namespace swords
+
+/// An exact signed 3D vector: a doubled grid coordinate, a
+/// signed unit axis, or a sword direction.
+@derive(Copy, Eq)
+pub struct V3i {
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
+}
+
+/// The component of `v` along `axis` (0 = x, 1 = y, 2 = z).
+pub fn coord(v: V3i, axis: u64) -> i64 {
+    if axis == 0u64 {
+        v.x
+    } else if axis == 1u64 {
+        v.y
+    } else {
+        v.z
+    }
+}
+
+/// One cubie: stable id (its home index), doubled centered
+/// grid position, and orientation basis — the images of the
+/// local x/y/z axes as signed unit vectors.
+@derive(Copy, Eq)
+pub struct Cubie {
+    pub id: u64,
+    pub pos: V3i,
+    pub ex: V3i,
+    pub ey: V3i,
+    pub ez: V3i,
+}
+
+/// A quarter-turn of one layer: `axis` 0/1/2 = x/y/z, `layer`
+/// counted from the negative side, `dir` +1 (right-hand rule
+/// about the positive axis) or -1.
+@derive(Copy, Eq)
+pub struct Move {
+    pub axis: u64,
+    pub layer: u64,
+    pub dir: i64,
+}
+
+/// The inverse move: same layer, opposite quarter turn.
+pub fn inverse(mv: Move) -> Move {
+    Move { axis: mv.axis, layer: mv.layer, dir: -mv.dir }
+}
+
+/// Short notation: axis letter, layer, sign (`Y2-`, `X0+`).
+pub fn move_code(mv: Move) -> str {
+    let axis_s: str = if mv.axis == 0u64 {
+        "X"
+    } else if mv.axis == 1u64 {
+        "Y"
+    } else {
+        "Z"
+    }
+    let sign: str = if mv.dir > 0i64 { "+" } else { "-" }
+    "${axis_s}${mv.layer}${sign}"
+}
+
+/// The doubled coordinate of `layer` (0 = most negative side).
+pub fn layer_value(size: u64, layer: u64) -> i64 {
+    layer.to_i64() * 2i64 - (size.to_i64() - 1i64)
+}
+
+/// The home position of cubie `id` in a `size` cube.
+pub fn home_pos(size: u64, id: u64) -> V3i {
+    let x: u64 = id % size
+    let y: u64 = (id / size) % size
+    let z: u64 = id / (size * size)
+    V3i {
+        x: layer_value(size, x),
+        y: layer_value(size, y),
+        z: layer_value(size, z),
+    }
+}
+
+/// The whole cube: grid size and every cubie.
+pub struct Model {
+    pub size: u64,
+    pub cubies: Vec<Cubie>,
+}
+
+/// A fresh, solved cube of the given size.
+pub fn new_model(size: u64) -> Model {
+    let cubies: Vec<Cubie> = []
+    let total: u64 = size * size * size
+    let id: u64 = 0
+    while id < total {
+        cubies.push(Cubie {
+            id,
+            pos: home_pos(size, id),
+            ex: V3i { x: 1, y: 0, z: 0 },
+            ey: V3i { x: 0, y: 1, z: 0 },
+            ez: V3i { x: 0, y: 0, z: 1 },
+        })
+        id += 1u64
+    }
+    Model { size, cubies }
+}
+
+/// Rotates `v` by a quarter turn about `axis`; `dir` +1 is
+/// +90 degrees by the right-hand rule (e.g. about z: the
+/// up vector (0,1,0) goes to (-1,0,0)).
+pub fn rot_quarter(v: V3i, axis: u64, dir: i64) -> V3i {
+    if axis == 0u64 {
+        if dir > 0i64 {
+            V3i { x: v.x, y: -v.z, z: v.y }
+        } else {
+            V3i { x: v.x, y: v.z, z: -v.y }
+        }
+    } else if axis == 1u64 {
+        if dir > 0i64 {
+            V3i { x: v.z, y: v.y, z: -v.x }
+        } else {
+            V3i { x: -v.z, y: v.y, z: v.x }
+        }
+    } else if dir > 0i64 {
+        V3i { x: -v.y, y: v.x, z: v.z }
+    } else {
+        V3i { x: v.y, y: -v.x, z: v.z }
+    }
+}
+
+/// Applies cubie `c`'s basis to a local vector: R * v.
+pub fn apply_basis(c: Cubie, v: V3i) -> V3i {
+    V3i {
+        x: v.x * c.ex.x + v.y * c.ey.x + v.z * c.ez.x,
+        y: v.x * c.ex.y + v.y * c.ey.y + v.z * c.ez.y,
+        z: v.x * c.ex.z + v.y * c.ey.z + v.z * c.ez.z,
+    }
+}
+
+/// Dot product of two exact vectors.
+pub fn dot3(a: V3i, b: V3i) -> i64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+/// The sword direction painted on local face `f` (cubie space).
+pub fn glyph_local_dir(f: V3i) -> V3i {
+    if f.y > 0i64 {
+        V3i { x: 0, y: 0, z: -1 }
+    } else if f.y < 0i64 {
+        V3i { x: 0, y: 0, z: 1 }
+    } else {
+        V3i { x: 0, y: 1, z: 0 }
+    }
+}
+
+/// The direction a sword on world face `n` must point in the
+/// solved cube: side faces point up; the crown (+y) face
+/// points to the back (-z); the base (-y) face to the front.
+pub fn target_dir(n: V3i) -> V3i {
+    if n.y > 0i64 {
+        V3i { x: 0, y: 0, z: -1 }
+    } else if n.y < 0i64 {
+        V3i { x: 0, y: 0, z: 1 }
+    } else {
+        V3i { x: 0, y: 1, z: 0 }
+    }
+}
+
+/// The world direction of the sword painted on cubie `c`'s
+/// face whose world normal is `n`.
+pub fn facelet_dir(c: Cubie, n: V3i) -> V3i {
+    let local: V3i = V3i {
+        x: dot3(c.ex, n),
+        y: dot3(c.ey, n),
+        z: dot3(c.ez, n),
+    }
+    apply_basis(c, glyph_local_dir(local))
+}
+
+/// Whether cubie `c`'s sword on world face `n` (a signed unit
+/// vector) points along the crown target for that face.
+pub fn facelet_correct(c: Cubie, n: V3i) -> bool {
+    facelet_dir(c, n) == target_dir(n)
+}
+
+/// The six signed unit vectors, as (axis, sign) via index.
+priv fn face_normal(face: u64) -> V3i {
+    if face == 0u64 {
+        V3i { x: 1, y: 0, z: 0 }
+    } else if face == 1u64 {
+        V3i { x: -1, y: 0, z: 0 }
+    } else if face == 2u64 {
+        V3i { x: 0, y: 1, z: 0 }
+    } else if face == 3u64 {
+        V3i { x: 0, y: -1, z: 0 }
+    } else if face == 4u64 {
+        V3i { x: 0, y: 0, z: 1 }
+    } else {
+        V3i { x: 0, y: 0, z: -1 }
+    }
+}
+
+/// Whether cubie `c` shows face `face` on the cube surface.
+priv fn face_visible(c: Cubie, size: u64, face: u64) -> bool {
+    let edge: i64 = size.to_i64() - 1i64
+    if face == 0u64 {
+        c.pos.x == edge
+    } else if face == 1u64 {
+        c.pos.x == -edge
+    } else if face == 2u64 {
+        c.pos.y == edge
+    } else if face == 3u64 {
+        c.pos.y == -edge
+    } else if face == 4u64 {
+        c.pos.z == edge
+    } else {
+        c.pos.z == -edge
+    }
+}
+
+/// Count of surface facelets (swords) on the cube.
+pub fn facelet_total(m: Model) -> u64 {
+    let total: u64 = 0
+    let ci: u64 = 0
+    while ci < m.cubies.len() {
+        let face: u64 = 0
+        while face < 6u64 {
+            if face_visible(m.cubies[ci], m.size, face) {
+                total += 1u64
+            }
+            face += 1u64
+        }
+        ci += 1u64
+    }
+    total
+}
+
+/// Count of surface swords pointing the wrong way. Zero
+/// means the seal is broken: every blade aims at the crown.
+pub fn errors(m: Model) -> u64 {
+    let bad: u64 = 0
+    let ci: u64 = 0
+    while ci < m.cubies.len() {
+        let face: u64 = 0
+        while face < 6u64 {
+            let c: Cubie = m.cubies[ci]
+            if face_visible(c, m.size, face)
+                && !facelet_correct(c, face_normal(face)) {
+                bad += 1u64
+            }
+            face += 1u64
+        }
+        ci += 1u64
+    }
+    bad
+}
+
+/// Whether every sword points at the crown.
+pub fn solved(m: Model) -> bool {
+    errors(m) == 0u64
+}
+
+/// Applies one quarter-turn layer twist in place.
+pub fn twist(mut m: Model, mv: Move) {
+    let want: i64 = layer_value(m.size, mv.layer)
+    let i: u64 = 0
+    while i < m.cubies.len() {
+        let c: Cubie = m.cubies[i]
+        if coord(c.pos, mv.axis) == want {
+            m.cubies[i] = Cubie {
+                id: c.id,
+                pos: rot_quarter(c.pos, mv.axis, mv.dir),
+                ex: rot_quarter(c.ex, mv.axis, mv.dir),
+                ey: rot_quarter(c.ey, mv.axis, mv.dir),
+                ez: rot_quarter(c.ez, mv.axis, mv.dir),
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// Applies a move sequence in order.
+pub fn apply_seq(mut m: Model, moves: Vec<Move>) {
+    let i: u64 = 0
+    while i < moves.len() {
+        twist(mut m, moves[i])
+        i += 1u64
+    }
+}
+
+/// Every legal quarter-turn of a `size` cube, in a fixed
+/// order (axis, then layer, then +1 before -1).
+pub fn all_moves(size: u64) -> Vec<Move> {
+    let moves: Vec<Move> = []
+    let axis: u64 = 0
+    while axis < 3u64 {
+        let layer: u64 = 0
+        while layer < size {
+            moves.push(Move { axis, layer, dir: 1i64 })
+            moves.push(Move { axis, layer, dir: -1i64 })
+            layer += 1u64
+        }
+        axis += 1u64
+    }
+    moves
+}
+
+/// A two-ply greedy hint: the first move of the pair of
+/// twists that leaves the fewest swords mispointed (ties
+/// break by `all_moves` order). `None` when already solved.
+pub fn hint(m: Model) -> Option<Move> {
+    if solved(m) {
+        return .None
+    }
+    let size: u64 = m.size
+    let firsts: Vec<Move> = all_moves(size)
+    let best_pair: u64 = facelet_total(m) + 1u64
+    let best_first: Option<Move> = .None
+    let best_solo: u64 = facelet_total(m) + 1u64
+    let best_solo_move: Option<Move> = .None
+    let i: u64 = 0
+    while i < firsts.len() {
+        let a: Move = firsts[i]
+        let m1: Model = m.clone()
+        twist(mut m1, a)
+        let e1: u64 = errors(m1)
+        if e1 < best_solo {
+            best_solo = e1
+            best_solo_move = .Some(a)
+        }
+        let j: u64 = 0
+        while j < firsts.len() {
+            let m2: Model = m1.clone()
+            twist(mut m2, firsts[j])
+            let e2: u64 = errors(m2)
+            if e2 < best_pair {
+                best_pair = e2
+                best_first = .Some(a)
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    match best_first {
+        .Some(mv) => .Some(mv),
+        .None => best_solo_move,
+    }
+}
+
+/// PRNG state for scramble generation: a 31-bit LCG with
+/// glibc constants. The modulus keeps every product inside
+/// i64/u64, so sequences are identical on every platform.
+pub struct Rng {
+    pub s: u64,
+}
+
+/// Normalizes a seed into the LCG state range.
+pub fn rng_seed(seed: u64) -> Rng {
+    let s: u64 = seed % 2147483648u64
+    if s == 0u64 {
+        s = 1u64
+    }
+    Rng { s }
+}
+
+/// One LCG step; the returned value is below `n` (n > 0).
+pub fn rng_below(mut r: Rng, n: u64) -> u64 {
+    r.s = (1103515245u64 * r.s + 12345u64) % 2147483648u64
+    r.s % n
+}
+
+/// A reproducible scramble: `len` random quarter-turns with
+/// no immediate repeats of a layer and no axis three times
+/// running. Applying scrambles is always solvable — undo
+/// the sequence in reverse to prove it.
+pub fn scramble_moves(size: u64, seed: u64, len: u64) -> Vec<Move> {
+    let r: Rng = rng_seed(seed)
+    let moves: Vec<Move> = []
+    let prev_axis: i64 = -1i64
+    let prev_layer: u64 = 0u64
+    let run: u64 = 0u64
+    let i: u64 = 0
+    while i < len {
+        let axis: u64 = rng_below(mut r, 3u64)
+        let layer: u64 = rng_below(mut r, size)
+        let same_axis: bool = axis.to_i64() == prev_axis
+        if same_axis && layer == prev_layer {
+            continue
+        }
+        if same_axis && run >= 2u64 {
+            continue
+        }
+        let dir: i64 = if rng_below(mut r, 2u64) == 0u64 {
+            1i64
+        } else {
+            -1i64
+        }
+        moves.push(Move { axis, layer, dir })
+        if same_axis {
+            run += 1u64
+        } else {
+            run = 1u64
+        }
+        prev_axis = axis.to_i64()
+        prev_layer = layer
+        i += 1u64
+    }
+    moves
+}
+
+/// A scrambled cube plus the moves that produced it.
+pub fn scrambled(size: u64, seed: u64, len: u64) -> (Model, Vec<Move>) {
+    let moves: Vec<Move> = scramble_moves(size, seed, len)
+    let m: Model = new_model(size)
+    apply_seq(mut m, moves.clone())
+    (m, moves)
+}
+
+/// Whether cubie `c` is home with identity orientation.
+pub fn is_home(c: Cubie, size: u64) -> bool {
+    c.pos == home_pos(size, c.id)
+        && c.ex == V3i { x: 1, y: 0, z: 0 }
+        && c.ey == V3i { x: 0, y: 1, z: 0 }
+        && c.ez == V3i { x: 0, y: 0, z: 1 }
+}
+
+/// Whether every cubie is home with identity orientation.
+pub fn all_home(m: Model) -> bool {
+    let i: u64 = 0
+    while i < m.cubies.len() {
+        if !is_home(m.cubies[i], m.size) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
