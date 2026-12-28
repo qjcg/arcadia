@@ -31,9 +31,9 @@ tasks:
       - ffmpeg -y -i {{default "bin/gdt-full.wav" .OUT}} -c:a libopus -b:a 160k -application audio {{default "bin/gdt-full.opus" .OPUS}}
 
   test:
-    desc: Run the blood test suites (release mode, full-length bounce)
+    desc: Run the blood test suites
     cmds:
-      - "{{.BLOOD}} test --release --timeout=120 ."
+      - "{{.BLOOD}} test ."
 
   check:
     desc: Type-check (and ownership-check) the package

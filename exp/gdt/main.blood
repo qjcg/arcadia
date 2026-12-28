@@ -91,12 +91,12 @@ priv fn stab_at(
     sc.pluck_chord_ns(rack, grid.bar_step_ns(bar, step), chord, vel, 6.0)
 }
 
-/// Builds the full 100-bar instrumental score.
-priv fn build_score() -> audio.Score {
+/// Builds the instrumental score for bars 1..=`last_bar` at
+/// total duration `dur_ns` (tests bounce a short excerpt).
+priv fn build_score(last_bar: u32, dur_ns: u64) -> audio.Score {
     let grid = audio.BeatGrid.new(BPM)
     let groove = audio.Groove.straight(BPM)
     let key = audio.Key.major(11u8)
-    let dur_ns = audio.frame_to_ns(TARGET_FRAMES, 48000u32)
     let sc = audio.Score.new(groove, key, dur_ns)
     sc.space(1.15, 10.0, 0.50, 0.95)
     // Outro: full groove under a breath-out fade, bars 93-100.
@@ -118,7 +118,7 @@ priv fn build_score() -> audio.Score {
     let ch_stab_fs = audio.Chord.from_intervals(54u8, 4i32, 7i32, 0i32, 3u8)
 
     let bar: u32 = 1u32
-    while bar <= 100u32 {
+    while bar <= last_bar {
         let odd = (bar & 1u32) == 1u32
         let is_intro = bar <= 4u32
         let intro_build = is_intro && (bar == 2u32 || bar == 4u32)
@@ -269,6 +269,11 @@ priv fn build_score() -> audio.Score {
     sc
 }
 
+/// Builds the full 100-bar score pinned to the reference length.
+priv fn build_score_full() -> audio.Score {
+    build_score(100u32, audio.frame_to_ns(TARGET_FRAMES, 48000u32))
+}
+
 /// Renders the full instrumental to WAV at the path in argv[1]
 /// (default /tmp/gdt/gdt-full.wav); argv[2] "stems" also writes stems.
 priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { audio.Error } {
@@ -278,7 +283,7 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { aud
     } else {
         "/tmp/gdt/gdt-full.wav"
     }
-    let sc = build_score()
+    let sc = build_score_full()
     let held = sc.render_wav(audio.KitBank.empty(), path)?
     let frames = held.frames()
     std.sys.Stdio.eprintln("gdt: wrote ${path} (${frames} frames)")

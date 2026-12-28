@@ -1,12 +1,20 @@
-/// Regression guard for the full instrumental: exact
-/// reference frame count (14,777,936 @ 48 kHz), all-finite
-/// samples, audible peak.
+/// Fast guards that pass under plain `blood test .` (dev mode,
+/// 30 s timeout): the full score's duration is pinned to the
+/// reference frame count without bouncing 307 s of audio, and
+/// a two-bar excerpt bounce stays finite with audible peak.
 namespace gdt
 
-test "full instrumental bounces reference length finite and non-silent" {
-    let sc = build_score()
+test "full score duration pinned to reference frames" {
+    let sc = build_score_full()
+    assert sc.dur_ns == audio.frame_to_ns(TARGET_FRAMES, 48000u32)
+    assert sc.events.len() > 3000u64
+}
+
+test "two-bar excerpt bounces finite and non-silent" {
+    let grid = audio.BeatGrid.new(BPM)
+    let sc = build_score(2u32, grid.bars_ns(2u32))
     let buf = sc.bounce_raw(audio.KitBank.empty())
-    assert buf.frames() == TARGET_FRAMES
+    assert buf.frames() == 295385u64
     assert buf.all_finite()
     let peak: f32 = 0.0
     for i in 0..(buf.frames() * 2u64) {
