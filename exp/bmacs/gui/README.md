@@ -34,10 +34,16 @@ the `pkg/ui` README). Without wgpu-native the build
 succeeds but the binary exits 2 at startup (stub renderer).
 
 ```sh
-task build   # blood build bmacsui.main -o bin/bmacs-gui
+task build   # blood build bmacsdesktop.main -o bin/bmacs-gui
 ```
 
-On Blood 0.0.24 a bare `blood build bmacsui.main`
+The binary entry (`bmacsdesktop.main`: effect draining
+and `ui.app.run`) lives in the leaf package
+`exp/bmacs/desktop`; this package is the frontend library
+the web build also uses, with no `ui.app` dependency and
+no Host-providing `main` (0.0.26 refuses both here).
+
+On Blood 0.0.24 a bare `blood build bmacsdesktop.main`
 works: `pkg/ui` emits `.blood.deplibs` data-section
 records instead of the `__asm__` form that
 `-fno-gnu-inline-asm` rejected. The real wgpu

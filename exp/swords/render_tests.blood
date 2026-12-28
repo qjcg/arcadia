@@ -4,7 +4,7 @@
 // round-trips, picking against the solved cube, drag-axis
 // signs, Rodrigues vs the model's exact quarter turns —
 // plus a headless Surface smoke test (open/step/paint)
-// modelled on exp/bmacs-web's web_tests.
+// modelled on exp/bmacs/web's web_tests.
 namespace swords
 
 /// Float equality within `eps`.

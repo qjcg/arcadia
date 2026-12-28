@@ -380,8 +380,6 @@ tasks:
       - blood check
       - blood lint
       - blood test
-      - for:
-          - ./exp/bfetch
-          - ./exp/bloodbox
-          - ./exp/bmacs
-        cmd: blood build {{.ITEM}} -o bin/
+      - blood build ./exp/bfetch -o bin/bfetch
+      - blood build ./exp/bloodbox -o bin/bloodbox
+      - blood build ./exp/bmacs/term -o bin/bmacs-term

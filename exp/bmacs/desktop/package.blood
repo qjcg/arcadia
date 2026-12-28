@@ -1,0 +1,19 @@
+/// `bmacsdesktop`: desktop binary entry for the `bmacsui`
+/// frontend. Leaf package: drains core effects against the
+/// real file system and wires `ui.app.run`. Kept separate
+/// so the `bmacsui` library, which `bmacs-web` depends on,
+/// carries no `ui.app` dependency and no Host-providing
+/// `main` (0.0.26 refuses both there).
+Package {
+    name: "bmacsdesktop"
+    version: "0.1.0"
+    src: "."
+    entry: "bmacsdesktop.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "bmacs", source: .Path { path: ".." }, caps: [.Env] },
+        Dep { name: "bmacsui", source: .Path { path: "../gui" }, caps: [.Env] },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+    ]
+}

@@ -70,7 +70,7 @@ test "ctrl chords split windows through the scene" {
     // the real shells rescue via pointer capture + focus
     // sync; the headless harness has no such sync round-trip,
     // so post-split key delivery is covered by the browser
-    // test instead — see exp/bmacs-web/README.md).
+    // test instead — see exp/bmacs/web/README.md).
     // Keys now reach the clicked window's handler: its point
     // advances while the other window's point stays put.
     // Drawing both windows and the echo row must not crash.

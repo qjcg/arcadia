@@ -146,8 +146,9 @@ priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
     }
 }
 
-/// The program body inside the host layers.
-priv fn run_main() -> u8
+/// The program body inside the host layers, called by the
+/// `bmacs-term` binary entry (`exp/bmacs/term`).
+pub fn run_main() -> u8
 needs {
     std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
     std.sys.Fs, std.sys.Stdio,
@@ -254,13 +255,7 @@ needs {
     if code == 0 { 0u8 } else { 1u8 }
 }
 
-/// The program entry: wire the host layers the terminal and
-/// file services need, then run.
-pub fn main() -> u8 {
-    provide {
-        std.sys.Host, std.os.Libc, std.os.ExitCleanup,
-        terminal.HostSys,
-    } {
-        run_main()
-    }
-}
+// The program entry lives in `exp/bmacs/term` (bmacsterm.main):
+// a package another member depends on cannot provide
+// `std.sys.Host` in a workspace check on 0.0.26, so the
+// binary is a leaf package over this core.

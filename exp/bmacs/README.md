@@ -6,11 +6,15 @@ kill ring, and Emacs-style undo grouping — on Blood's native
 UI stacks. Spec: qjcg/arcadia#39.
 
 This package (`exp/bmacs`) is the pure editor core plus the
-terminal frontend. Two sibling packages render the same core
-through the other Blood UI stacks:
+terminal frontend body (`run_main`). The binary entries are
+leaf packages nobody depends on (`exp/bmacs/term` for the
+terminal, `exp/bmacs/desktop` for the GUI): on Blood 0.0.26
+a package listed in another member's `deps` cannot provide
+`std.sys.Host` in a workspace check. Two sibling packages
+render the same core through the other Blood UI stacks:
 
-- `exp/bmacs-gui` — desktop GUI via `pkg/ui`.
-- `exp/bmacs-web` — browser/Wasm via `pkg/ui.web`.
+- `exp/bmacs/gui` — desktop GUI via `pkg/ui`.
+- `exp/bmacs/web` — browser/Wasm via `pkg/ui.web`.
 
 The core never touches the file system or a screen: frontends
 send it key chords and drain effects (`LoadFile`, `SaveFile`)
@@ -20,7 +24,7 @@ honest and makes the whole editor testable headlessly.
 ## Usage
 
 ```sh
-task build          # blood build -o bin/bmacs .
+task build          # blood build bmacsterm.main -o bin/bmacs
 ./bin/bmacs file1 file2
 ./bin/bmacs --print file1   # print first buffer, no UI
 ```

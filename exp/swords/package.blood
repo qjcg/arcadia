@@ -2,7 +2,7 @@
 /// puzzle model, software 3D renderer, input handling and HUD —
 /// is Blood code compiled to a zero-import Wasm cdylib over
 /// `pkg/ui.web` and driven by the vendored upstream browser
-/// host (the `exp/bmacs-web` pattern). The same package also
+/// host (the `exp/bmacs/web` pattern). The same package also
 /// builds a native binary with a CLI (`levels`, `scramble`,
 /// `check`) and a small static HTTP server (`serve`).
 Package {

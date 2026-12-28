@@ -1,0 +1,48 @@
+# https://taskfile.dev
+
+version: "3"
+
+vars:
+  BLOOD: '{{default "blood" .BLOOD_BIN}}'
+  BIN_DIR: bin
+  BIN: '{{.BIN_DIR}}/bmacs-gui'
+
+tasks:
+  default: [{ task: build }]
+
+  build:
+    desc: >-
+      Build the GUI binary with blood (needs system
+      wgpu-native v29 + pkg/ui dev deps — see the
+      bmacs-gui README)
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - '"{{.BLOOD}}" build bmacsdesktop.main -o {{.BIN}}'
+    generates:
+      - "{{.BIN}}"
+
+  test:
+    desc: Run the blood test suites
+    cmds:
+      - '"{{.BLOOD}}" test'
+
+  check:
+    desc: Type-check (and ownership-check) the workspace
+    cmds:
+      - '"{{.BLOOD}}" check'
+
+  lint:
+    desc: Lint the workspace
+    cmds:
+      - '"{{.BLOOD}}" lint'
+
+  run:
+    desc: Run the GUI editor (args after -- pass through)
+    deps: [build]
+    cmds:
+      - ./{{.BIN}} {{.CLI_ARGS}}
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - rm -rf {{.BIN_DIR}} ./.blood

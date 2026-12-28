@@ -1,5 +1,5 @@
 // Wasm export wrapper binding the Game to a ui.web Surface
-// (the exp/bmacs-web pattern): the browser host page opens
+// (the exp/bmacs/web pattern): the browser host page opens
 // a surface, steps it with pointer/key/wheel events and
 // reads back the projected draw buffers. All game logic,
 // rendering and input handling stay in Blood; the JS host

@@ -1,0 +1,141 @@
+/// `bmacsdesktop`: desktop binary entry for the `bmacsui`
+/// frontend: effect draining against the real file system
+/// and the `ui.app.run` wiring.
+namespace bmacsdesktop
+
+/// Reads a file's text; any failure reads as empty.
+priv fn read_file_text(path: str) -> str needs { std.sys.Fs } {
+    let r: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    match r {
+        .Some(s) => s,
+        .None => "",
+    }
+}
+
+/// Writes text atomically, creating parent directories.
+priv fn write_file_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let r: Option<bool> = try {
+        std.sys.Fs.make_dir_all(bmacs.parent_dir(path))?
+        std.sys.Fs.write_atomic(path, text)?
+        .Some(true)
+    } catch {
+        std.sys.IoError { .. } => .Some(false),
+    }
+    match r {
+        .Some(ok) => ok,
+        .None => false,
+    }
+}
+
+/// Executes queued core effects against the file system.
+priv fn drain_effects(mut e: bmacs.Editor) needs { std.sys.Fs } {
+    let fx: Vec<bmacs.Effect> = std.mem.take(mut e.effects)
+    let i: u64 = 0
+    while i < fx.len() {
+        match fx[i].clone() {
+            .LoadFile { buf, path } => {
+                let text: str = read_file_text(path)
+                bmacs.apply_loaded(mut e, buf, text)
+            }
+            .SaveFile { buf: _, path, text } => {
+                if !write_file_text(path, text) {
+                    bmacs.set_echo(mut e, "Write failed: ${path}")
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// The update half of the desktop GUI: focus wiring, core
+/// handling, effect draining, and quit.
+priv fn on_msg(
+    mut s: bmacsui.GuiState, move msg: bmacsui.Msg, mut cmds: ui.Cmds<bmacsui.Msg>,
+) needs { std.sys.Fs } {
+    let was_pointer: bool = msg is .PointerDown { .. } || msg is .FocusWin(_)
+    bmacsui.handle_msg(mut s, msg)
+    if was_pointer {
+        bmacsui.focus_leaf(mut cmds, s.e)
+    }
+    drain_effects(mut s.e)
+    if s.e.quit {
+        cmds.quit()
+    }
+}
+
+/// Writes `text` to stdout, reporting failure as exit code 1.
+priv fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
+    let r: Option<u8> = try {
+        std.sys.Stdio.write_out(text)?
+        .Some(0u8)
+    } catch {
+        std.sys.IoError { .. } => .Some(1u8),
+    }
+    match r {
+        .Some(c) => c,
+        .None => 1u8,
+    }
+}
+
+/// The program body: parse, open files, run the GUI window.
+priv fn run_main() -> u8
+needs {
+    ui.WindowHost, std.sys.Host, std.os.Libc, std.os.ExitCleanup,
+    std.sys.Fs, std.sys.Stdio,
+} {
+    let args: Vec<str> = std.os.args()
+    let cli: bmacs.Cli = match bmacs.parse_args(args) {
+        .Ok(c) => c,
+        .Err(msg) => {
+            std.sys.Stdio.eprintln(msg)
+            std.sys.Stdio.eprintln(bmacs.USAGE.clone())
+            return 2u8
+        }
+    }
+    if cli.help {
+        return write_stdout("${bmacs.USAGE}\n")
+    }
+    if cli.version {
+        return write_stdout("${bmacs.BANNER}\n")
+    }
+    let home: str = match std.sys.Env.var("HOME") {
+        .Some(h) => h,
+        .None => ".",
+    }
+    let e: bmacs.Editor = bmacs.new_editor(home)
+    let fi: u64 = 0
+    while fi < cli.files.len() {
+        let path: str = bmacs.expand_home(e, cli.files[fi].clone())
+        let idx: u64 = bmacs.open_path(mut e, path)
+        if fi == 0u64 {
+            e.windows[e.focused].buf = idx
+        }
+        fi += 1u64
+    }
+    drain_effects(mut e)
+    if cli.print {
+        let text: str =
+            bmacs.buffer_to_text(e.buffers[bmacs.cur_buf(e)].lines.clone())
+        return write_stdout(text)
+    }
+    let state: bmacsui.GuiState = bmacsui.GuiState { e: e }
+    ui.app.run(
+        "bmacs", 1000.0, 680.0, move state,
+        { s, mut v => bmacsui.draw_gui(s, mut v) },
+        { mut s, move msg, mut cmds => on_msg(mut s, msg, mut cmds) },
+    )
+}
+
+/// The program entry: wire the window host and sys layers.
+pub fn main() -> u8 {
+    provide {
+        ui.WindowHost, std.sys.Host, std.os.Libc, std.os.ExitCleanup,
+    } {
+        run_main()
+    }
+}

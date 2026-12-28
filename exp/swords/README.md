@@ -5,7 +5,7 @@ layers of a sword-bearing cube until every blade points to
 the crown. The whole game — puzzle model, software 3D
 renderer, input handling and HUD — is Blood code compiled
 to a zero-import Wasm cdylib over `pkg/ui.web` (the
-`exp/bmacs-web` pattern), drawn with `ui.canvas` triangles
+`exp/bmacs/web` pattern), drawn with `ui.canvas` triangles
 by a small software renderer. No JavaScript game code and
 no 3D library: the only JS is the vendored upstream
 `pkg/ui.web` browser host (plus the patches below) and a
@@ -93,7 +93,7 @@ headlessly through a real twist commit and orbit drag.
 ## Renderer patches
 
 `web/js/` is the vendored `pkg/ui.web` browser host (see
-`exp/bmacs-web` for its own patches). Upstream draws no
+`exp/bmacs/web` for its own patches). Upstream draws no
 canvas triangles in either renderer, so swords adds —
 marked `swords patch` in `web/js/render.js`:
 

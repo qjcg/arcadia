@@ -16,7 +16,7 @@ tasks:
       wgpu-native v29 + pkg/ui dev deps — see README)
     cmds:
       - mkdir -p {{.BIN_DIR}}
-      - '"{{.BLOOD}}" build bmacsui.main -o {{.BIN}}'
+      - '"{{.BLOOD}}" build bmacsdesktop.main -o {{.BIN}}'
     generates:
       - "{{.BIN}}"
 

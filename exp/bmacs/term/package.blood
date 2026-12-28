@@ -1,0 +1,17 @@
+/// `bmacsterm`: terminal binary entry for the `bmacs` core.
+/// Leaf package: wires the host layers and calls
+/// `bmacs.run_main`. Kept separate so the core package,
+/// which siblings depend on, carries no Host-providing
+/// `main` (a member in `deps` cannot provide
+/// `std.sys.Host` in a 0.0.26 workspace check).
+Package {
+    name: "bmacsterm"
+    version: "0.1.0"
+    src: "."
+    entry: "bmacsterm.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "bmacs", source: .Path { path: ".." }, caps: [.Env] },
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
+    ]
+}

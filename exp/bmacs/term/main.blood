@@ -1,0 +1,13 @@
+/// `bmacsterm`: terminal binary entry for the `bmacs` core.
+namespace bmacsterm
+
+/// The program entry: wire the host layers the terminal and
+/// file services need, then run.
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.os.Libc, std.os.ExitCleanup,
+        terminal.HostSys,
+    } {
+        bmacs.run_main()
+    }
+}

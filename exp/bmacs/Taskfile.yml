@@ -11,10 +11,10 @@ tasks:
   default: [{ task: build }]
 
   build:
-    desc: Build the terminal binary with blood
+    desc: Build the terminal binary with blood (leaf entry in exp/bmacs/term)
     cmds:
       - mkdir -p {{.BIN_DIR}}
-      - "{{.BLOOD}} build -o {{.BIN}} ."
+      - "{{.BLOOD}} build bmacsterm.main -o {{.BIN}}"
     generates:
       - "{{.BIN}}"
 
