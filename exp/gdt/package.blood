@@ -1,0 +1,12 @@
+/// `gdt`: renderer for "Gets Down Like That" with the
+/// `pkg/audio` Score DSL (tag v0.0.25): 78 BPM B-major loop,
+/// hybrid synth drums, warm sub bass, FM glass pads/stabs,
+/// mastered 24-bit stereo WAV. No Retake engine.
+Package {
+    name: "gdt"
+    version: "0.1.0"
+    src: "."
+    entry: "gdt.main"
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi {}
+}
