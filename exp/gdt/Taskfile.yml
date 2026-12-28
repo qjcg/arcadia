@@ -45,6 +45,11 @@ tasks:
     cmds:
       - "{{.BLOOD}} lint"
 
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - rm -rf {{.BIN_DIR}} .blood
+
   gate:
     desc: "Full finish gate: check, lint, test, build"
     deps: [check, lint, test, build]
