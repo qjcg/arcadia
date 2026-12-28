@@ -1,25 +1,65 @@
-/// `gdt`: "Gets Down Like That" (B-Legit, 1996) groove recreation
-/// rendered with `pkg/audio` 0.0.25 (`audio` 0.1.0, tag v0.0.25).
+/// `gdt`: full-length instrumental recreation of "Gets Down
+/// Like That" (B-Legit feat. A-1/Big Bone/D-Day, *The Hemp
+/// Museum*, 1996), rendered with `pkg/audio` 0.0.25 (`audio`
+/// 0.1.0, tag v0.0.25) — the reference master minus the rap.
 ///
-/// Measured from the reference master (see analysis notes): tempo
-/// exactly 78 BPM (bar = 3.0769 s, 16th = 192.3 ms), B-major 2-bar
-/// loop — Bar A: | EΔ7 (beats 1-2) B7 (3-4) |, Bar B: | Bsus (1-2)
-/// F#7 (3-4) |. Kick on step 0 + and-of-3 (10) (+13 on Bar A), snare
-/// on beats 2+4 (4, 12) with a ghost at 7, hats in 16ths, crash
-/// (OpenHat) on every 2-bar downbeat.
+/// Measured from the master: tempo exactly 78 BPM (bar =
+/// 3.0769 s, 16th = 192.3 ms) and a B-major two-bar loop —
+/// Bar A: | EΔ7 (beats 1-2) B7 (3-4) |, Bar B: | Bsus (1-2)
+/// F#7 (3-4) |. Kick on step 0 + and-of-3 (10) (+13 on odd
+/// bars), snare on beats 2+4 (4, 12) with a ghost at 7, hats
+/// in 16ths, crash (OpenHat) on every two-bar downbeat. The
+/// same loop carries verses and hooks; only the vocal differs.
 ///
-/// `pkg/audio` has no Snare pad: the snare is Rim (TactileRim body)
-/// + Clap (MicroClap snap) layered on the same steps. Bass notes
-/// are explicit MIDI via `bass_note_ns` (roots E1/B1/F#1, octave
-/// pops, the Bar-A B1-D2-C#2-B1-C2 walk). Pads are `glass_chord_ns`
+/// Form (100 bars, barlines from the master grid):
+///   intro 1-4 (sparse bars 1+3, builds in bars 2+4),
+///   verse 5-20, hook 21-28, verse 29-44, hook 45-52,
+///   verse 53-64, breakdown 65-68 (thinned groove),
+///   hook 69-76, verse 77-83, drum break 84 (no bass/stabs),
+///   final hook 85-92, outro 93-100 (groove under a fade).
+/// Total length is pinned to the reference frame count
+/// (14,777,936 frames @ 48 kHz = 307.87 s).
+///
+/// `pkg/audio` has no Snare pad: the snare is Rim (body) +
+/// Clap (snap) layered on the same steps. Bass notes are
+/// explicit MIDI via `bass_note_ns`. Pads are `glass_chord_ns`
 /// drone voicings per half-bar; stabs are `pluck_chord_ns`.
 ///
-/// Usage: `gdt [output.wav]` (default /tmp/gdt/gdt-loop.wav).
-/// Renders the 2-bar loop x4 (8 bars) as a proof groove.
+/// Usage: `gdt [output.wav] [stems]` (default output
+/// /tmp/gdt/gdt-full.wav); "stems" also writes per-voice WAVs.
 namespace gdt
 
 const BPM: f64 = 78.0
-const BARS: u32 = 8u32
+/// Reference length in 48 kHz frames (opus decode, exact).
+const TARGET_FRAMES: u64 = 14_777_936u64
+
+/// One drum hit at an exact timestamp.
+priv fn drum(
+    mut sc: audio.Score,
+    rack: audio.Rack,
+    at_ns: u64,
+    role: audio.PadRole,
+    vel: f32,
+) {
+    sc.drum_hit(audio.DrumSpec { rack, role, at_ns, vel, pitch_st: 0.0, pan: .None })
+}
+
+/// Layered snare substitute: Rim body + Clap snap together.
+priv fn snare_layer(mut sc: audio.Score, rack: audio.Rack, at_ns: u64, vel: f32) {
+    drum(mut sc, rack, at_ns, audio.PadRole.Rim, vel)
+    drum(mut sc, rack, at_ns, audio.PadRole.Clap, vel * 0.92)
+}
+
+/// Closed-hat accent ladder: beats loudest, off-16ths quietest.
+priv fn hat_vel(step: u32) -> f32 {
+    if step % 4u32 == 0u32 {
+        0.92
+    } else if step % 2u32 == 0u32 {
+        0.70
+    } else {
+        0.50
+    }
+}
 
 /// One explicit-MIDI bass note at `bar`/`step`, `dur_steps` long.
 priv fn bass_at(
@@ -51,13 +91,16 @@ priv fn stab_at(
     sc.pluck_chord_ns(rack, grid.bar_step_ns(bar, step), chord, vel, 6.0)
 }
 
-/// Builds the 8-bar proof-loop score (the 2-bar loop x4).
+/// Builds the full 100-bar instrumental score.
 priv fn build_score() -> audio.Score {
     let grid = audio.BeatGrid.new(BPM)
     let groove = audio.Groove.straight(BPM)
     let key = audio.Key.major(11u8)
-    let sc = audio.Score.new(groove, key, grid.bars_ns(BARS))
+    let dur_ns = audio.frame_to_ns(TARGET_FRAMES, 48000u32)
+    let sc = audio.Score.new(groove, key, dur_ns)
     sc.space(1.15, 10.0, 0.50, 0.95)
+    // Outro: full groove under a breath-out fade, bars 93-100.
+    sc.tail_fade(grid.bar_step_ns(93u32, 0u32))
 
     let kit = audio.Rack.braun_kit().tight(0.72).warm(0.55).punch(0.80).bright(0.60).room(0.35)
     let sub = audio.Rack.warm_analog_sub().tight(0.80).warm(0.70)
@@ -75,65 +118,150 @@ priv fn build_score() -> audio.Score {
     let ch_stab_fs = audio.Chord.from_intervals(54u8, 4i32, 7i32, 0i32, 3u8)
 
     let bar: u32 = 1u32
-    while bar <= BARS {
+    while bar <= 100u32 {
         let odd = (bar & 1u32) == 1u32
+        let is_intro = bar <= 4u32
+        let intro_build = is_intro && (bar == 2u32 || bar == 4u32)
+        let is_breakdown = bar >= 65u32 && bar <= 68u32
+        let is_drumbreak = bar == 84u32
+        // Quiet tail fill on the last Bar B of each 8-bar section.
+        let fill_end = bar == 20u32 || bar == 28u32 || bar == 44u32 ||
+            bar == 52u32 || bar == 64u32 || bar == 68u32 || bar == 76u32 ||
+            bar == 92u32
 
-        // Drums. Kick: step 0 + 10 (+13 on odd bars).
-        if odd {
-            sc.drums(kit, audio.PadRole.Kick, bar, bar, "x.........x..x..", "9.........9..8..")
-        } else {
-            sc.drums(kit, audio.PadRole.Kick, bar, bar, "x.........x.....", "9.........9.....")
+        // Drum velocity scale: breakdown thins out, sparse intro
+        // bars sit well under the groove.
+        let dscale: f32 = 1.0
+        if is_breakdown { dscale = 0.60 }
+        if is_intro && !intro_build { dscale = 0.40 }
+        if intro_build { dscale = 0.65 }
+        // Outro shaping on top of the tail fade (bars 93-96).
+        if bar == 93u32 { dscale = 0.85 }
+        if bar == 94u32 { dscale = 0.80 }
+        if bar == 95u32 { dscale = 0.70 }
+        if bar == 96u32 { dscale = 0.60 }
+
+        // --- Drums, scheduled hit by hit on the straight grid ---
+        let step: u32 = 0u32
+        while step < 16u32 {
+            let t = grid.bar_step_ns(bar, step)
+            // Hats: 16ths everywhere; quieter in intro/breakdown.
+            drum(mut sc, kit, t, audio.PadRole.ClosedHat, hat_vel(step) * dscale)
+            if is_intro {
+                if intro_build {
+                    if step == 10u32 { drum(mut sc, kit, t, audio.PadRole.Kick, 0.75) }
+                    if step == 14u32 { drum(mut sc, kit, t, audio.PadRole.Kick, 0.85) }
+                    if step >= 10u32 {
+                        let rv = 0.30 + (step - 10u32).to_f32() * 0.11
+                        snare_layer(mut sc, kit, t, rv)
+                    }
+                } else {
+                    // Sparse intro: downbeat kick, eighth-note rim ticks.
+                    if step == 0u32 { drum(mut sc, kit, t, audio.PadRole.Kick, 0.70) }
+                    if step > 0u32 && step % 2u32 == 0u32 {
+                        drum(mut sc, kit, t, audio.PadRole.Rim, 0.30)
+                    }
+                }
+            } else if is_drumbreak {
+                if step == 0u32 { drum(mut sc, kit, t, audio.PadRole.Kick, 0.95) }
+                if step == 10u32 { drum(mut sc, kit, t, audio.PadRole.Kick, 0.70) }
+                if step == 4u32 || step == 12u32 { snare_layer(mut sc, kit, t, 0.95) }
+                if step == 5u32 { snare_layer(mut sc, kit, t, 0.50) }
+                if step == 7u32 { snare_layer(mut sc, kit, t, 0.38) }
+            } else {
+                if step == 0u32 { drum(mut sc, kit, t, audio.PadRole.Kick, 0.95 * dscale) }
+                if step == 10u32 { drum(mut sc, kit, t, audio.PadRole.Kick, 0.90 * dscale) }
+                if odd && step == 13u32 {
+                    drum(mut sc, kit, t, audio.PadRole.Kick, 0.80 * dscale)
+                }
+                if step == 4u32 || step == 12u32 {
+                    snare_layer(mut sc, kit, t, 0.95 * dscale)
+                }
+                if step == 7u32 { snare_layer(mut sc, kit, t, 0.38 * dscale) }
+                if fill_end && step == 14u32 { snare_layer(mut sc, kit, t, 0.55) }
+                if fill_end && step == 15u32 { snare_layer(mut sc, kit, t, 0.78) }
+            }
+            step += 1u32
         }
-        // Snare substitute: Rim body + Clap snap on 4/12, ghost on 7.
-        sc.drums(kit, audio.PadRole.Rim, bar, bar, "....x..x....x...", "....8..3....8...")
-        sc.drums(kit, audio.PadRole.Clap, bar, bar, "....x..x....x...", "....7..3....8...")
-        // Hats: straight 16ths, accents on the beats.
-        sc.drums(kit, audio.PadRole.ClosedHat, bar, bar, "xxxxxxxxxxxxxxxx", "9656965696569656")
-        // Crash on the 2-bar downbeat: brightest hat, full hit.
-        if odd {
+        // Crash on each two-bar downbeat (groove sections only).
+        if odd && !is_intro {
             sc.cue_ns(kit, audio.PadRole.OpenHat, grid.bar_step_ns(bar, 0u32), -1.0, 2.0, 0.20)
         }
 
-        if odd {
+        // --- Bass, pads, stabs ---
+        let bscale: f32 = 1.0
+        if is_breakdown { bscale = 0.75 }
+        if bar == 93u32 { bscale = 0.85 }
+        if bar == 94u32 { bscale = 0.80 }
+        if bar == 95u32 { bscale = 0.70 }
+        if bar == 96u32 { bscale = 0.60 }
+        if is_drumbreak {
+            // Drum break: no bass, no stabs; one soft pad chord.
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, 0.38, 55.0, 3.5, 8.0, 20.0)
+        } else if is_intro {
+            if odd {
+                bass_at(mut sc, sub, grid, bar, 0u32, 8u64, 28.0, 0.55, 6.0)
+            } else {
+                bass_at(mut sc, sub, grid, bar, 0u32, 4u64, 35.0, 0.55, 6.0)
+                bass_at(mut sc, sub, grid, bar, 8u32, 4u64, 30.0, 0.52, 8.0)
+            }
+            if odd {
+                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_emaj7, 0.34, 55.0, 3.5, 8.0, 20.0)
+                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_b7, 0.34, 55.0, 3.5, 8.0, 20.0)
+                stab_at(mut sc, keys, grid, bar, 0u32, ch_stab_a, 0.55)
+                stab_at(mut sc, keys, grid, bar, 4u32, ch_stab_a, 0.46)
+                stab_at(mut sc, keys, grid, bar, 12u32, ch_stab_b7, 0.50)
+            } else {
+                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, 0.34, 55.0, 3.5, 8.0, 20.0)
+                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_fs7, 0.34, 55.0, 3.5, 8.0, 20.0)
+                stab_at(mut sc, keys, grid, bar, 4u32, ch_bsus, 0.48)
+                stab_at(mut sc, keys, grid, bar, 10u32, ch_stab_fs, 0.46)
+                stab_at(mut sc, keys, grid, bar, 11u32, ch_stab_fs, 0.37)
+                stab_at(mut sc, keys, grid, bar, 13u32, ch_stab_fs, 0.44)
+                stab_at(mut sc, keys, grid, bar, 15u32, ch_stab_fs, 0.40)
+            }
+        } else if odd {
             // Bar A bass: E1 sustain, E2 pop, B1-D2-C#2-B1 walk,
             // C2, F#1, C#2 pickup into Bar B.
-            bass_at(mut sc, sub, grid, bar, 0u32, 3u64, 28.0, 0.92, 6.0)
-            bass_at(mut sc, sub, grid, bar, 4u32, 1u64, 40.0, 0.74, 0.0)
-            bass_at(mut sc, sub, grid, bar, 8u32, 1u64, 35.0, 0.88, 10.0)
-            bass_at(mut sc, sub, grid, bar, 9u32, 1u64, 38.0, 0.68, 14.0)
-            bass_at(mut sc, sub, grid, bar, 10u32, 1u64, 37.0, 0.68, 14.0)
-            bass_at(mut sc, sub, grid, bar, 11u32, 1u64, 35.0, 0.78, 14.0)
-            bass_at(mut sc, sub, grid, bar, 12u32, 1u64, 36.0, 0.70, 12.0)
-            bass_at(mut sc, sub, grid, bar, 14u32, 1u64, 30.0, 0.76, 10.0)
-            bass_at(mut sc, sub, grid, bar, 15u32, 1u64, 37.0, 0.62, 16.0)
+            bass_at(mut sc, sub, grid, bar, 0u32, 3u64, 28.0, 0.92 * bscale, 6.0)
+            bass_at(mut sc, sub, grid, bar, 4u32, 1u64, 40.0, 0.74 * bscale, 0.0)
+            bass_at(mut sc, sub, grid, bar, 8u32, 1u64, 35.0, 0.88 * bscale, 10.0)
+            bass_at(mut sc, sub, grid, bar, 9u32, 1u64, 38.0, 0.68 * bscale, 14.0)
+            bass_at(mut sc, sub, grid, bar, 10u32, 1u64, 37.0, 0.68 * bscale, 14.0)
+            bass_at(mut sc, sub, grid, bar, 11u32, 1u64, 35.0, 0.78 * bscale, 14.0)
+            bass_at(mut sc, sub, grid, bar, 12u32, 1u64, 36.0, 0.70 * bscale, 12.0)
+            bass_at(mut sc, sub, grid, bar, 14u32, 1u64, 30.0, 0.76 * bscale, 10.0)
+            bass_at(mut sc, sub, grid, bar, 15u32, 1u64, 37.0, 0.62 * bscale, 16.0)
             // Bar A pads: EΔ7 then B7, half-bar drones.
-            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_emaj7, 0.40, 55.0, 3.5, 8.0, 20.0)
-            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_b7, 0.40, 55.0, 3.5, 8.0, 20.0)
+            let pv = 0.40 * bscale
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_emaj7, pv, 55.0, 3.5, 8.0, 20.0)
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_b7, pv, 55.0, 3.5, 8.0, 20.0)
             // Bar A stabs: downbeat + beat 2 (A# voicing), beat 4 (B7).
-            stab_at(mut sc, keys, grid, bar, 0u32, ch_stab_a, 0.50)
-            stab_at(mut sc, keys, grid, bar, 4u32, ch_stab_a, 0.42)
-            stab_at(mut sc, keys, grid, bar, 12u32, ch_stab_b7, 0.46)
+            stab_at(mut sc, keys, grid, bar, 0u32, ch_stab_a, 0.50 * bscale)
+            stab_at(mut sc, keys, grid, bar, 4u32, ch_stab_a, 0.42 * bscale)
+            stab_at(mut sc, keys, grid, bar, 12u32, ch_stab_b7, 0.46 * bscale)
         } else {
             // Bar B bass: B1 pedal with F#1 alternation, B2 pops,
             // F# pedal on beats 3-4, C#2 pickup.
-            bass_at(mut sc, sub, grid, bar, 0u32, 2u64, 35.0, 0.92, 6.0)
-            bass_at(mut sc, sub, grid, bar, 2u32, 1u64, 30.0, 0.80, 10.0)
-            bass_at(mut sc, sub, grid, bar, 4u32, 1u64, 47.0, 0.76, 0.0)
-            bass_at(mut sc, sub, grid, bar, 6u32, 1u64, 30.0, 0.74, 10.0)
-            bass_at(mut sc, sub, grid, bar, 8u32, 2u64, 30.0, 0.86, 6.0)
-            bass_at(mut sc, sub, grid, bar, 10u32, 1u64, 47.0, 0.70, 0.0)
-            bass_at(mut sc, sub, grid, bar, 12u32, 1u64, 30.0, 0.82, 8.0)
-            bass_at(mut sc, sub, grid, bar, 14u32, 1u64, 30.0, 0.68, 10.0)
-            bass_at(mut sc, sub, grid, bar, 15u32, 1u64, 37.0, 0.62, 16.0)
+            bass_at(mut sc, sub, grid, bar, 0u32, 2u64, 35.0, 0.92 * bscale, 6.0)
+            bass_at(mut sc, sub, grid, bar, 2u32, 1u64, 30.0, 0.80 * bscale, 10.0)
+            bass_at(mut sc, sub, grid, bar, 4u32, 1u64, 47.0, 0.76 * bscale, 0.0)
+            bass_at(mut sc, sub, grid, bar, 6u32, 1u64, 30.0, 0.74 * bscale, 10.0)
+            bass_at(mut sc, sub, grid, bar, 8u32, 2u64, 30.0, 0.86 * bscale, 6.0)
+            bass_at(mut sc, sub, grid, bar, 10u32, 1u64, 47.0, 0.70 * bscale, 0.0)
+            bass_at(mut sc, sub, grid, bar, 12u32, 1u64, 30.0, 0.82 * bscale, 8.0)
+            bass_at(mut sc, sub, grid, bar, 14u32, 1u64, 30.0, 0.68 * bscale, 10.0)
+            bass_at(mut sc, sub, grid, bar, 15u32, 1u64, 37.0, 0.62 * bscale, 16.0)
             // Bar B pads: Bsus then F#7, half-bar drones.
-            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, 0.40, 55.0, 3.5, 8.0, 20.0)
-            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_fs7, 0.40, 55.0, 3.5, 8.0, 20.0)
+            let pv = 0.40 * bscale
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, pv, 55.0, 3.5, 8.0, 20.0)
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_fs7, pv, 55.0, 3.5, 8.0, 20.0)
             // Bar B stabs: beat 2 (Bsus), and-of-3 pair + 13 + pickup (F#7).
-            stab_at(mut sc, keys, grid, bar, 4u32, ch_bsus, 0.44)
-            stab_at(mut sc, keys, grid, bar, 10u32, ch_stab_fs, 0.42)
-            stab_at(mut sc, keys, grid, bar, 11u32, ch_stab_fs, 0.34)
-            stab_at(mut sc, keys, grid, bar, 13u32, ch_stab_fs, 0.40)
-            stab_at(mut sc, keys, grid, bar, 15u32, ch_stab_fs, 0.36)
+            stab_at(mut sc, keys, grid, bar, 4u32, ch_bsus, 0.44 * bscale)
+            stab_at(mut sc, keys, grid, bar, 10u32, ch_stab_fs, 0.42 * bscale)
+            stab_at(mut sc, keys, grid, bar, 11u32, ch_stab_fs, 0.34 * bscale)
+            stab_at(mut sc, keys, grid, bar, 13u32, ch_stab_fs, 0.40 * bscale)
+            stab_at(mut sc, keys, grid, bar, 15u32, ch_stab_fs, 0.36 * bscale)
         }
 
         bar += 1u32
@@ -141,14 +269,14 @@ priv fn build_score() -> audio.Score {
     sc
 }
 
-/// Renders the proof-loop score to WAV at the path in argv[1]
-/// (default /tmp/gdt/gdt-loop.wav); argv[2] "stems" also writes stems.
+/// Renders the full instrumental to WAV at the path in argv[1]
+/// (default /tmp/gdt/gdt-full.wav); argv[2] "stems" also writes stems.
 priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { audio.Error } {
     let args = std.os.args()
     let path: str = if args.len() > 0u64 {
         args[0].clone()
     } else {
-        "/tmp/gdt/gdt-loop.wav"
+        "/tmp/gdt/gdt-full.wav"
     }
     let sc = build_score()
     let held = sc.render_wav(audio.KitBank.empty(), path)?

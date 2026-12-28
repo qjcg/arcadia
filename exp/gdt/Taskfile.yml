@@ -19,15 +19,15 @@ tasks:
       - "{{.BIN}}"
 
   render:
-    desc: Render the 8-bar proof groove (plus stems) to WAV
+    desc: Render the full-length instrumental (plus stems) to WAV
     deps: [build]
     cmds:
-      - ./{{.BIN}} {{default "bin/gdt-loop.wav" .OUT}} stems
+      - ./{{.BIN}} {{default "bin/gdt-full.wav" .OUT}} stems
 
   test:
-    desc: Run the blood test suites
+    desc: Run the blood test suites (release mode, full-length bounce)
     cmds:
-      - "{{.BLOOD}} test"
+      - "{{.BLOOD}} test --release --timeout=120 ."
 
   check:
     desc: Type-check (and ownership-check) the package
