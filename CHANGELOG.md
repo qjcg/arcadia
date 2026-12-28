@@ -5,10 +5,64 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.68.0] - 2026-12-28
+
+### Added
+- 19ea5a9 - add pinned bloodgates install and gate tasks
+- 7ca4eef - sort fidelity — -k keys, -t, -o, -h, -M
+- a6b7190 - ls fidelity — -F classify, -t/-S/-r sorting
+- e619d14 - find fidelity — -exec, -perm, -mtime, operators, -print0
+- 81ca7e7 - grep fidelity — -r/-R, -o, -m, -w/-x, context, -e/-f, -l/-L, -H/-h, -s
+- b22136d - spawn benches comparing bloodbox vs BusyBox cat
+- c6f3576 - vanilla blood bench suite over pure helpers
+
+### Changed
+- d9f0e17 - Add `gate:blood` task
+- 2c6e1ed - split logo generator color parsing and run
+- 561c6c1 - split CLI parsing into flag handlers
+- 4fcc842 - split module dispatch into per-module helpers
+- 46edb4c - split sysinfo gathering and version scanning
+- 0bd7632 - split os-release and cpuinfo parsers into helpers
+- 19569b2 - table-drive config names, split comment stripping
+- 6ef0231 - document external bloodgates gate
+- d3cfa9d - add advisory bloodgates workflow
+- 778210f - record post-refactor bench baseline
+- 15cef08 - zero-copy line ranges and table-driven CRCs
+- 0b3205f - record profile --against duel baseline vs BusyBox
+- dbbd7ca - bench task depends on build for spawn benches
+- 2b4c917 - drop needless clones flagged by gate lint
+- ea8140d - align BENCHMARKS.md caveats with blood guide perf
+- 0bf5eda - add BENCHMARKS.md for the blood bench suite
+
+### Fixed
+- 3126dcc - drop needless clone in json_command
+- 018ce91 - drop needless clones in render helpers
+- 15394e5 - drop needless clones in probe helpers
+- 8bf5965 - drop needless clones in os/cpuinfo helpers
+- f525ba4 - drop needless clones in flag dispatch
+- c42727e - inline gpu pci product lookup
+- f730140 - pass braced flag to append_unseen
+- a793721 - take de-wm window manager by move
+- 2b75da7 - move parsed colors, declare Fs needs
+- db2b243 - clone values pushed by value helpers
+- 63df708 - take de-wm pretty name by move
+- 0c901d0 - take os-release values by move, mut cpuinfo bounds
+- 824fc1d - clone forwarded flag errors, drop unused arg
+- 6850100 - take lossy_string byte buffer by move
+- 92fc1cf - base64 wrapper test uses truncated input
+- edd0164 - align base64 -d and split with BusyBox 1.36.1
+- 14890aa - sort keyspec test unwraps via Eq, not ?
+- 13ace95 - align find -exec/-newer and sort -b with BusyBox 1.36.1
+- 2e1a415 - ls operand test paths, drop needless clones
+- 2c91966 - correct grep -Fo test expectation, clear lint
+- a37275d - find_all_bytes returns buf, not Vec
+- 0d306b5 - remove spawn benches — harness refuses provides in bench bodies
+- e11dab6 - provide live service layers in spawn benches
+
 ## [v0.67.0] - 2026-12-27
 
 ### Added
-- 975a4d8 - head/tail multi-file headers, tail +N offsets, byte suffixes
+- 975a4d85 - head/tail multi-file headers, tail +N offsets, byte suffixes
 
 ## [v0.66.0] - 2026-12-27
 
