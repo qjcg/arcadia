@@ -38,12 +38,12 @@ tasks:
   check:
     desc: Type-check (and ownership-check) the package
     cmds:
-      - "{{.BLOOD}} check"
+      - "{{.BLOOD}} check ."
 
   lint:
     desc: Lint the package
     cmds:
-      - "{{.BLOOD}} lint"
+      - "{{.BLOOD}} lint ."
 
   clean:
     desc: Clean build artifacts
