@@ -1,7 +1,7 @@
 /// `gdt`: full-length instrumental recreation of "Gets Down
 /// Like That" (B-Legit feat. A-1/Big Bone/D-Day, *The Hemp
-/// Museum*, 1996), rendered with `pkg/audio` 0.0.25 (`audio`
-/// 0.1.0, tag v0.0.25) — the reference master minus the rap.
+/// Museum*, 1996), rendered with `pkg/audio` 0.0.26 (`audio`
+/// 0.1.0, tag v0.0.26) — the reference master minus the rap.
 ///
 /// Measured from the master: tempo exactly 78 BPM (bar =
 /// 3.0769 s, 16th = 192.3 ms) and a B-major two-bar loop —
@@ -343,7 +343,7 @@ priv fn build_score_full() -> audio.Score {
 
 /// Renders the full instrumental to WAV at the path in argv[1]
 /// (default /tmp/gdt/gdt-full.wav); argv[2] "stems" also writes stems.
-priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { audio.Error } {
+priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { audio.Error, std.sys.IoError } {
     let args = std.os.args()
     let path: str = if args.len() > 0u64 {
         args[0].clone()
@@ -351,8 +351,9 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { aud
         "/tmp/gdt/gdt-full.wav"
     }
     let sc = build_score_full()
-    let held = sc.render_wav(audio.KitBank.empty(), path)?
+    let held = sc.bounce(audio.KitBank.empty())
     let frames = held.frames()
+    std.sys.Fs.write(path, audio.encode_wav_i24(held)?)?
     std.sys.Stdio.eprintln("gdt: wrote ${path} (${frames} frames)")
 
     // Optional second argument "stems": also write per-voice stems
@@ -365,7 +366,7 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { aud
             p.push(".")
             p.push(nm)
             p.push(".wav")
-            audio.write_wav_i16(p, stem.audio)?
+            std.sys.Fs.write(p, audio.encode_wav_i16(stem.audio)?)?
             std.sys.Stdio.eprintln("gdt: stem ${nm} -> ${p}")
         }
     }
@@ -376,8 +377,12 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { aud
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         try { run()? } catch {
-            e => {
-                std.sys.Stdio.eprintln("gdt: render failed: ${e}")
+            audio.Error { detail, .. } => {
+                std.sys.Stdio.eprintln("gdt: render failed: ${detail}")
+                1u8
+            }
+            std.sys.IoError { kind, path: p } => {
+                std.sys.Stdio.eprintln("gdt: write failed: $p: ${std.sys.IoKind.message(kind)}")
                 1u8
             }
         }

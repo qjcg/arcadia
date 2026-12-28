@@ -4,7 +4,7 @@ Full-length instrumental recreation of "Gets Down Like
 That" (B-Legit feat. A-1/Big Bone/D-Day, *The Hemp Museum*,
 1996): the reference master minus the rap, rendered in
 pure Blood with the first-party `pkg/audio` Score DSL at
-tag v0.0.25 (toolchain 0.0.25). No Retake engine, no
+tag v0.0.26 (toolchain 0.0.26). No Retake engine, no
 samples: hybrid synth drums, Reese synth bass, FM glass
 pads/stabs, and a sustained FM lead synth bounce to a
 mastered 24-bit stereo WAV.
@@ -12,7 +12,7 @@ mastered 24-bit stereo WAV.
 Measured from the master: tempo exactly 78 BPM (bar =
 3.0769 s) and a B-major two-bar loop — Bar A plays EΔ7
 into B7, Bar B plays Bsus into F#7. Kick hits step 1 and
-the and-of-3, snare (Rim + Clap layered; 0.0.25 has no
+the and-of-3, snare (Rim + Clap layered; 0.0.26 has no
 Snare pad) hits beats 2 and 4 with a ghost, hats run in
 16ths, and an open hat crashes each two-bar downbeat.
 
@@ -38,12 +38,13 @@ task render:opus      # same, plus bin/gdt-full.opus (160k)
 
 - `main.blood` — score construction and WAV bounce
 - `main_tests.blood` — exact-length / finite / peak guard
-- `package.blood` — pins the `audio` dependency (`.Fs` cap)
-- `package.lock` — locked to `refs/tags/v0.0.25`
+- `package.blood` — pins the `audio` dependency (no caps);
+  locks via the workspace `package.lock` at the repo root,
+  pinned to `refs/tags/v0.0.26`
 
 Link references
 
 - [pkg/audio README][audio-readme]
 
 [audio-readme]:
-  https://github.com/anomalyco/blood/blob/v0.0.25/pkg/audio/README.md
+  https://github.com/anomalyco/blood/blob/v0.0.26/pkg/audio/README.md
