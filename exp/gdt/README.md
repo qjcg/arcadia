@@ -28,6 +28,7 @@ bar 93. Total length matches the reference exactly:
 ```sh
 task build            # blood build -o bin/gdt .
 task render           # writes bin/gdt-full.wav + stems
+task render:opus      # same, plus bin/gdt-full.opus (160k)
 ./bin/gdt out.wav     # full instrumental only
 ./bin/gdt out.wav stems
 ```

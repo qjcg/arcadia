@@ -24,6 +24,12 @@ tasks:
     cmds:
       - ./{{.BIN}} {{default "bin/gdt-full.wav" .OUT}} stems
 
+  render:opus:
+    desc: Render to WAV (see render) and encode Opus audio
+    deps: [render]
+    cmds:
+      - ffmpeg -y -i {{default "bin/gdt-full.wav" .OUT}} -c:a libopus -b:a 160k -application audio {{default "bin/gdt-full.opus" .OPUS}}
+
   test:
     desc: Run the blood test suites (release mode, full-length bounce)
     cmds:
