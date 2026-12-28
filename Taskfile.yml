@@ -373,3 +373,15 @@ tasks:
             gh release create "$tag" --generate-notes
           fi
         done
+
+  gate:blood:
+    desc: 'Full finish gate: check, lint, test, build'
+    cmds:
+      - blood check
+      - blood lint
+      - blood test
+      - for:
+          - ./exp/bfetch
+          - ./exp/bloodbox
+          - ./exp/bmacs
+        cmd: blood build {{.ITEM}} -o bin/
