@@ -5,8 +5,9 @@ That" (B-Legit feat. A-1/Big Bone/D-Day, *The Hemp Museum*,
 1996): the reference master minus the rap, rendered in
 pure Blood with the first-party `pkg/audio` Score DSL at
 tag v0.0.25 (toolchain 0.0.25). No Retake engine, no
-samples: hybrid synth drums, warm analog sub bass, and FM
-glass pads/stabs bounce to a mastered 24-bit stereo WAV.
+samples: hybrid synth drums, Reese synth bass, FM glass
+pads/stabs, and a sustained FM lead synth bounce to a
+mastered 24-bit stereo WAV.
 
 Measured from the master: tempo exactly 78 BPM (bar =
 3.0769 s) and a B-major two-bar loop — Bar A plays EΔ7

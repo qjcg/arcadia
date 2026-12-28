@@ -21,9 +21,13 @@
 /// (14,777,936 frames @ 48 kHz = 307.87 s).
 ///
 /// `pkg/audio` has no Snare pad: the snare is Rim (body) +
-/// Clap (snap) layered on the same steps. Bass notes are
-/// explicit MIDI via `bass_note_ns`. Pads are `glass_chord_ns`
-/// drone voicings per half-bar; stabs are `pluck_chord_ns`.
+/// Clap (snap) layered on the same steps. The bass synth is
+/// Reese (detuned saws + sub) on explicit MIDI notes — the
+/// driving low synth of the original, not a plain sub. The
+/// lead synth plays sustained FM long tones per half-bar
+/// (F5 → D#5 | D#5 → B4 across the loop, from the measured
+/// contour) plus bright arp pings at fill tails. Pads are
+/// `glass_chord_ns` drones; stabs are `pluck_chord_ns`.
 ///
 /// Usage: `gdt [output.wav] [stems]` (default output
 /// /tmp/gdt/gdt-full.wav); "stems" also writes per-voice WAVs.
@@ -61,7 +65,9 @@ priv fn hat_vel(step: u32) -> f32 {
     }
 }
 
-/// One explicit-MIDI bass note at `bar`/`step`, `dur_steps` long.
+/// One synth-bass note (Reese: detuned saw pair + sub through a
+/// resonant ladder) at `bar`/`step`, `dur_steps` long. This is
+/// the driving bass synth of the original, not a plain sub.
 priv fn bass_at(
     mut sc: audio.Score,
     rack: audio.Rack,
@@ -75,7 +81,45 @@ priv fn bass_at(
 ) {
     let at_ns = grid.bar_step_ns(bar, step)
     let dur_ns = grid.step_ns() * dur_steps
-    sc.bass_note_ns(rack, at_ns, dur_ns, midi, vel, glide_ms)
+    let tone = audio.ReeseTone {
+        cutoff_hz: 850.0
+        resonance: 0.45
+        grit: 0.40
+        warm: 0.55
+        detune_cents: 16.0
+        reese_mix: 0.62
+        sub_mix: 0.85
+        env_amt: 1.35
+    }
+    sc.reese_note(audio.ReeseSpec { rack, at_ns, dur_ns, midi, vel, glide_ms, tone })
+}
+
+/// One sustained lead-synth long tone (FM glass drone, slow
+/// bloom, stretched decay) at an exact timestamp.
+priv fn lead_tone(mut sc: audio.Score, rack: audio.Rack, at_ns: u64, midi: f32, vel: f32) {
+    sc.glass(audio.GlassSpec {
+        rack
+        at_ns
+        midi
+        vel
+        pan: 0.0
+        attack_ms: 70.0
+        decay_mul: 10.0
+        detune_cents: 6.0
+    })
+}
+
+/// One short bright lead arp ping at a fill tail.
+priv fn lead_ping(mut sc: audio.Score, rack: audio.Rack, at_ns: u64, midi: f32, vel: f32) {
+    sc.glass(audio.GlassSpec {
+        rack
+        at_ns
+        midi
+        vel
+        pan: 0.10
+        attack_ms: 4.0
+        decay_mul: 2.5
+    })
 }
 
 /// One FM-pluck chord stab at `bar`/`step`.
@@ -195,9 +239,11 @@ priv fn build_score(last_bar: u32, dur_ns: u64) -> audio.Score {
         if bar == 94u32 { bscale = 0.80 }
         if bar == 95u32 { bscale = 0.70 }
         if bar == 96u32 { bscale = 0.60 }
+        let lscale: f32 = 1.0
+        if is_breakdown { lscale = 0.85 }
         if is_drumbreak {
             // Drum break: no bass, no stabs; one soft pad chord.
-            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, 0.38, 55.0, 3.5, 8.0, 20.0)
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, 0.38, 55.0, 6.0, 8.0, 20.0)
         } else if is_intro {
             if odd {
                 bass_at(mut sc, sub, grid, bar, 0u32, 8u64, 28.0, 0.55, 6.0)
@@ -206,62 +252,83 @@ priv fn build_score(last_bar: u32, dur_ns: u64) -> audio.Score {
                 bass_at(mut sc, sub, grid, bar, 8u32, 4u64, 30.0, 0.52, 8.0)
             }
             if odd {
-                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_emaj7, 0.34, 55.0, 3.5, 8.0, 20.0)
-                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_b7, 0.34, 55.0, 3.5, 8.0, 20.0)
+                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_emaj7, 0.34, 55.0, 6.0, 8.0, 20.0)
+                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_b7, 0.34, 55.0, 6.0, 8.0, 20.0)
                 stab_at(mut sc, keys, grid, bar, 0u32, ch_stab_a, 0.55)
                 stab_at(mut sc, keys, grid, bar, 4u32, ch_stab_a, 0.46)
                 stab_at(mut sc, keys, grid, bar, 12u32, ch_stab_b7, 0.50)
+                // Lead synth long tones: F5, then D#5.
+                lead_tone(mut sc, keys, grid.bar_step_ns(bar, 0u32), 77.0, 0.26)
+                lead_tone(mut sc, keys, grid.bar_step_ns(bar, 8u32), 75.0, 0.24)
             } else {
-                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, 0.34, 55.0, 3.5, 8.0, 20.0)
-                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_fs7, 0.34, 55.0, 3.5, 8.0, 20.0)
+                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, 0.34, 55.0, 6.0, 8.0, 20.0)
+                sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_fs7, 0.34, 55.0, 6.0, 8.0, 20.0)
                 stab_at(mut sc, keys, grid, bar, 4u32, ch_bsus, 0.48)
                 stab_at(mut sc, keys, grid, bar, 10u32, ch_stab_fs, 0.46)
                 stab_at(mut sc, keys, grid, bar, 11u32, ch_stab_fs, 0.37)
                 stab_at(mut sc, keys, grid, bar, 13u32, ch_stab_fs, 0.44)
                 stab_at(mut sc, keys, grid, bar, 15u32, ch_stab_fs, 0.40)
+                // Lead synth long tones: D#5, then B4.
+                lead_tone(mut sc, keys, grid.bar_step_ns(bar, 0u32), 75.0, 0.24)
+                lead_tone(mut sc, keys, grid.bar_step_ns(bar, 8u32), 71.0, 0.23)
             }
         } else if odd {
             // Bar A bass: E1 sustain, E2 pop, B1-D2-C#2-B1 walk,
             // C2, F#1, C#2 pickup into Bar B.
             bass_at(mut sc, sub, grid, bar, 0u32, 3u64, 28.0, 0.92 * bscale, 6.0)
+            bass_at(mut sc, sub, grid, bar, 3u32, 1u64, 28.0, 0.52 * bscale, 8.0)
             bass_at(mut sc, sub, grid, bar, 4u32, 1u64, 40.0, 0.74 * bscale, 0.0)
+            bass_at(mut sc, sub, grid, bar, 6u32, 1u64, 28.0, 0.46 * bscale, 8.0)
             bass_at(mut sc, sub, grid, bar, 8u32, 1u64, 35.0, 0.88 * bscale, 10.0)
             bass_at(mut sc, sub, grid, bar, 9u32, 1u64, 38.0, 0.68 * bscale, 14.0)
             bass_at(mut sc, sub, grid, bar, 10u32, 1u64, 37.0, 0.68 * bscale, 14.0)
-            bass_at(mut sc, sub, grid, bar, 11u32, 1u64, 35.0, 0.78 * bscale, 14.0)
-            bass_at(mut sc, sub, grid, bar, 12u32, 1u64, 36.0, 0.70 * bscale, 12.0)
+            bass_at(mut sc, sub, grid, bar, 11u32, 2u64, 36.0, 0.74 * bscale, 12.0)
             bass_at(mut sc, sub, grid, bar, 14u32, 1u64, 30.0, 0.76 * bscale, 10.0)
             bass_at(mut sc, sub, grid, bar, 15u32, 1u64, 37.0, 0.62 * bscale, 16.0)
             // Bar A pads: EΔ7 then B7, half-bar drones.
             let pv = 0.40 * bscale
-            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_emaj7, pv, 55.0, 3.5, 8.0, 20.0)
-            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_b7, pv, 55.0, 3.5, 8.0, 20.0)
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_emaj7, pv, 55.0, 6.0, 8.0, 20.0)
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_b7, pv, 55.0, 6.0, 8.0, 20.0)
             // Bar A stabs: downbeat + beat 2 (A# voicing), beat 4 (B7).
             stab_at(mut sc, keys, grid, bar, 0u32, ch_stab_a, 0.50 * bscale)
             stab_at(mut sc, keys, grid, bar, 4u32, ch_stab_a, 0.42 * bscale)
             stab_at(mut sc, keys, grid, bar, 12u32, ch_stab_b7, 0.46 * bscale)
+            // Lead synth long tones: F5 over EΔ7, D#5 over B7.
+            lead_tone(mut sc, keys, grid.bar_step_ns(bar, 0u32), 77.0, 0.30 * lscale)
+            lead_tone(mut sc, keys, grid.bar_step_ns(bar, 8u32), 75.0, 0.28 * lscale)
         } else {
             // Bar B bass: B1 pedal with F#1 alternation, B2 pops,
             // F# pedal on beats 3-4, C#2 pickup.
             bass_at(mut sc, sub, grid, bar, 0u32, 2u64, 35.0, 0.92 * bscale, 6.0)
-            bass_at(mut sc, sub, grid, bar, 2u32, 1u64, 30.0, 0.80 * bscale, 10.0)
+            bass_at(mut sc, sub, grid, bar, 2u32, 2u64, 30.0, 0.85 * bscale, 10.0)
             bass_at(mut sc, sub, grid, bar, 4u32, 1u64, 47.0, 0.76 * bscale, 0.0)
-            bass_at(mut sc, sub, grid, bar, 6u32, 1u64, 30.0, 0.74 * bscale, 10.0)
+            bass_at(mut sc, sub, grid, bar, 5u32, 1u64, 35.0, 0.52 * bscale, 10.0)
+            bass_at(mut sc, sub, grid, bar, 6u32, 1u64, 30.0, 0.62 * bscale, 10.0)
             bass_at(mut sc, sub, grid, bar, 8u32, 2u64, 30.0, 0.86 * bscale, 6.0)
             bass_at(mut sc, sub, grid, bar, 10u32, 1u64, 47.0, 0.70 * bscale, 0.0)
+            bass_at(mut sc, sub, grid, bar, 11u32, 1u64, 30.0, 0.56 * bscale, 10.0)
             bass_at(mut sc, sub, grid, bar, 12u32, 1u64, 30.0, 0.82 * bscale, 8.0)
             bass_at(mut sc, sub, grid, bar, 14u32, 1u64, 30.0, 0.68 * bscale, 10.0)
             bass_at(mut sc, sub, grid, bar, 15u32, 1u64, 37.0, 0.62 * bscale, 16.0)
             // Bar B pads: Bsus then F#7, half-bar drones.
             let pv = 0.40 * bscale
-            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, pv, 55.0, 3.5, 8.0, 20.0)
-            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_fs7, pv, 55.0, 3.5, 8.0, 20.0)
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 0u32), ch_bsus, pv, 55.0, 6.0, 8.0, 20.0)
+            sc.glass_chord_ns(keys, grid.bar_step_ns(bar, 8u32), ch_fs7, pv, 55.0, 6.0, 8.0, 20.0)
             // Bar B stabs: beat 2 (Bsus), and-of-3 pair + 13 + pickup (F#7).
             stab_at(mut sc, keys, grid, bar, 4u32, ch_bsus, 0.44 * bscale)
             stab_at(mut sc, keys, grid, bar, 10u32, ch_stab_fs, 0.42 * bscale)
             stab_at(mut sc, keys, grid, bar, 11u32, ch_stab_fs, 0.34 * bscale)
             stab_at(mut sc, keys, grid, bar, 13u32, ch_stab_fs, 0.40 * bscale)
             stab_at(mut sc, keys, grid, bar, 15u32, ch_stab_fs, 0.36 * bscale)
+            // Lead synth long tones: D#5 over Bsus, B4 over F#7.
+            lead_tone(mut sc, keys, grid.bar_step_ns(bar, 0u32), 75.0, 0.28 * lscale)
+            lead_tone(mut sc, keys, grid.bar_step_ns(bar, 8u32), 71.0, 0.27 * lscale)
+            // Bright arp ping tail at section-end fills.
+            if fill_end {
+                lead_ping(mut sc, keys, grid.bar_step_ns(bar, 13u32), 81.0, 0.16)
+                lead_ping(mut sc, keys, grid.bar_step_ns(bar, 14u32), 86.0, 0.20)
+                lead_ping(mut sc, keys, grid.bar_step_ns(bar, 15u32), 77.0, 0.18)
+            }
         }
 
         bar += 1u32
