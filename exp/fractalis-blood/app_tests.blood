@@ -331,7 +331,7 @@ test "paint.App.Fractal paints and presents" {
     let u = terminal.Screen.new(
         terminal.Look {
             theme: ui.tokens.Theme.Dark,
-            depth: terminal.ColorDepth.Truecolor,
+            depth: std.sys.ColorDepth.Truecolor,
         },
         24u16, 8u16,
     )
